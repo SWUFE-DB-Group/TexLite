@@ -633,7 +633,7 @@
     "editorTab": "Editor", "compilerTab": "LaTeX", "compilerDescription": "LaTeX settings apply to everyone in this project. Only the project owner can change them.",
     "terminalTab": "Terminal", "terminalDescription": "Saved in this browser for all projects, independently of the app theme.", "terminalFont": "Terminal font", "fontSystem": "System monospace", "terminalPreview": "Terminal appearance preview", "saveTerminal": "Save terminal appearance",
     "terminalTheme": "Terminal theme", "terminalThemeDefault": "TexLite (default)", "terminalThemeCatppuccin": "Catppuccin Latte", "terminalThemeGruvbox": "Gruvbox Dark",
-    "terminalExecutionReminder": "Show task reminders and count badges",
+    "terminalExecutionReminder": "Show task reminders and the Terminal badge",
     "appearanceSaveFailed": "Could not save settings in this browser. Check browser storage permissions or available space, then try again.", "editorAppearanceDescription": "Saved in this browser for this user and project. The project dictionary is shared.",
     "groupAppearance": "Appearance",
     "groupEditing": "Editing & interface",

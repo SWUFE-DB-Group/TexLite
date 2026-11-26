@@ -21,7 +21,6 @@ import { formatRelativeTime, useRelativeTimeNow } from "../relativeTime";
 import { formatDateTime } from "../dateTime";
 import { PROJECT_DELETION_DURATION_MS, useDeletionTransitions } from "../useDeletionTransitions";
 import { useAgentAccess } from "../agents/useAgentAccess";
-import { useTerminalPreferences } from "../terminalPreferences";
 import { DEFAULT_PROJECT_PAGE_SIZE } from "../../shared/projectCatalog";
 import { readStorage, writeStorage } from "../browserStorage";
 
@@ -69,7 +68,6 @@ export function Dashboard({ site, user, initialData, onDataChange, onUser, onOpe
   const [adminOpen, setAdminOpen] = useState(false);
   const [agentsOpen, setAgentsOpen] = useState(false);
   const agentAccess = useAgentAccess(user.id);
-  const { showExecutionReminder } = useTerminalPreferences();
   const [metricsOpen, setMetricsOpen] = useState(false);
   const [citationLibraryOpen, setCitationLibraryOpen] = useState(false);
   const [githubAccountOpen, setGitHubAccountOpen] = useState(false);
@@ -401,7 +399,7 @@ export function Dashboard({ site, user, initialData, onDataChange, onUser, onOpe
         {user.role === "admin" && <><button {...actionTooltipProps} className="ghost" aria-label={t("metrics.title")} data-tooltip={t("metrics.title")} onClick={() => setMetricsOpen(true)}><Activity aria-hidden size={14} /><span className="top-action-label">{t("metrics.title")}</span></button><button {...actionTooltipProps} className={`ghost${adminOpen ? " top-return-action" : ""}`} aria-label={adminOpen ? t("users.back") : t("users.manage")} data-tooltip={adminOpen ? t("users.back") : t("users.manage")} onClick={() => { setAdminOpen((current) => !current); setAgentsOpen(false); setCitationLibraryOpen(false); }}>{adminOpen ? <ArrowLeft aria-hidden size={14} /> : <Users aria-hidden size={14} />}<span className="top-action-label">{adminOpen ? t("users.back") : t("users.manage")}</span></button></>}
         <button {...actionTooltipProps} className={`ghost${citationLibraryOpen ? " top-return-action" : ""}`} aria-label={citationLibraryOpen ? t("users.back") : t("citationLibrary.title")} data-tooltip={citationLibraryOpen ? t("users.back") : t("citationLibrary.title")} onClick={() => { setAdminOpen(false); setAgentsOpen(false); setCitationLibraryOpen((current) => !current); }}>{citationLibraryOpen ? <ArrowLeft aria-hidden size={14} /> : <BookMarked aria-hidden size={14} />}<span className="top-action-label">{citationLibraryOpen ? t("users.back") : t("citationLibrary.title")}</span></button>
         {(user.role === "admin" || agentAccess.visible) && <button {...actionTooltipProps} className={`ghost${agentsOpen ? " top-return-action" : ""}`} aria-label={t(agentsOpen ? "agents.back" : user.role === "admin" ? "agents.title" : "agents.tasks")} data-tooltip={t(agentsOpen ? "agents.back" : user.role === "admin" ? "agents.title" : "agents.tasks")} onClick={() => { setAgentsOpen((value) => !value); setAdminOpen(false); setCitationLibraryOpen(false); }}>{agentsOpen ? <ArrowLeft aria-hidden size={14} /> : <TerminalSquare aria-hidden size={14} />}<span className="top-action-label">{t(agentsOpen ? "agents.back" : user.role === "admin" ? "agents.title" : "agents.tasks")}</span>
-          {showExecutionReminder && !agentsOpen && agentAccess.activeCount > 0 && <sup className="agent-active-count" aria-label={t("agents.activeCount", { count: agentAccess.activeCount })}>{agentAccess.activeCount}</sup>}
+          {!agentsOpen && agentAccess.activeCount > 0 && <sup className="agent-active-count" aria-label={t("agents.activeCount", { count: agentAccess.activeCount })}>{agentAccess.activeCount}</sup>}
         </button>}
         <UserMenu user={user} onGitHub={() => setGitHubAccountOpen(true)} onSignOut={logout} onUserChange={onUser} />
       </div>

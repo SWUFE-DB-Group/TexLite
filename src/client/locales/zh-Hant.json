@@ -1461,7 +1461,7 @@
     "terminalTab": "終端機",
     "terminalDescription": "儲存於目前瀏覽器，所有專案共用，佈景主題獨立於應用程式。",
     "terminalTheme": "終端機佈景主題",
-    "terminalExecutionReminder": "顯示任務提醒與數量上標",
+    "terminalExecutionReminder": "顯示任務提醒與終端機按鈕的數字上標",
     "terminalThemeDefault": "TexLite（預設）",
     "terminalThemeCatppuccin": "Catppuccin Latte",
     "terminalThemeGruvbox": "Gruvbox Dark",

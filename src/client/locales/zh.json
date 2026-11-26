@@ -622,7 +622,7 @@
     "editorTab": "编辑器", "compilerTab": "LaTeX", "compilerDescription": "主文档和 LaTeX 编译选项对本项目所有成员生效，仅项目所有者可修改这些设置。",
     "terminalTab": "终端", "terminalDescription": "保存在当前浏览器，所有项目共用，主题独立于应用。", "terminalFont": "终端字体", "fontSystem": "系统等宽字体", "terminalPreview": "终端外观预览", "saveTerminal": "保存终端外观",
     "terminalTheme": "终端主题", "terminalThemeDefault": "TexLite（默认）", "terminalThemeCatppuccin": "Catppuccin Latte", "terminalThemeGruvbox": "Gruvbox Dark",
-    "terminalExecutionReminder": "显示任务提醒和数量上标",
+    "terminalExecutionReminder": "显示任务提醒和终端按钮的数字上标",
     "appearanceSaveFailed": "无法在当前浏览器中保存设置，请检查浏览器存储权限或可用空间后重试。", "editorAppearanceDescription": "保存在当前浏览器，仅用于当前用户和项目；项目词典共享。",
     "groupAppearance": "外观",
     "groupEditing": "编辑与界面",

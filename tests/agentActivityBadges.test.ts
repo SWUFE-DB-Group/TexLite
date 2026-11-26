@@ -97,7 +97,7 @@ describe("active task entry badges", () => {
     expect(host.querySelector('[role="tooltip"]')?.textContent).toBe(i18n.t("projects.grid"));
   });
 
-  it.each(["user", "admin"] as const)("shows the signed-in %s's count on the homepage and removes it at zero", async (role) => {
+  it.each(["user", "admin"] as const)("shows the signed-in %s's homepage count independently of Terminal preferences", async (role) => {
     const user: User = { id: `viewer-${role}`, username: role, displayName: role, role,
       disabled: false, mustChangePassword: false, canCreateProjects: true, createdAt: "2026-10-26" };
     const render = () => act(async () => root.render(createElement(Dashboard, { site, user,
@@ -108,11 +108,8 @@ describe("active task entry badges", () => {
     expect(badge?.textContent).toBe("2");
     expect(badge?.getAttribute("aria-label")).toBe("Your active tasks: 2");
     expect(badge?.parentElement?.textContent).toContain(i18n.t(role === "admin" ? "agents.title" : "agents.tasks"));
-    const entry = badge!.parentElement;
     await act(async () => saveTerminalPreferences({ ...defaultTerminalPreferences, showExecutionReminder: false }));
-    expect(host.querySelector(".top-actions sup")).toBeNull();
-    expect(entry?.isConnected).toBe(true);
-    await act(async () => saveTerminalPreferences(defaultTerminalPreferences));
+    await render();
     expect(host.querySelector(".top-actions sup")?.textContent).toBe("2");
     vi.mocked(useAgentAccess).mockReturnValue({ visible: true, activeCount: 0, enabled: true });
     await render();
