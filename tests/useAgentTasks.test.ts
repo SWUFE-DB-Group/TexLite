@@ -38,6 +38,20 @@ afterEach(async () => {
 });
 
 describe("agent task request ownership", () => {
+  it("lets a slow initial list finish across repeated refresh ticks", async () => {
+    const interval = vi.spyOn(window, "setInterval");
+    try {
+      await act(async () => root.render(createElement(Harness)));
+      const tick = interval.mock.calls.find(([, delay]) => delay === 5_000)![0] as () => void;
+      await act(async () => { tick(); tick(); window.dispatchEvent(new Event("focus")); });
+      expect(lists).toHaveLength(1);
+      await act(async () => lists[0].resolve(page(task("slow"))));
+      expect(current.selected?.id).toBe("slow");
+      await act(async () => tick());
+      expect(lists).toHaveLength(2);
+    } finally { interval.mockRestore(); }
+  });
+
   it("does not let a delayed poll overwrite a newer terminal state", async () => {
     await act(async () => root.render(createElement(Harness)));
     await act(async () => lists[0].resolve(page(task("a"))));

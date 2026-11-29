@@ -989,9 +989,35 @@ describe("external agent tasks", () => {
     expect(service.task(task.id, owner)).toMatchObject({ state: "interrupted", errorCode: null });
     expect(service.list(owner, false, { project: projectId }).activeTaskId).toBeNull();
     expect(spawn).not.toHaveBeenCalled();
-    expect(recordHistory).toHaveBeenCalledWith(projectId, owner.id, "file", undefined, { hasAgent: true });
+    expect(recordHistory).toHaveBeenCalledWith(projectId, owner.id, "file", undefined, { hasAgent: true, throwOnFailure: true });
     await service.start(task.id, owner);
     expect(service.task(task.id, owner).state).toBe("running");
+  });
+
+  it("retries the outstanding recovery snapshot after restart even after reaping removed the execution file", async () => {
+    const task = await create();
+    const next = await create();
+    await service.dispose();
+    const filename = path.join(agentTaskRoot(config, task.id), "execution.json");
+    fs.writeFileSync(filename, JSON.stringify({ version: 1, executionId: randomUUID(), platform: process.platform, pid: null, identity: null }));
+    const restart = () => new AgentService({ config, db, collaboration, projectMutations: new ProjectMutationCoordinator(collaboration),
+      recordHistory, recordEdits: () => undefined }, { registry });
+    recordHistory.mockImplementationOnce(() => { throw new Error("snapshot write failed"); });
+    service = restart();
+    await service.ready();
+    expect(fs.existsSync(filename)).toBe(false);
+    await expect(service.start(next.id, owner)).rejects.toMatchObject({ code: "AGENT_PROJECT_BUSY" });
+    expect(service.task(task.id, owner).errorCode).toBe("AGENT_RECOVERY_FAILED");
+    recordHistory.mockClear();
+    service = restart(); // Simulate losing the first service's in-memory claim.
+    await service.ready();
+    expect(recordHistory).toHaveBeenCalledOnce();
+    expect(service.task(task.id, owner)).toMatchObject({ state: "interrupted", errorCode: null });
+    expect(service.list(owner, false, { project: projectId }).activeTaskId).toBeNull();
+    await service.dispose();
+    service = restart();
+    await service.ready();
+    expect(recordHistory).toHaveBeenCalledOnce();
   });
 
   it("keeps an unverifiable recovered task manageable and blocks project replacement or duplicate execution", async () => {

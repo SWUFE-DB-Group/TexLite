@@ -21,7 +21,7 @@ interface TaskRow {
   agent_id: AgentId; title: string; state: AgentTask["state"];
   cleanup_state: AgentTask["cleanupState"]; error_code: string | null; native_session_id: string | null;
   native_session_storage: NativeSessionStorage | null;
-  ever_started: number; native_cleanup_done: number;
+  ever_started: number; native_cleanup_done: number; recovery_snapshot_pending: number;
   created_at: string; updated_at: string; started_at: string | null; ended_at: string | null; exit_code: number | null;
 }
 interface Attachment { socket: WebSocket; authorized: () => boolean }
@@ -67,7 +67,7 @@ export class AgentService {
     this.db.prepare("UPDATE agent_tasks SET state = 'interrupted', ended_at = ?, updated_at = ? WHERE state IN ('starting', 'running', 'stopping')").run(now(), now());
     this.db.prepare("UPDATE agent_tasks SET cleanup_state = 'failed', error_code = 'AGENT_CLEANUP_FAILED' WHERE cleanup_state = 'deleting'").run();
     for (const row of this.db.prepare("SELECT * FROM agent_tasks").all() as TaskRow[]) {
-      if (!agentExecutionPending(this.executionFile(row.id))) continue;
+      if (!row.recovery_snapshot_pending && !agentExecutionPending(this.executionFile(row.id))) continue;
       const releaseWriter = this.context.projectMutations.registerExternalWriter(row.project_id, async () => { await this.stop(row.id, undefined, false, "AGENT_STOPPED_BY_PROJECT_OPERATION"); });
       this.trackRecovery(row, () => releaseWriter?.());
     }
@@ -536,15 +536,18 @@ export class AgentService {
 
   private async recoverExecution(id: string, state: "interrupted" | "stopped", reason: string | null = null): Promise<void> {
     try {
+      // Reaping removes the execution file. Keep the snapshot obligation
+      // durable across both a history failure and a second server restart.
+      this.db.prepare("UPDATE agent_tasks SET recovery_snapshot_pending = 1 WHERE id = ?").run(id);
       await recoverAgentExecution(this.executionFile(id));
       const row = this.row(id);
       // Source files left by an interrupted CLI are authoritative at startup.
       // Preserve them in snapshot history before releasing its project claim.
       if (row && this.db.prepare("SELECT 1 FROM projects WHERE id = ?").get(row.project_id)) {
         const author = this.db.prepare("SELECT 1 FROM users WHERE id = ?").get(row.user_id) ? row.user_id : null;
-        this.context.recordHistory(row.project_id, author, "file", undefined, { hasAgent: true });
+        this.context.recordHistory(row.project_id, author, "file", undefined, { hasAgent: true, throwOnFailure: true });
       }
-      this.db.prepare("UPDATE agent_tasks SET state = ?, error_code = ?, ended_at = ?, updated_at = ? WHERE id = ?").run(state, reason, now(), now(), id);
+      this.db.prepare("UPDATE agent_tasks SET recovery_snapshot_pending = 0, state = ?, error_code = ?, ended_at = ?, updated_at = ? WHERE id = ?").run(state, reason, now(), now(), id);
       this.recoveries.get(id)?.();
       this.recoveries.delete(id);
     } catch (error) {

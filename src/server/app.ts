@@ -148,7 +148,7 @@ export async function buildApp(
       signalHistory(id);
     });
   const recordHistory = (projectId: string, userId: string | null, reason: HistoryReason, paths?: readonly string[],
-    { hasAgent = false }: { hasAgent?: boolean } = {}) => {
+    { hasAgent = false, throwOnFailure = false }: { hasAgent?: boolean; throwOnFailure?: boolean } = {}) => {
     try {
       const version = history.record(projectId, userId, reason, failedSnapshots.has(projectId) ? undefined : paths,
         { deferRetention: reason === "autosave", hasAgent });
@@ -160,6 +160,7 @@ export async function buildApp(
       failedSnapshots.add(projectId);
       signalHistory(projectId);
       app.log.error({ err: error, projectId }, "Failed to record project history");
+      if (throwOnFailure) throw error;
       return null;
     }
   };

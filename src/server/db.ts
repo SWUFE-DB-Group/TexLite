@@ -283,6 +283,10 @@ const databaseMigrations: readonly DatabaseMigration[] = [
     if (missingColumn(db, "agent_tasks", "native_session_storage")) {
       db.exec("ALTER TABLE agent_tasks ADD COLUMN native_session_storage TEXT CHECK (native_session_storage IN ('private', 'shared'))");
     }
+  } },
+  { version: 29, name: "track_agent_recovery_snapshot", apply: (db) => {
+    if (!missingColumn(db, "agent_tasks", "recovery_snapshot_pending")) return;
+    db.exec("ALTER TABLE agent_tasks ADD COLUMN recovery_snapshot_pending INTEGER NOT NULL DEFAULT 0 CHECK (recovery_snapshot_pending IN (0, 1))");
   } }
 ];
 

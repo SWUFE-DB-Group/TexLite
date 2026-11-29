@@ -36,9 +36,13 @@ export function AgentTerminal({ projectId, readOnly, onHide, maximized = false, 
   const [creating, setCreating] = useState(false);
   const [title, setTitle] = useState("");
   const [agentId, setAgentId] = useState("");
-  const [renaming, setRenaming] = useState(false);
+  const [action, setAction] = useState<{ type: "rename" | "delete"; id: string } | null>(null);
   const [renameTitle, setRenameTitle] = useState("");
-  const [deleteOpen, setDeleteOpen] = useState(false);
+  const renaming = action?.type === "rename" && action.id === task?.id;
+  const deleteOpen = action?.type === "delete" && action.id === task?.id;
+  useEffect(() => {
+    setAction((current) => current?.id === task?.id ? current : null);
+  }, [task?.id]);
   const running = task && ["starting", "running", "stopping"].includes(task.state);
   // A stopped CLI may not have created a native conversation yet. The user is
   // still continuing the same task; the server verifies how it can be launched.
@@ -79,7 +83,7 @@ export function AgentTerminal({ projectId, readOnly, onHide, maximized = false, 
     }, PASTE_REQUEST_TIMEOUT_MS);
     return () => window.clearTimeout(timer);
   }, [pasteRequestId]);
-  const choose = (id: string) => { tasks.setSelectedId(id); setRenaming(false); };
+  const choose = (id: string) => { tasks.setSelectedId(id); setAction(null); };
   const act = (suffix: string) => tasks.mutate(async () => {
     if (!task) return;
     const result = await api<{ task: AgentTask }>(`/api/agent-tasks/${task.id}${suffix}`, { method: "POST" });
@@ -103,8 +107,8 @@ export function AgentTerminal({ projectId, readOnly, onHide, maximized = false, 
       {task && <><span className="agent-task-state">{t(`agents.state_${task.state}`)}</span><span className="agent-toolbar-spacer" />
         {running ? <button disabled={tasks.busy} onClick={() => void act("/stop")}><CircleOff size={12} />{t("agents.end")}</button>
           : <button disabled={!available || tasks.busy} onClick={() => void act("/start")}><Play size={13} />{t(resumeTask ? "agents.resume" : "agents.start")}</button>}
-        <button className="agent-icon-button" title={t("agents.rename")} aria-label={t("agents.rename")} disabled={tasks.busy} onClick={() => { setRenameTitle(task.title); setRenaming((value) => !value); }}><Pencil size={13} /></button>
-        <button className="agent-icon-button agent-danger" title={t("agents.delete")} aria-label={t("agents.delete")} disabled={tasks.busy} onClick={() => { tasks.setError(""); setDeleteOpen(true); }}><Trash2 size={13} /></button>
+        <button className="agent-icon-button" title={t("agents.rename")} aria-label={t("agents.rename")} disabled={tasks.busy} onClick={() => { setRenameTitle(task.title); setAction(renaming ? null : { type: "rename", id: task.id }); }}><Pencil size={13} /></button>
+        <button className="agent-icon-button agent-danger" title={t("agents.delete")} aria-label={t("agents.delete")} disabled={tasks.busy} onClick={() => { tasks.setError(""); setAction({ type: "delete", id: task.id }); }}><Trash2 size={13} /></button>
       </>}
     </div>}
     {(creating || !task) && <form className="agent-task-create" onSubmit={(event) => {
@@ -125,7 +129,7 @@ export function AgentTerminal({ projectId, readOnly, onHide, maximized = false, 
       <button type="submit" disabled={cannotCreate}>{tasks.busy && <LoaderCircle className="spin" size={13} />}{t("agents.create")}</button>
     </form>}
     {renaming && task && <form className="agent-task-create" onSubmit={(event) => { event.preventDefault(); void tasks.mutate(async () => {
-      const result = await api<{ task: AgentTask }>(`/api/agent-tasks/${task.id}`, { method: "PATCH", body: JSON.stringify({ title: renameTitle }) }); tasks.acceptTask(result.task); setRenaming(false);
+      const result = await api<{ task: AgentTask }>(`/api/agent-tasks/${action.id}`, { method: "PATCH", body: JSON.stringify({ title: renameTitle }) }); tasks.acceptTask(result.task); setAction(null);
     }); }}><input value={renameTitle} onChange={(event) => setRenameTitle(event.target.value)} required maxLength={160} aria-label={t("agents.task")} /><SaveButton type="submit" saving={tasks.busy}>{t("common.save")}</SaveButton></form>}
     {tasks.error && !deleteOpen && <p className="error agent-inline-error" role="alert">{tasks.error}<button onClick={() => tasks.setError("")} aria-label={t("common.close")}><X size={13} /></button></p>}
     {task?.errorCode && !tasks.error && !deleteOpen && <p className="error agent-inline-error" role="alert">{t(`errors.codes.${task.errorCode}`, { defaultValue: t("agents.taskUnavailable") })}</p>}
@@ -139,8 +143,8 @@ export function AgentTerminal({ projectId, readOnly, onHide, maximized = false, 
       </Suspense>
     </div>
     {preferences.showExecutionReminder && running && task.state !== "stopping" && <p className="agent-execution-reminder"><TriangleAlert size={12} aria-hidden="true" /><span>{t("agents.endReminder")}</span></p>}
-    {task && <Modal open={deleteOpen} title={t("agents.delete")} description={t("agents.deleteDescription")} onOpenChange={(open) => { if (!tasks.busy) setDeleteOpen(open); }} footer={<><button disabled={tasks.busy} onClick={() => setDeleteOpen(false)}>{t("common.cancel")}</button><button className="danger" disabled={tasks.busy} onClick={() => void tasks.mutate(async () => {
-      await api(`/api/agent-tasks/${task.id}`, { method: "DELETE" }); setDeleteOpen(false);
+    {deleteOpen && <Modal open title={t("agents.delete")} description={t("agents.deleteDescription")} onOpenChange={(open) => { if (!open && !tasks.busy) setAction(null); }} footer={<><button disabled={tasks.busy} onClick={() => setAction(null)}>{t("common.cancel")}</button><button className="danger" disabled={tasks.busy} onClick={() => void tasks.mutate(async () => {
+      await api(`/api/agent-tasks/${action.id}`, { method: "DELETE" }); setAction(null);
     })}>{tasks.busy && <LoaderCircle className="spin" size={13} />}{t("agents.delete")}</button></>}>
       {tasks.error && <p className="error" role="alert">{tasks.error}</p>}
     </Modal>}

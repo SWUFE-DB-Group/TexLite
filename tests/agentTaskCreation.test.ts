@@ -52,6 +52,18 @@ const creations = () => vi.mocked(api).mock.calls.filter(([url, options]) => url
 const starts = () => vi.mocked(api).mock.calls.filter(([url]) => url.endsWith("/start"));
 
 describe("one-step optional-name agent tasks", () => {
+  it.each(["delete", "rename"])("dismisses %s rather than retargeting when the selected task disappears", async (action) => {
+    tasks = [task("a", "ready"), task("b", "ready")];
+    await render();
+    await act(async () => host.querySelector<HTMLButtonElement>(`[aria-label="agents.${action}"]`)!.click());
+    const control = () => document.querySelector(action === "delete" ? '[role="dialog"]' : 'input[aria-label="agents.task"]');
+    expect(control()).not.toBeNull();
+    tasks.shift();
+    await act(async () => window.dispatchEvent(new Event("focus")));
+    expect(host.querySelector('[role="tab"][aria-selected="true"]')).not.toBeNull();
+    expect(control()).toBeNull();
+  });
+
   it("creates the selected agent task only after submitting, not when choosing an icon option", async () => {
     await render();
     const trigger = host.querySelector<HTMLButtonElement>(".agent-select-trigger")!;

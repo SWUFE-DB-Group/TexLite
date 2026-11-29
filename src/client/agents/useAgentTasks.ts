@@ -26,8 +26,7 @@ export function useAgentTasks(projectId: string) {
     let controller: AbortController | undefined;
     let disposed = false;
     const load = () => {
-      if (document.visibilityState === "hidden" || pending.current) return;
-      controller?.abort();
+      if (document.visibilityState === "hidden" || pending.current || controller) return;
       controller = new AbortController();
       const current = controller;
       const requestedRevision = revision.current;
@@ -36,7 +35,8 @@ export function useAgentTasks(projectId: string) {
         if (disposed || current.signal.aborted || requestedRevision !== revision.current) return;
         setResult(value);
         setSelectedId((id) => value.tasks.some((task) => task.id === id) ? id : value.tasks[0]?.id ?? "");
-      }).catch((failure) => { if (!disposed && !current.signal.aborted && requestedRevision === revision.current) setError(errorMessage(failure)); });
+      }).catch((failure) => { if (!disposed && !current.signal.aborted && requestedRevision === revision.current) setError(errorMessage(failure)); })
+        .finally(() => { controller = undefined; });
     };
     load();
     const timer = window.setInterval(load, 5_000);

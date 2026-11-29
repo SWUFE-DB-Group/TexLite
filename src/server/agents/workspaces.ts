@@ -24,7 +24,7 @@ export interface AgentWorkspaceContext {
   db: DatabaseConnection;
   collaboration: CollaborationService;
   projectMutations: ProjectMutationCoordinator;
-  recordHistory: (projectId: string, userId: string | null, reason: "file", paths?: readonly string[], options?: { hasAgent?: boolean }) => unknown;
+  recordHistory: (projectId: string, userId: string | null, reason: "file", paths?: readonly string[], options?: { hasAgent?: boolean; throwOnFailure?: boolean }) => unknown;
   recordEdits: (projectId: string, edits: readonly EditHistorySegmentInput[]) => void;
 }
 
