@@ -3,10 +3,13 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Compartment, EditorState } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { history, undo } from "@codemirror/commands";
-import { SearchQuery, closeSearchPanel, openSearchPanel, searchKeymap, searchPanelOpen, setSearchQuery } from "@codemirror/search";
+import { SearchQuery, setSearchQuery } from "@codemirror/search";
 import { createInstance } from "i18next";
 import en from "../src/client/locales/en.json";
-import { editorSearch } from "../src/client/editorSearchPanel";
+import { editorSearchState } from "../src/client/editorSearch";
+import { editorSearch, editorSearchKeymap, closeEditorSearch as closeSearchPanel, openEditorSearch as openSearchPanel } from "../src/client/editorSearchPanel";
+
+const searchPanelOpen = (state: EditorState) => state.field(editorSearchState).open;
 
 const i18n = createInstance();
 await i18n.init({ lng: "en", resources: { en: { translation: en } } });
@@ -25,7 +28,7 @@ function fixture(readOnly = false, doc = "model Model model models") {
   document.body.append(parent);
   const editability = new Compartment();
   const view = new EditorView({ parent, state: EditorState.create({ doc, extensions: [
-    editorSearch(i18n.t), keymap.of(searchKeymap), history(), EditorState.allowMultipleSelections.of(true), editability.of(EditorState.readOnly.of(readOnly))
+    editorSearch(i18n.t), keymap.of(editorSearchKeymap), history(), EditorState.allowMultipleSelections.of(true), editability.of(EditorState.readOnly.of(readOnly))
   ] }) });
   views.push(view);
   openSearchPanel(view);
@@ -39,6 +42,78 @@ function fixture(readOnly = false, doc = "model Model model models") {
 }
 
 describe("compact editor search panel", () => {
+  it("does not prefill a hidden newline when Find opens or refocuses on a multiline selection", () => {
+    const { view, field, type, button } = fixture(false, "foo\nbar and foobar");
+    closeSearchPanel(view);
+    view.dispatch({ selection: { anchor: 0, head: 7 } });
+    openSearchPanel(view);
+    expect(field("search").value).toBe("");
+    expect(button("replaceAll").disabled).toBe(true);
+    type("search", "foobar"); type("replace", "joined");
+    view.focus();
+    openSearchPanel(view);
+    expect(field("search").value).toBe("foobar");
+    expect(field("replace").value).toBe("joined");
+    button("replaceAll").click();
+    expect(view.state.doc.toString()).toBe("foo\nbar and joined");
+  });
+
+  it("preserves both fields on reopening with a multiline selection in regexp mode", () => {
+    const { view, field, button, type } = fixture(false, "foo\nbar and item7");
+    button("regexp").click();
+    type("search", "item(\\d)");
+    type("replace", "value$1");
+    closeSearchPanel(view);
+    view.dispatch({ selection: { anchor: 0, head: 7 } });
+    openSearchPanel(view);
+    expect(field("search").value).toBe("item(\\d)");
+    expect(field("replace").value).toBe("value$1");
+    button("replaceAll").click();
+    expect(view.state.doc.toString()).toBe("foo\nbar and value7");
+  });
+
+  it("uses the same non-overlapping matches for keyboard navigation and replacement", () => {
+    const { view, field, button, type, key, status } = fixture(false, "aaa aa");
+    type("search", "aa"); type("replace", "x");
+    view.dispatch({ selection: { anchor: 1 } });
+    key(field("search"), "F3");
+    expect(view.state.selection.main.from).toBe(4);
+    expect(status()).toBe("2 / 2");
+    key(field("search"), "Enter", true);
+    expect(view.state.selection.main.from).toBe(0);
+    expect(status()).toBe("1 / 2");
+    expect(view.dom.querySelector(".cm-searchMatch")).toBeNull();
+    expect(view.dom.querySelector(".cm-tl-search-match-selected")?.textContent).toBe("aa");
+    button("replaceAll").click();
+    expect(view.state.doc.toString()).toBe("xa x");
+  });
+
+  it("keeps partial Unicode matches searchable but skips them during replacement", () => {
+    const { view, button, type, status } = fixture(false, "café e");
+    type("search", "e"); type("replace", "X");
+    button("next").click();
+    expect(status()).toBe("1 / 2");
+    expect(view.dom.querySelector(".cm-replace-hint")?.textContent).toContain("1 partial character match");
+    button("replace").click();
+    expect(status()).toBe("2 / 2");
+    button("replaceAll").click();
+    expect(view.state.doc.toString()).toBe("café X");
+    expect(button("replace").disabled).toBe(true);
+    expect(button("replaceAll").disabled).toBe(true);
+    expect(button("next").disabled).toBe(false);
+  });
+
+  it("keeps the regex context when replacing the selected match", () => {
+    const { view, button, type } = fixture(false, "xy xz y");
+    button("regexp").click();
+    type("search", "(?<=x)(y|z)"); type("replace", "[$1]");
+    button("next").click();
+    button("replace").click();
+    expect(view.state.doc.toString()).toBe("x[y] xz y");
+    button("replace").click();
+    expect(view.state.doc.toString()).toBe("x[y] x[z] y");
+  });
+
   it("keeps search focus, counts the selected match, and navigates with Enter / Shift+Enter", () => {
     const { view, field, type, key, status } = fixture();
     expect(document.activeElement).toBe(field("search"));

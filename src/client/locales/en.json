@@ -491,7 +491,9 @@
       "wholeWord": "Whole word", "replaceNext": "Replace", "replaceAll": "Replace all", "currentMatch": "Current match",
       "onLine": "on line", "replacedMatchOnLine": "replaced match on line $", "replacedMatches": "replaced $ matches",
       "goToLine": "Go to line", "go": "Go", "matchCount_one": "{{count}} match", "matchCount_other": "{{count}} matches", "noMatches": "No results",
-      "invalidQuery": "Invalid regular expression", "showReplace": "Show replace", "hideReplace": "Hide replace"
+      "invalidQuery": "Invalid regular expression", "showReplace": "Show replace", "hideReplace": "Hide replace",
+      "partialMatches_one": "{{count}} partial character match cannot be replaced",
+      "partialMatches_other": "{{count}} partial character matches cannot be replaced"
     }
   },
   "bibtex": {

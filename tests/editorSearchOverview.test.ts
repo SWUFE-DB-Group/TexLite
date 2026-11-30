@@ -1,9 +1,13 @@
 // @vitest-environment happy-dom
 import { EditorState, type TransactionSpec } from "@codemirror/state";
 import { type EditorView, type ViewUpdate } from "@codemirror/view";
-import { SearchQuery, closeSearchPanel, openSearchPanel, search, setSearchQuery } from "@codemirror/search";
+import { SearchQuery, setSearchQuery } from "@codemirror/search";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SearchOverview } from "../src/client/editorSearchOverview";
+import { editorSearchState, setEditorSearchOpen } from "../src/client/editorSearch";
+
+const openSearchPanel = (view: EditorView) => view.dispatch({ effects: setEditorSearchOpen.of(true) });
+const closeSearchPanel = (view: EditorView) => view.dispatch({ effects: setEditorSearchOpen.of(false) });
 
 afterEach(() => { document.body.replaceChildren(); });
 
@@ -14,7 +18,7 @@ interface PendingMeasure {
 }
 
 function fixture(source: string) {
-  let state = EditorState.create({ doc: source, extensions: [search()] });
+  let state = EditorState.create({ doc: source, extensions: [editorSearchState] });
   const dom = document.createElement("div"), scrollDOM = document.createElement("div");
   dom.append(scrollDOM); document.body.append(dom);
   const requests = new Map<unknown, PendingMeasure>();

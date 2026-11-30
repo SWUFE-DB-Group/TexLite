@@ -1,10 +1,7 @@
 import type { TFunction } from "i18next";
-import { EditorView, runScopeHandlers, type Panel, type ViewUpdate } from "@codemirror/view";
-import {
-  SearchQuery, closeSearchPanel, findNext, findPrevious, getSearchQuery,
-  replaceAll, replaceNext, search, setSearchQuery
-} from "@codemirror/search";
-import { countSearchMatches, currentSearchMatch, searchQuerySignature } from "./editorSearch";
+import { EditorView, runScopeHandlers, showPanel, type KeyBinding, type Panel, type ViewUpdate } from "@codemirror/view";
+import { SearchQuery, gotoLine, selectNextOccurrence, selectSelectionMatches, setSearchQuery } from "@codemirror/search";
+import { editorSearchHighlights, editorSearchState, getEditorSearchMatches, navigateEditorSearch, replaceEditorSearchMatch, setEditorSearchOpen } from "./editorSearch";
 
 // Lucide's official SVG paths (ISC, see THIRD_PARTY_NOTICES.md). This native
 // CodeMirror panel must expose its main field synchronously, without a React root.
@@ -34,9 +31,61 @@ function icon(doc: Document, name: keyof typeof iconPaths): SVGSVGElement {
 }
 
 export function editorSearch(t: TFunction) {
-  // Keep plain queries literal, including a LaTeX command prefilled from
-  // the editor selection when the panel is opened.
-  return search({ top: true, literal: true, createPanel: view => new CompactSearchPanel(view, t) });
+  const createPanel = (view: EditorView) => new CompactSearchPanel(view, t);
+  return [
+    editorSearchState,
+    showPanel.from(editorSearchState, ({ open }) => open ? createPanel : null),
+    editorSearchHighlights
+  ];
+}
+
+export const editorSearchKeymap: readonly KeyBinding[] = [
+  { key: "Mod-f", run: openEditorSearch, scope: "editor search-panel" },
+  ...["F3", "Mod-g"].map((key): KeyBinding => ({
+    key, run: view => searchShortcut(view, true), shift: view => searchShortcut(view, false),
+    scope: "editor search-panel", preventDefault: true
+  })),
+  { key: "Escape", run: closeEditorSearch, scope: "editor search-panel" },
+  { key: "Mod-Alt-g", run: gotoLine },
+  { key: "Mod-Shift-l", run: selectSelectionMatches },
+  { key: "Mod-d", run: selectNextOccurrence, preventDefault: true }
+];
+
+const searchFieldIn = (view: EditorView) => view.dom.querySelector<HTMLInputElement>(".cm-compact-search [main-field]");
+
+export function openEditorSearch(view: EditorView): boolean {
+  const { state } = view;
+  const { open, query } = state.field(editorSearchState);
+  if (open && view.root.activeElement === searchFieldIn(view)) return true;
+  const { from, to } = state.selection.main;
+  // Inspect the original selection before constructing a query. Neither a
+  // literal newline nor its regexp escape belongs in an automatic prefill.
+  const selected = to - from <= 100 ? state.sliceDoc(from, to) : "";
+  const next = selected && !/[\r\n]/.test(selected) ? new SearchQuery({ ...query, search: selected }) : query;
+  const effects = [];
+  if (!open) effects.push(setEditorSearchOpen.of(true));
+  if (next !== query && next.valid) effects.push(setSearchQuery.of(next));
+  if (effects.length) view.dispatch({ effects });
+  if (open) {
+    const input = searchFieldIn(view);
+    input?.focus();
+    input?.select();
+  }
+  return true;
+}
+
+export function closeEditorSearch(view: EditorView): boolean {
+  if (!view.state.field(editorSearchState).open) return false;
+  const panel = searchFieldIn(view)?.closest(".cm-compact-search");
+  if (panel?.contains(view.root.activeElement)) view.focus();
+  view.dispatch({ effects: setEditorSearchOpen.of(false) });
+  return true;
+}
+
+function searchShortcut(view: EditorView, forward: boolean): boolean {
+  if (!view.state.field(editorSearchState).query.valid) return openEditorSearch(view);
+  navigateEditorSearch(view, forward);
+  return true;
 }
 
 class CompactSearchPanel implements Panel {
@@ -49,19 +98,17 @@ class CompactSearchPanel implements Panel {
   private readonly searchBox: HTMLDivElement;
   private readonly status: HTMLSpanElement;
   private readonly replaceRow: HTMLDivElement;
+  private readonly replaceHint: HTMLSpanElement;
   private readonly toggleReplace: HTMLButtonElement;
   private readonly options: HTMLButtonElement[];
   private readonly actions: HTMLButtonElement[];
   private readonly replaceActions: HTMLButtonElement[];
   private replaceExpanded = true;
   private query: SearchQuery;
-  private countedDoc: EditorView["state"]["doc"] | null = null;
-  private signature = "";
-  private count = 0;
 
   constructor(private readonly view: EditorView, private readonly t: TFunction) {
     this.doc = view.dom.ownerDocument;
-    this.query = getSearchQuery(view.state);
+    this.query = view.state.field(editorSearchState).query;
     this.dom = this.element("div", "cm-search cm-compact-search");
     const layout = this.element("div", "cm-search-layout");
     this.searchField = this.input("search", "find");
@@ -89,21 +136,23 @@ class CompactSearchPanel implements Panel {
     });
     const navigation = this.element("div", "cm-search-actions");
     this.actions = [
-      this.iconButton("prev", t("editor.search.previous"), "up", () => findPrevious(view), "Shift+Enter"),
-      this.iconButton("next", t("editor.search.next"), "down", () => findNext(view), "Enter")
+      this.iconButton("prev", t("editor.search.previous"), "up", () => navigateEditorSearch(view, false), "Shift+Enter"),
+      this.iconButton("next", t("editor.search.next"), "down", () => navigateEditorSearch(view, true), "Enter")
     ];
     navigation.append(...this.actions);
-    const close = this.iconButton("close", t("common.close"), "close", () => closeSearchPanel(view), "Escape");
+    const close = this.iconButton("close", t("common.close"), "close", () => closeEditorSearch(view), "Escape");
     this.replaceRow = this.element("div", "cm-search-replace-row");
     const replacement = this.element("div", "cm-search-box cm-replace-box");
     replacement.append(this.replaceField);
     const replacementActions = this.element("div", "cm-search-actions");
     this.replaceActions = [
-      this.iconButton("replace", t("editor.search.replaceNext"), "replace", () => replaceNext(view), "Enter"),
-      this.iconButton("replaceAll", t("editor.search.replaceAll"), "replaceAll", () => replaceAll(view))
+      this.iconButton("replace", t("editor.search.replaceNext"), "replace", () => replaceEditorSearchMatch(view), "Enter"),
+      this.iconButton("replaceAll", t("editor.search.replaceAll"), "replaceAll", () => replaceEditorSearchMatch(view, true))
     ];
     replacementActions.append(...this.replaceActions);
-    this.replaceRow.append(replacement, replacementActions);
+    this.replaceHint = this.element("span", "cm-replace-hint");
+    this.replaceHint.setAttribute("role", "status");
+    this.replaceRow.append(replacement, replacementActions, this.replaceHint);
     layout.append(this.toggleReplace, this.searchBox, navigation, close, this.replaceRow);
     this.dom.append(layout);
     this.updateEditability();
@@ -113,7 +162,7 @@ class CompactSearchPanel implements Panel {
 
   mount(): void { this.searchField.focus(); this.searchField.select(); }
   update(update: ViewUpdate): void {
-    const query = getSearchQuery(update.state);
+    const { query } = update.state.field(editorSearchState);
     const editabilityChanged = update.startState.readOnly !== update.state.readOnly;
     if (editabilityChanged) this.updateEditability();
     if (editabilityChanged || !query.eq(this.query) || query.literal !== this.query.literal || update.docChanged || update.selectionSet) this.refresh();
@@ -158,28 +207,29 @@ class CompactSearchPanel implements Panel {
     if (!query.eq(this.query) || query.literal !== this.query.literal) this.view.dispatch({ effects: setSearchQuery.of(query) });
   }
   private refresh(): void {
-    this.query = getSearchQuery(this.view.state);
+    this.query = this.view.state.field(editorSearchState).query;
     if (this.searchField.value !== this.query.search) this.searchField.value = this.query.search;
     if (this.replaceField.value !== this.query.replace) this.replaceField.value = this.query.replace;
     this.options.forEach((button, index) => button.setAttribute("aria-pressed", String(this.query[(["caseSensitive", "regexp", "wholeWord"] as const)[index]!])));
-    const signature = searchQuerySignature(this.query);
-    if (signature !== this.signature || this.countedDoc !== this.view.state.doc) {
-      this.signature = signature;
-      this.countedDoc = this.view.state.doc;
-      this.count = countSearchMatches(this.view.state, this.query);
-    }
-    const error = !!this.query.search && (!this.query.valid || !this.count);
+    const { state } = this.view;
+    const matches = getEditorSearchMatches(state, this.query);
+    const count = matches.length;
+    const error = !!this.query.search && (!this.query.valid || !count);
     this.searchBox.classList.toggle("cm-search-error", error);
     this.searchField.setAttribute("aria-invalid", String(error));
-    const current = this.count ? currentSearchMatch(this.view.state, this.query) : 0;
+    const current = matches.selected(state.selection.main) + 1;
     this.status.textContent = !this.query.search ? "" : !this.query.valid ? this.t("editor.search.invalidQuery")
-      : !this.count ? this.t("editor.search.noMatches") : `${current} / ${this.count}`;
-    this.status.setAttribute("aria-label", !this.count ? this.status.textContent
-      : `${this.t("editor.search.currentMatch")} ${current}, ${this.t("editor.search.matchCount", { count: this.count })}`);
-    this.actions.forEach(button => { button.disabled = !this.count; });
+      : !count ? this.t("editor.search.noMatches") : `${current} / ${count}`;
+    this.status.setAttribute("aria-label", !count ? this.status.textContent
+      : `${this.t("editor.search.currentMatch")} ${current}, ${this.t("editor.search.matchCount", { count })}`);
+    this.actions.forEach(button => { button.disabled = !count; });
     // Literal, case-sensitive identical replacement cannot change the source.
     const unchanged = !this.query.regexp && this.query.caseSensitive && this.query.search === this.query.replace;
-    this.replaceActions.forEach(button => { button.disabled = !this.count || unchanged || this.view.state.readOnly; });
+    this.replaceActions.forEach(button => { button.disabled = !matches.replaceable || unchanged || state.readOnly; });
+    const skipped = count - matches.replaceable;
+    this.replaceHint.hidden = !skipped;
+    const message = skipped ? this.t("editor.search.partialMatches", { count: skipped }) : "";
+    if (this.replaceHint.textContent !== message) this.replaceHint.textContent = message;
   }
   private updateEditability(): void {
     const readOnly = this.view.state.readOnly;
@@ -201,9 +251,9 @@ class CompactSearchPanel implements Panel {
     if (event.isComposing) return;
     if (runScopeHandlers(this.view, event, "search-panel")) event.preventDefault();
     else if (event.key === "Enter" && event.target === this.searchField) {
-      event.preventDefault(); (event.shiftKey ? findPrevious : findNext)(this.view);
+      event.preventDefault(); navigateEditorSearch(this.view, !event.shiftKey);
     } else if (event.key === "Enter" && event.target === this.replaceField) {
-      event.preventDefault(); if (!this.replaceActions[0]!.disabled) replaceNext(this.view);
+      event.preventDefault(); if (!this.replaceActions[0]!.disabled) replaceEditorSearchMatch(this.view);
     }
   };
 }

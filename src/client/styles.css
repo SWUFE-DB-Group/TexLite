@@ -1038,6 +1038,7 @@ td button { margin-right: 8px; border: 1px solid var(--ui-border, #cdd2ce); back
 .cm-compact-search .cm-search-error, .cm-compact-search .cm-search-error:focus-within { border-color: var(--tl-error); box-shadow: none; }
 .cm-compact-search .cm-search-error .cm-search-count { white-space: normal; color: var(--tl-error); }
 .cm-compact-search .cm-search-replace-row { grid-column: 2 / 4; display: grid; grid-template-columns: minmax(0, 1fr) 58px; gap: 4px; align-items: center; }
+.cm-compact-search .cm-replace-hint { grid-column: 1 / -1; color: var(--tl-panel-muted); font-size: 11px; }
 .editor-host .cm-panel.cm-compact-search [hidden] { display: none; }
 @container (max-width: 520px) {
   .cm-compact-search .cm-search-layout { grid-template-columns: 24px minmax(0, 1fr) 28px; }
@@ -1055,8 +1056,8 @@ td button { margin-right: 8px; border: 1px solid var(--ui-border, #cdd2ce); back
     .cm-compact-search .cm-search-replace-row { grid-template-columns: minmax(0, 1fr) auto; }
   }
 }
-.editor-host .cm-searchMatch { background: var(--tl-search-bg); outline: none; }
-.editor-host .cm-searchMatch.cm-searchMatch-selected { background: var(--tl-search-active-bg); outline: 1px solid var(--tl-search-outline); }
+.editor-host :is(.cm-searchMatch, .cm-tl-search-match) { background: var(--tl-search-bg); outline: none; }
+.editor-host :is(.cm-searchMatch.cm-searchMatch-selected, .cm-tl-search-match.cm-tl-search-match-selected) { background: var(--tl-search-active-bg); outline: 1px solid var(--tl-search-outline); }
 .cm-search-overview { position: absolute; z-index: 5; width: 6px; overflow: hidden; pointer-events: none; }
 .cm-search-overview-mark { position: absolute; left: 0; right: 0; height: 2px; border-radius: 1px; background: var(--tl-search-outline); }
 .editor-host .cm-spell-error { text-decoration: underline wavy var(--tl-error) 1.5px; text-decoration-skip-ink: none; text-decoration-thickness: 1.5px; }
@@ -1081,14 +1082,11 @@ td button { margin-right: 8px; border: 1px solid var(--ui-border, #cdd2ce); back
 .editor-host .cm-latex-citation-key, .editor-host .cm-latex-label-key { color: var(--tl-key); }
 .editor-host :is(.cm-latex-citation-key, .cm-latex-label-key).cm-reference-navigation-active { border-radius: 2px; background: color-mix(in srgb, var(--tl-key) 10%, var(--tl-reference-bg)); text-decoration: underline solid var(--tl-key) 1px; text-decoration-skip-ink: none; text-underline-offset: 2px; cursor: pointer; }
 .editor-host .cm-selected-reference,
-.editor-host .cm-selected-reference :is(.cm-tl-key, .cm-latex-citation-key, .cm-latex-label-key),
-.editor-host .cm-searchMatch :is(.cm-tl-key, .cm-latex-citation-key, .cm-latex-label-key),
-.editor-host :is(.cm-tl-key, .cm-latex-citation-key, .cm-latex-label-key).cm-searchMatch,
-.editor-host :is(.cm-tl-key, .cm-latex-citation-key, .cm-latex-label-key) .cm-searchMatch { color: var(--tl-key-highlight); }
-:root .editor-host .cm-editor .cm-searchMatch,
-:root .editor-host .cm-editor .cm-searchMatch * { color: var(--tl-search-fg); }
-:root .editor-host .cm-editor .cm-searchMatch.cm-searchMatch-selected,
-:root .editor-host .cm-editor .cm-searchMatch.cm-searchMatch-selected * { color: var(--tl-search-active-fg); }
+.editor-host .cm-selected-reference :is(.cm-tl-key, .cm-latex-citation-key, .cm-latex-label-key) { color: var(--tl-key-highlight); }
+:root .editor-host .cm-editor :is(.cm-searchMatch, .cm-tl-search-match),
+:root .editor-host .cm-editor :is(.cm-searchMatch, .cm-tl-search-match) * { color: var(--tl-search-fg); }
+:root .editor-host .cm-editor :is(.cm-searchMatch.cm-searchMatch-selected, .cm-tl-search-match.cm-tl-search-match-selected),
+:root .editor-host .cm-editor :is(.cm-searchMatch.cm-searchMatch-selected, .cm-tl-search-match.cm-tl-search-match-selected) * { color: var(--tl-search-active-fg); }
 .spell-suggestions-menu { position: fixed; z-index: 1200; display: flex; width: max-content; min-width: min(190px, calc(100vw - 16px)); max-width: min(250px, calc(100vw - 16px)); max-height: calc(100vh - 16px); overflow-y: auto; overflow-wrap: anywhere; flex-direction: column; gap: 3px; padding: 7px; border: 1px solid var(--tl-tooltip-border); border-radius: 7px; background: var(--tl-tooltip-bg); box-shadow: 0 10px 28px var(--tl-tooltip-shadow); color: var(--tl-tooltip-fg); font-size: 12px; }
 .spell-suggestions-menu > * { flex-shrink: 0; }
 .spell-suggestions-title { padding: 3px 6px 5px; color: var(--tl-tooltip-muted); font-size: 11px; font-weight: 700; letter-spacing: .02em; text-transform: uppercase; }

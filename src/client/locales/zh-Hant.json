@@ -1214,7 +1214,8 @@
       "noMatches": "沒有符合項",
       "invalidQuery": "正規表示式無效",
       "showReplace": "展開替換",
-      "hideReplace": "收合替換"
+      "hideReplace": "收合替換",
+      "partialMatches_other": "{{count}} 處只比對到字元的一部分，無法替換"
     }
   },
   "bibtex": {

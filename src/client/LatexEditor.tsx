@@ -14,7 +14,6 @@ import {
 import {
   acceptCompletion, autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap
 } from "@codemirror/autocomplete";
-import { openSearchPanel, searchKeymap } from "@codemirror/search";
 import { yCollab, yUndoManagerKeymap } from "y-codemirror.next";
 import * as Y from "yjs";
 import type { Awareness } from "y-protocols/awareness";
@@ -22,7 +21,7 @@ import type { Comment, LatexCompletionIndex } from "./types";
 import { editorFontStack, type EditorPreferences } from "./editorPreferences";
 import { editorColorScheme, editorGenericHighlightStyle, selectedSyntaxHighlighting } from "./editorThemeExtension";
 import { useTheme, type Theme } from "./theme";
-import { editorSearch } from "./editorSearchPanel";
+import { editorSearch, editorSearchKeymap, openEditorSearch } from "./editorSearchPanel";
 import { editorSearchOverview } from "./editorSearchOverview";
 import { bibtexCompletionSource, bibtexHighlightStyle, bibtexLanguage, bstLanguage, createBibtexEditorExtensions, latexLanguage, localizedBibtexMessages } from "./latexLanguage";
 import { supportsLatexMathHover } from "./latexMath";
@@ -268,7 +267,7 @@ export function LatexEditor({
         vimMode.current.of([]),
         // Tab indents; Escape then Tab, or Ctrl-M, leaves the editor by keyboard.
         keymap.of([...(isLatexFile ? [{ key: "Backspace", run: deleteLatexEscapedPair }] : []), ...closeBracketsKeymap, ...completionKeymap,
-          ...(isLatexFile ? [{ key: "Enter", run: enterLatexEnvironmentBody }] : []), ...searchKeymap, ...foldKeymap,
+          ...(isLatexFile ? [{ key: "Enter", run: enterLatexEnvironmentBody }] : []), ...editorSearchKeymap, ...foldKeymap,
           ...defaultKeymap, indentWithTab, ...(collaboration ? [] : historyKeymap)]),
         ...(collaboration ? [yCollab(collaboration.text, collaboration.awareness, { undoManager: undoManager ?? false })] : []),
         editability.current.of(editabilityExtensions(readOnly, Boolean(undoManager))), appearance.current.of(editorAppearance(preferences, nativeSpellCheck, theme)),
@@ -537,7 +536,7 @@ export function LatexEditor({
     const editor = view.current;
     if (!editor || searchRequest === 0 || searchRequest === handledSearchRequest.current) return;
     handledSearchRequest.current = searchRequest;
-    openSearchPanel(editor);
+    openEditorSearch(editor);
     onSearchRequestHandledRef.current?.(searchRequest);
   }, [searchRequest]);
 
