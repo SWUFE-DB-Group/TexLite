@@ -8,6 +8,8 @@ import {
   type SharedCompileState
 } from "../collaboration";
 import type { Project } from "../types";
+import type { PersistedSourceSize } from "../../shared/collaborationProtocol";
+import type { Transaction, YMapEvent } from "yjs";
 
 export interface PermissionDowngradeNotice {
   previous: Project["permission"];
@@ -33,6 +35,7 @@ export function useProjectCollaboration(
   const [activeSessions, setActiveSessions] = useState<ActiveSession[]>([]);
   const [compileState, setCompileState] = useState<SharedCompileState | null>(null);
   const [filesEvent, setFilesEvent] = useState<FilesEvent | null>(null);
+  const [persistedSourceSizes, setPersistedSourceSizes] = useState<ReadonlyMap<string, PersistedSourceSize>>(() => new Map());
   const [commentsRevision, setCommentsRevision] = useState("");
   const [historyWarning, setHistoryWarning] = useState(false);
   const [dictionaryRevision, setDictionaryRevision] = useState("");
@@ -54,6 +57,7 @@ export function useProjectCollaboration(
   }, [activeMainFile, collaboration]);
 
   useEffect(() => {
+    setPersistedSourceSizes(new Map());
     const refreshSessions = () => setActiveSessions(collaboration.sessions());
     const clearConnectionState = () => {
       setSynced(false);
@@ -97,6 +101,27 @@ export function useProjectCollaboration(
       const states = collaboration.compileStates();
       setCompileState(states[activeMainFileRef.current] ?? null);
     };
+    const handleSourceSizes = (event: YMapEvent<unknown>, transaction: Transaction) => {
+      if (transaction.origin !== collaboration.provider) return;
+      const change = event.keysChanged.has("filesEvent") ? collaboration.meta.get("filesEvent") : null;
+      const batch = event.keysChanged.has("sourceFileSizes") ? collaboration.meta.get("sourceFileSizes") : null;
+      if (!isFilesEvent(change) && !Array.isArray(batch)) return;
+      setPersistedSourceSizes((current) => {
+        const next = new Map(current);
+        if (isFilesEvent(change)) {
+          const roots = change.kind === "move" ? [change.source, change.destination] : [change.path];
+          for (const path of next.keys()) {
+            if (roots.some((root) => !root || path === root || path.startsWith(`${root}/`))) next.delete(path);
+          }
+        }
+        if (Array.isArray(batch)) for (const row of batch) {
+          if (row && typeof row.path === "string" && Number.isSafeInteger(row.size) && row.size >= 0 && Number.isFinite(row.mtimeMs)) {
+            next.set(row.path, { path: row.path, size: row.size, mtimeMs: row.mtimeMs });
+          }
+        }
+        return next;
+      });
+    };
     const handleAuthoritativeCompileStates = () => {
       const states = collaboration.compileStates();
       setCompileState(states[activeMainFileRef.current] ?? null);
@@ -107,6 +132,7 @@ export function useProjectCollaboration(
     collaboration.provider.on("connection-close", handleConnectionFailure);
     collaboration.provider.on("connection-error", handleConnectionFailure);
     collaboration.meta.observe(handleMeta);
+    collaboration.meta.observe(handleSourceSizes);
     const stopCompileStateListener = collaboration.onCompileStates(handleAuthoritativeCompileStates);
     const stopProtocolUpgradeListener = collaboration.onProtocolUpgrade(() => {
       setProtocolUpgradeRequired(true);
@@ -165,6 +191,7 @@ export function useProjectCollaboration(
       collaboration.provider.off("connection-close", handleConnectionFailure);
       collaboration.provider.off("connection-error", handleConnectionFailure);
       collaboration.meta.unobserve(handleMeta);
+      collaboration.meta.unobserve(handleSourceSizes);
       stopCompileStateListener();
       stopProtocolUpgradeListener();
       stopDraftResetFailureListener();
@@ -251,6 +278,7 @@ export function useProjectCollaboration(
     setCompileState,
     formatLeaseStates,
     filesEvent,
+    persistedSourceSizes,
     commentsRevision,
     historyWarning,
     dictionaryRevision,

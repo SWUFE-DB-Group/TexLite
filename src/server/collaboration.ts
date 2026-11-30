@@ -36,6 +36,7 @@ import {
   isCollaborationCleanMode,
   isCollaborationCompileStatus,
   type CollaborationSaveReceipt,
+  type PersistedSourceSize,
   type SharedCompileState,
   type SharedCompileStates
 } from "../shared/collaborationProtocol.js";
@@ -80,7 +81,7 @@ const MAX_EDIT_SPANS_PER_STEP = 96;
 // present when the operation finished. The database and retained manifests
 // are the authority for a later workspace open.
 const COMPLETED_COMPILE_STATE_TTL_MS = 60_000;
-const EPHEMERAL_META_KEYS = ["compileStates", "filesEvent", "commentsRevision", "dictionaryRevision", "historyWarning"] as const;
+const EPHEMERAL_META_KEYS = ["compileStates", "filesEvent", "sourceFileSizes", "commentsRevision", "dictionaryRevision", "historyWarning"] as const;
 const COLORS = [
   ["#1677c8", "#1677c833"], ["#d65745", "#d6574533"], ["#16866a", "#16866a33"],
   ["#9a58b5", "#9a58b533"], ["#d27b18", "#d27b1833"], ["#3f7d20", "#3f7d2033"],
@@ -1682,6 +1683,7 @@ export class CollaborationService {
     this.persistRoomState(room);
     let changed = false;
     const changedPaths: string[] = [];
+    const sourceFileSizes: PersistedSourceSize[] = [];
     const failedPaths: string[] = [...room.rejectedPaths];
     const finalizedPaths = new Set<string>(rejectedDuringFlush);
     const dirtyPaths = [...room.dirtyPaths];
@@ -1698,7 +1700,8 @@ export class CollaborationService {
         finalizedPaths.add(filePath);
         continue;
       }
-      if (Buffer.byteLength(next, "utf8") > maxCollaborativeFileBytes(this.config)) {
+      const size = Buffer.byteLength(next, "utf8");
+      if (size > maxCollaborativeFileBytes(this.config)) {
         failedPaths.push(filePath);
         continue;
       }
@@ -1724,6 +1727,10 @@ export class CollaborationService {
       finalizedPaths.add(filePath);
       changed = true;
       changedPaths.push(filePath);
+      if (room.connections.size) {
+        try { sourceFileSizes.push({ path: filePath, size, mtimeMs: fs.statSync(absolute).mtimeMs }); }
+        catch { /* Size notifications must not affect source durability. */ }
+      }
     }
     let commentsUpdated = false;
     for (const [filePath, previous] of room.pendingCommentSources) {
@@ -1775,6 +1782,11 @@ export class CollaborationService {
     }
     const receipt = this.currentReceipt(room, ok, [...new Set(failedPaths)]);
     if (changedPaths.length) this.externalSources.get(room.projectId)?.written(changedPaths);
+    if (sourceFileSizes.length) {
+      // Keep this separate from structural events: autosave must not replace
+      // a pending move/delete notification or trigger a full tree reload.
+      room.doc.transact(() => room.meta.set("sourceFileSizes", sourceFileSizes), META_ORIGIN);
+    }
     room.rejectedPaths.clear();
     return receipt;
   }

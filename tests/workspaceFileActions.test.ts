@@ -78,6 +78,31 @@ afterEach(async () => {
 });
 
 describe("file tree row actions", () => {
+  it("updates a new file's displayed byte count from a save without refreshing the tree", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    await i18n.changeLanguage("en");
+    const host = document.createElement("div"); document.body.append(host);
+    const root = createRoot(host), props = panelProps(false);
+    const refresh = vi.fn();
+    props.refreshFiles = refresh;
+    props.visibleEntries = [{ path: "tab.tex", type: "file", size: 0, mtimeMs: 1 }];
+    cleanups.push(async () => { await act(async () => root.unmount()); host.remove(); });
+    const show = () => act(async () => root.render(createElement(WorkspaceFilePanel, props)));
+    await show();
+    await act(async () => host.querySelector(".file-tools-more")!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })));
+    const sizes = document.querySelector<HTMLElement>('[role="menuitemcheckbox"]')!;
+    await act(async () => sizes.click());
+    const size = () => host.querySelector(".file-entry-size")?.textContent;
+    expect(size()).toBe("0 B");
+    props.persistedSourceSizes = new Map([["tab.tex", { path: "tab.tex", size: 19, mtimeMs: 2 }]]);
+    await show();
+    expect(size()).toBe("19 B");
+    props.visibleEntries = [{ path: "tab.tex", type: "file", size: 7, mtimeMs: 3 }];
+    await show();
+    expect(size()).toBe("7 B");
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
   it.each([null, "assets/diagrams"])("creates diagrams in the selected folder (%s), defaulting to figures/", async (selectedFolder) => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     await i18n.changeLanguage("en");

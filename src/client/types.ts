@@ -112,6 +112,7 @@ export interface FileEntry {
   path: string;
   type: "file" | "directory";
   size?: number;
+  mtimeMs?: number;
   textContent?: boolean;
 }
 

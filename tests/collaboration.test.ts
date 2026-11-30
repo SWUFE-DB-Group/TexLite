@@ -259,6 +259,32 @@ describe("project collaboration", () => {
     } finally { owner.destroy(); other.destroy(); }
   });
 
+  it("persists edits to a newly created empty source and announces its saved byte size to peers", async () => {
+    const created = await app.inject({ method: "POST", url: "/api/projects", headers: { cookie: adminCookie }, payload: { name: "Source file size" } });
+    const projectId = created.json().project.id as string;
+    const base = `/api/projects/${projectId}`;
+    const identity = { id: adminId, username: "admin", name: "Administrator" };
+    const [writer, reader] = await Promise.all([TestPeer.connect(app, projectId, adminCookie, identity), TestPeer.connect(app, projectId, adminCookie, identity)]);
+    const meta = reader.doc.getMap("texlite:meta");
+    const content = "中文 source\n";
+    try {
+      const file = await app.inject({ method: "POST", url: `${base}/file`, headers: { cookie: adminCookie }, payload: { path: "tab.tex", content: "" } });
+      expect(file.statusCode).toBe(201);
+      const files = () => app.inject({ method: "GET", url: `${base}/files`, headers: { cookie: adminCookie } });
+      expect((await files()).json().files).toContainEqual(expect.objectContaining({ path: "tab.tex", size: 0 }));
+      await waitFor(() => (meta.get("filesEvent") as { path?: string } | undefined)?.path === "tab.tex");
+      const structural = meta.get("filesEvent");
+      writer.doc.getText("source:tab.tex").insert(0, content);
+      expect((await writer.flush()).ok).toBe(true);
+      const diskPath = path.join(config.projectsDir, projectId, "source", "tab.tex");
+      expect(fs.readFileSync(diskPath, "utf8")).toBe(content);
+      await waitFor(() => Array.isArray(meta.get("sourceFileSizes")));
+      expect(meta.get("sourceFileSizes")).toEqual([{ path: "tab.tex", size: Buffer.byteLength(content), mtimeMs: fs.statSync(diskPath).mtimeMs }]);
+      expect(meta.get("filesEvent")).toEqual(structural);
+      expect((await files()).json().files).toContainEqual(expect.objectContaining({ path: "tab.tex", size: Buffer.byteLength(content) }));
+    } finally { writer.destroy(); reader.destroy(); }
+  });
+
   it("keeps comment anchors through another coauthor's partial edit and persisted Yjs undo", async () => {
     const created = await app.inject({ method: "POST", url: "/api/projects", headers: { cookie: adminCookie }, payload: { name: "Anchored coauthor edits" } });
     const projectId = created.json().project.id as string;

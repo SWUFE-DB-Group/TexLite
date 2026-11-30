@@ -4,6 +4,7 @@ import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, FilePlus2, Fold
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type AnimationEvent, type ChangeEvent, type DragEvent, type RefObject } from "react";
 import { Panel, type PanelImperativeHandle } from "react-resizable-panels";
 import type { FileEntry, Project } from "../types";
+import type { PersistedSourceSize } from "../../shared/collaborationProtocol";
 import type { WordCountMode, ProjectOutlineItem } from "./types";
 import type { SourceCursorStore } from "./sourceCursorStore";
 import { buildOutlineTree, visibleOutlineTreeItems } from "./outlineTree";
@@ -33,6 +34,7 @@ export interface WorkspaceFilePanelProps {
   project: Project;
   filesPanel: RefObject<PanelImperativeHandle | null>;
   visibleEntries: FileEntry[];
+  persistedSourceSizes?: ReadonlyMap<string, PersistedSourceSize>;
   deletedPath?: string | null;
   activeFile: string;
   activeMainFile: string;
@@ -84,7 +86,7 @@ export interface WorkspaceFilePanelProps {
 
 export function WorkspaceFilePanel({
   phoneDrawer, drawioEditorUrl,
-  project, filesPanel, visibleEntries, deletedPath = null, activeFile, activeMainFile, selectedFile, selectedFolder,
+  project, filesPanel, visibleEntries, persistedSourceSizes, deletedPath = null, activeFile, activeMainFile, selectedFile, selectedFolder,
   expandedFolders, fileDragActive, uploadingFiles, uploadFeedback, readOnly,
   editorFontSize, outline, sourceCursorStore, wordCountBusy, plainWordCount, canCountFull, hasSelection, uploadInput,
   setSelectedFolder, setExpandedFolders, setMoveEntry, setMoveName, setMoveDestination,
@@ -179,10 +181,12 @@ export function WorkspaceFilePanel({
             };
             if (entry.type === "directory") return <div {...transition} className={`file-entry folder-entry${selectedFolder === entry.path ? " selected" : ""}${dropTargetFolder === entry.path ? " move-drop-target" : ""}`} style={{ paddingLeft: `${depth * 13 + 5}px` }} key={entry.path} onDragOver={(event) => { if (!draggedEntry && !isInternalPathDrag(event.dataTransfer)) return; event.preventDefault(); event.stopPropagation(); if (!draggedEntry) return; if (!canMoveToFolder(draggedEntry, entry.path)) { event.dataTransfer.dropEffect = "none"; return; } event.dataTransfer.dropEffect = "move"; setDropTargetFolder(entry.path); }} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropTargetFolder((current) => current === entry.path ? null : current); }} onDrop={(event) => { if (!draggedEntry && !isInternalPathDrag(event.dataTransfer)) return; event.preventDefault(); event.stopPropagation(); if (!draggedEntry) return; const source = draggedEntry; clearMoveDrag(); if (canMoveToFolder(source, entry.path)) void movePathToFolder(source, entry.path); }}><button type="button" className="file-entry-main" onClick={() => { setSelectedFolder(entry.path); setExpandedFolders((current) => { const next = new Set(current); if (next.has(entry.path)) next.delete(entry.path); else next.add(entry.path); return next; }); }}>{expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}<FolderOpen size={14} /><span>{name}</span></button>{!readOnly && <><button type="button" className="file-entry-action" title={t("editor.move")} aria-label={t("editor.move")} onClick={() => { setMoveEntry(entry); setMoveName(name ?? ""); setMoveDestination(""); }}><Move size={13} /></button>{canDelete && <button type="button" className="file-entry-action danger-text" title={t("editor.deletePath")} aria-label={t("editor.deletePath")} onClick={() => { setDeleteEntry(entry); setFileDialogError(""); }}><Trash2 size={13} /></button>}</>}</div>;
             const prepare = isDrawioFile(entry.path) && entry.textContent !== false && (entry.size ?? 0) <= 5 * 1024 * 1024 ? prepareDiagram : undefined;
+            const persisted = persistedSourceSizes?.get(entry.path);
+            const size = persisted && persisted.mtimeMs >= (entry.mtimeMs ?? -Infinity) ? persisted.size : entry.size;
             return <div {...transition} className={`file-entry${selectedFolder === null && selectedFile === entry.path ? " active" : ""}${draggedEntry?.path === entry.path ? " move-drag-source" : ""}`} style={{ paddingLeft: `${depth * 13 + 18}px` }} key={entry.path}>
               <button type="button" className="file-entry-main" onPointerEnter={prepare} onFocus={prepare} onPointerDown={prepare}
                 draggable={!readOnly} onDragStart={(event) => { suppressClickUntil.current = Date.now() + 500; startPathDrag(event, entry, setDraggedEntry); }} onDragEnd={clearMoveDrag} onClick={() => { if (suppressClickUntil.current > Date.now()) { suppressClickUntil.current = 0; return; } openFile(entry); }}><FileTypeIcon path={entry.path} /><span>{name}</span>{configuredMainDocument && <small>{t("editor.currentMainShort")}</small>}</button>
-              {showFileSizes && typeof entry.size === "number" && <span className="file-entry-size">{formatBytes(entry.size)}</span>}
+              {showFileSizes && typeof size === "number" && <span className="file-entry-size">{formatBytes(size)}</span>}
               {!readOnly && <button type="button" className="file-entry-action" title={t("editor.move")} aria-label={t("editor.move")} onClick={() => { setMoveEntry(entry); setMoveName(name ?? ""); setMoveDestination(""); }}><Move size={13} /></button>}
               <FileEntryActionsMenu name={name ?? entry.path} downloadUrl={appPath(`/api/projects/${project.id}/file/raw?path=${encodeURIComponent(entry.path)}&download=1`)}
                 onInspectFonts={/\.pdf$/i.test(entry.path) ? () => setFontFile({ projectId: project.id, path: entry.path }) : undefined}

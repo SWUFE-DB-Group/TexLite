@@ -331,6 +331,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
     compileState,
     setCompileState,
     filesEvent,
+    persistedSourceSizes,
     commentsRevision,
     historyWarning,
     dictionaryRevision,
@@ -1700,7 +1701,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
     <Group orientation="horizontal" className="work-grid" {...panelLayout}>
       {showEditor && <WorkspaceFilePanel drawioEditorUrl={site.drawioEditorUrl} tikzGalleryEnabled={site.tikzGalleryEnabled === true} setTikzGalleryOpen={setTikzGalleryOpen}
         phoneDrawer={phone ? { open: phoneFilesOpen, onClose: () => setPhoneFilesOpen(false) } : undefined}
-        project={project} filesPanel={filesPanel} visibleEntries={visibleEntries}
+        project={project} filesPanel={filesPanel} visibleEntries={visibleEntries} persistedSourceSizes={persistedSourceSizes}
         deletedPath={filesEvent?.kind === "delete" ? filesEvent.path : null}
         activeFile={activeFile} activeMainFile={activeMainFile} selectedFile={selectedFile}
         selectedFolder={selectedFolder} expandedFolders={expandedFolders} fileDragActive={fileDragActive}

@@ -38,6 +38,13 @@ export interface CollaborationSaveReceipt {
   failedPaths?: string[];
 }
 
+/** Metadata from a successful write of a collaborative source file. */
+export interface PersistedSourceSize {
+  path: string;
+  size: number;
+  mtimeMs: number;
+}
+
 export interface SharedCompileState {
   mainFile: string;
   runId: string;
