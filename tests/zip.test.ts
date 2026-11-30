@@ -98,6 +98,22 @@ describe("project ZIP import and export", () => {
     expect(fs.existsSync(destination)).toBe(false);
   });
 
+  it("classifies non-Windows file/directory collisions as archive errors before writing", async () => {
+    const zip = makeZip([{ name: "figures", content: "" }, { name: "figures/main.tex", content: MAIN }]);
+    await expect(extractProjectZip(zip, destination, MB, "linux"))
+      .rejects.toMatchObject({ code: "ZIP_PATH_CONFLICT", details: { path: "figures/main.tex" } });
+    expect(fs.existsSync(destination)).toBe(false);
+  });
+
+  it.each([
+    ["paper/main.tex", "main.tex/"], ["main.tex/", "paper/main.tex"]
+  ])("rejects a file/directory collision after removing the common root: %s and %s", async (first, second) => {
+    const zip = makeZip([first, second].map((name) => ({ name, content: name.endsWith("/") ? "" : MAIN })));
+    await expect(extractProjectZip(zip, destination, MB))
+      .rejects.toMatchObject({ code: "ZIP_PATH_CONFLICT", details: { path: "main.tex" } });
+    expect(fs.existsSync(destination)).toBe(false);
+  });
+
   it("rejects an invalid Windows filename before extracting earlier valid entries", async () => {
     const zip = makeZip([{ name: "main.tex", content: MAIN }, { name: "images/NUL.png", content: "" }]);
     await expect(extractProjectZip(zip, destination, MB, "win32")).rejects.toMatchObject({ code: "ZIP_INVALID_PATH" });

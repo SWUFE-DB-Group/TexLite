@@ -1,13 +1,13 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
-import { downloadProjectTemplate, templateUrl } from "./projectTemplateDownload.js";
+import { downloadProjectTemplate, templateUrl, type DownloadedProjectTemplate } from "./projectTemplateDownload.js";
 
-const WEEK_MS = 7 * 24 * 60 * 60_000;
-interface CacheEntry { expiresAt: number; size: number; sha256: string }
+const CACHE_VERSION = 2;
+interface CacheEntry { version: number; expiresAt: number; size: number; sha256: string }
 const digest = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
 
-/** Unauthenticated ZIPs. Cache lifetime is not a remote freshness check. */
+/** ZIPs explicitly marked shareable by their origin. */
 export class ProjectTemplateCache {
   private fileWork: Promise<unknown> = Promise.resolve();
   private nextCleanup = 0;
@@ -21,9 +21,9 @@ export class ProjectTemplateCache {
     return result;
   }
 
-  async download(value: unknown, signal?: AbortSignal): Promise<{ archive: Buffer; cached: boolean }> {
-    const url = templateUrl(value).href;
-    const key = digest(url); // Do not put URLs or signed query strings in filenames.
+  async download(value: unknown, signal?: AbortSignal): Promise<DownloadedProjectTemplate & { cached: boolean }> {
+    const url = templateUrl(value);
+    const key = digest(url.href); // Do not put URLs or signed query strings in filenames.
     signal?.throwIfAborted();
     const cached = await this.files(async () => {
       const now = Date.now();
@@ -31,9 +31,10 @@ export class ProjectTemplateCache {
         this.nextCleanup = now + 60 * 60_000;
         await this.cleanup(now);
       }
+      if (url.search) return null;
       try {
         const entry = JSON.parse(await fs.readFile(path.join(this.directory, `${key}.json`), "utf8")) as CacheEntry;
-        if (!(entry.expiresAt > now) || !(entry.size > 0 && entry.size <= this.maxBytes)) return null;
+        if (entry.version !== CACHE_VERSION || !(entry.expiresAt > now) || !(entry.size > 0 && entry.size <= this.maxBytes)) return null;
         const file = path.join(this.directory, `${key}.zip`);
         if ((await fs.stat(file)).size !== entry.size) return null;
         const archive = await fs.readFile(file);
@@ -41,13 +42,15 @@ export class ProjectTemplateCache {
       } catch { return null; }
     });
     signal?.throwIfAborted();
-    if (cached) return { archive: cached, cached: true };
-    return { archive: await downloadProjectTemplate(url, this.maxBytes, signal), cached: false };
+    if (cached) return { archive: cached, cached: true, cacheUntil: null };
+    return { ...await downloadProjectTemplate(url.href, this.maxBytes, signal), cached: false };
   }
 
   /** Publish only after the archive has successfully passed project import. */
-  async store(value: unknown, archive: Buffer): Promise<void> {
-    const key = digest(templateUrl(value).href);
+  async store(value: unknown, { archive, cacheUntil }: DownloadedProjectTemplate): Promise<void> {
+    const url = templateUrl(value);
+    if (url.search || cacheUntil === null || !Number.isFinite(cacheUntil) || cacheUntil <= Date.now()) return;
+    const key = digest(url.href);
     // Caching is optional: a cache write failure must not discard a valid import.
     await this.files(async () => {
       await fs.mkdir(this.directory, { recursive: true, mode: 0o700 });
@@ -55,7 +58,7 @@ export class ProjectTemplateCache {
       try {
         await fs.writeFile(temp, archive, { mode: 0o600 });
         await fs.rename(temp, path.join(this.directory, `${key}.zip`));
-        const entry: CacheEntry = { expiresAt: Date.now() + WEEK_MS, size: archive.length, sha256: digest(archive) };
+        const entry: CacheEntry = { version: CACHE_VERSION, expiresAt: cacheUntil, size: archive.length, sha256: digest(archive) };
         await fs.writeFile(temp, JSON.stringify(entry), { mode: 0o600 });
         await fs.rename(temp, path.join(this.directory, `${key}.json`));
       } finally { await fs.rm(temp, { force: true }); }
@@ -75,7 +78,7 @@ export class ProjectTemplateCache {
       if (!/^[a-f0-9]{64}\.json$/.test(file)) continue;
       try {
         const entry = JSON.parse(await fs.readFile(path.join(this.directory, file), "utf8")) as CacheEntry;
-        if (entry.expiresAt > now) continue;
+        if (entry.version === CACHE_VERSION && entry.expiresAt > now) continue;
         await fs.rm(path.join(this.directory, file.slice(0, -5) + ".zip"), { force: true });
         await fs.rm(path.join(this.directory, file), { force: true });
       } catch { /* A missing or unreadable cache is a normal cache miss. */ }

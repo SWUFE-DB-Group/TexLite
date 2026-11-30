@@ -44,11 +44,11 @@ export async function extractProjectZip(
   });
   try {
     const entries = await inspectZip(zip, maxFileBytes, maxTotalBytes, platform);
-    const prefix = commonRootPrefix(entries.filter((entry) => !entry.directory).map((entry) => entry.fileName));
+    const extraction = planExtraction(entries, platform);
     const root = path.resolve(destination);
     assertNoSymbolicLinks(root);
     await fs.promises.mkdir(root, { recursive: true, mode: 0o700 });
-    const files = await extractZip(entries, root, prefix, maxFileBytes, maxTotalBytes, platform);
+    const files = await extractZip(extraction, root, maxFileBytes, maxTotalBytes, platform);
     const mainFile = await discoverMainFile(root, files);
     if (!mainFile) throw new ZipValidationError("ZIP_MAIN_DOCUMENT_NOT_FOUND");
     return { files, mainFile };
@@ -62,7 +62,7 @@ async function inspectZip(
 ): Promise<EntryInfo[]> {
   const entries: EntryInfo[] = [];
   const seenPaths = new Set<string>();
-  const windowsRoot: Map<string, WindowsZipPath> | null = platform === "win32" ? new Map() : null;
+  const pathTree = new Map<string, ZipPath>();
   let totalBytes = 0;
   try {
     for await (const entry of zip.getEntriesGenerator()) {
@@ -74,7 +74,7 @@ async function inspectZip(
       // Canonical paths also detect aliases such as `./main.tex` and `main.tex`.
       if (seenPaths.has(normalized)) throw new ZipValidationError("ZIP_DUPLICATE_ENTRY", { path: normalized });
       seenPaths.add(normalized);
-      if (windowsRoot) registerWindowsZipPath(windowsRoot, normalized, entry.directory);
+      registerZipPath(pathTree, normalized, entry.directory, platform === "win32");
       entries.push({ entry, fileName: normalized, directory: entry.directory });
     }
   } catch (error) {
@@ -84,29 +84,46 @@ async function inspectZip(
   return entries;
 }
 
-type WindowsZipPath = { name: string; children: Map<string, WindowsZipPath> | null };
+type ZipPath = { name: string; children: Map<string, ZipPath> | null };
 
 /** Each implicit directory has one spelling and cannot also be a file. */
-function registerWindowsZipPath(root: Map<string, WindowsZipPath>, relative: string, directory: boolean): void {
+function registerZipPath(root: Map<string, ZipPath>, relative: string, directory: boolean, foldCase: boolean): void {
   const segments = relative.split("/");
   let siblings = root;
   for (const [index, name] of segments.entries()) {
     const isDirectory = directory || index < segments.length - 1;
-    const key = name.toUpperCase();
+    const key = foldCase ? name.toUpperCase() : name;
     const existing = siblings.get(key);
     if (existing && (existing.name !== name || !isDirectory || !existing.children)) {
       throw new ZipValidationError("ZIP_PATH_CONFLICT", { path: relative });
     }
-    const node = existing ?? { name, children: isDirectory ? new Map<string, WindowsZipPath>() : null };
+    const node = existing ?? { name, children: isDirectory ? new Map<string, ZipPath>() : null };
     if (!existing) siblings.set(key, node);
     if (node.children) siblings = node.children;
   }
 }
 
+function planExtraction(entries: EntryInfo[], platform: NodeJS.Platform): EntryInfo[] {
+  const prefix = commonRootPrefix(entries.filter((entry) => !entry.directory).map((entry) => entry.fileName));
+  // A path inside the stripped directory can collide with an entry outside it.
+  // Validate the exact paths passed to the writer, before creating any files.
+  const finalPaths = prefix ? new Map<string, ZipPath>() : null;
+  const planned: EntryInfo[] = [];
+  for (const entry of entries) {
+    const { fileName, directory } = entry;
+    if (prefix && directory && fileName === prefix.slice(0, -1)) continue;
+    const stripped = prefix && fileName.startsWith(prefix) ? fileName.slice(prefix.length) : fileName;
+    if (!stripped || stripped.startsWith("__MACOSX/") || stripped.endsWith("/.DS_Store") || stripped === ".DS_Store") continue;
+    const relative = safeRelativePath(stripped, platform);
+    if (finalPaths) registerZipPath(finalPaths, relative, directory, platform === "win32");
+    planned.push({ ...entry, fileName: relative });
+  }
+  return planned;
+}
+
 async function extractZip(
   entries: EntryInfo[],
   destination: string,
-  prefix: string,
   maxFileBytes: number,
   maxTotalBytes: number,
   platform: NodeJS.Platform
@@ -123,12 +140,7 @@ async function extractZip(
     }
   };
   let actualBytes = 0;
-  for (const { entry, fileName } of entries) {
-    // An explicit entry for the stripped top-level directory has no target.
-    if (prefix && entry.directory && fileName === prefix.slice(0, -1)) continue;
-    const stripped = prefix && fileName.startsWith(prefix) ? fileName.slice(prefix.length) : fileName;
-    if (!stripped || stripped.startsWith("__MACOSX/") || stripped.endsWith("/.DS_Store") || stripped === ".DS_Store") continue;
-    const relative = safeRelativePath(stripped, platform);
+  for (const { entry, fileName: relative } of entries) {
     const absolute = path.join(destination, relative);
     if (entry.directory) {
       await ensureDirectory(absolute);
@@ -146,7 +158,14 @@ async function extractZip(
       }
     });
     // Let the filesystem reject aliases not captured by lexical comparison.
-    const writing = pipeline(limiter, fs.createWriteStream(absolute, { mode: 0o600, flags: platform === "win32" ? "wx" : "w" }));
+    const output = fs.createWriteStream(absolute, { mode: 0o600, flags: platform === "win32" ? "wx" : "w" });
+    let fsError: NodeJS.ErrnoException | undefined;
+    output.on("error", (error: NodeJS.ErrnoException) => {
+      // The pipeline also propagates decoder errors to the output stream.
+      // Native filesystem failures carry the failing syscall.
+      if (error.syscall) fsError = error;
+    });
+    const writing = pipeline(limiter, output);
     const extracting = entry.getData(Writable.toWeb(limiter));
     try {
       await Promise.all([extracting, writing]);
@@ -155,10 +174,11 @@ async function extractZip(
       // Destroy the bridge too, so no pending pipeline or file handle survives.
       limiter.destroy(error instanceof Error ? error : new Error(String(error)));
       await Promise.allSettled([extracting, writing]);
-      if (error instanceof ZipValidationError) throw error;
-      if (platform === "win32" && (error as NodeJS.ErrnoException)?.code === "EEXIST") {
+      if (platform === "win32" && fsError?.code === "EEXIST") {
         throw new ZipValidationError("ZIP_PATH_CONFLICT", { path: relative });
       }
+      if (fsError) throw fsError;
+      if (error instanceof ZipValidationError) throw error;
       throw new ZipValidationError("ZIP_ENTRY_READ_FAILED");
     }
     files.push(relative);

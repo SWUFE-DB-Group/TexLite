@@ -1068,8 +1068,11 @@ projects. Downloads have a 30-second overall deadline, a five-redirect limit
 and the configured upload-size limit.
 Downloaded archives pass through the same ZIP import checks; project latexmkrc
 remains disabled. Successfully imported archives are cached by normalized URL
-under `tmp/template-cache` for seven days, with content hashes checked on reuse.
-Cache reads do not extend expiry or check the remote URL for changes. Expired
+under `tmp/template-cache` only when every response explicitly permits shared
+caching. URLs with queries (including signed links), private responses and
+responses requiring revalidation are not cached. Entries honor the shortest
+origin freshness deadline, capped at seven days, with content hashes checked on
+reuse. Cache reads do not extend expiry or check the remote URL for changes. Expired
 entries are cleaned lazily during subsequent imports, at most once per hour.
 Cache publication failures do not prevent project creation, and existing
 projects never share writable source files with the cache.

@@ -16,7 +16,7 @@ import {
   sourceRoot
 } from "../files.js";
 import type { HistoryReason } from "../history.js";
-import { apiError, contentDisposition, HttpError, httpError } from "../http.js";
+import { apiError, contentDisposition, httpError } from "../http.js";
 import { DEFAULT_TEX_FMT_CONFIG, MAX_TEX_FMT_CONFIG_LENGTH } from "../../shared/texFmt.js";
 import { isMainDocumentCandidate } from "../latexRoot.js";
 import { lucideIconSvg, resolveLucideIconName } from "../lucideIcons.js";
@@ -76,7 +76,8 @@ export function registerProjectCatalogRoutes(app: FastifyInstance, context: Proj
   };
 
   /** Both uploaded archives and template URLs use the same project import. */
-  const importArchive = async (request: FastifyRequest, user: UserRow, name: string, archive: Buffer): Promise<ProjectRow> => {
+  const importArchive = async (request: FastifyRequest, user: UserRow, name: string, archive: Buffer, signal?: AbortSignal): Promise<ProjectRow> => {
+    signal?.throwIfAborted();
     const project: ProjectRow = {
       id: randomUUID(), owner_id: user.id, last_modified_by: user.id, name: text(name, 120),
       main_file: "", latexmkrc: null, engine: config.defaultEngine, icon: null, chktex_enabled: 0, tex_fmt_config: DEFAULT_TEX_FMT_CONFIG, created_at: now(), updated_at: now()
@@ -86,12 +87,16 @@ export function registerProjectCatalogRoutes(app: FastifyInstance, context: Proj
       fs.mkdirSync(outputRoot(config, project.id), { recursive: true, mode: 0o700 });
       const extracted = await extractProjectZip(archive, sourceRoot(config, project.id), config.maxUploadBytes);
       project.main_file = extracted.mainFile;
+      // There is no await between the final cancellation/permission checks
+      // and the database commit.
+      signal?.throwIfAborted();
       requireProjectCreator(request);
       db.prepare(`INSERT INTO projects (id, owner_id, last_modified_by, name, main_file, latexmkrc, engine, chktex_enabled, tex_fmt_config, created_at, updated_at)
         VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)`)
         .run(project.id, project.owner_id, project.last_modified_by, project.name, project.main_file, project.engine, project.chktex_enabled, project.tex_fmt_config, project.created_at, project.updated_at);
     } catch (error) {
-      removeProjectDirectory(config, project.id);
+      try { removeProjectDirectory(config, project.id); }
+      catch (cleanupError) { request.log.error({ err: cleanupError, projectId: project.id }, "Failed to clean up project import"); }
       throw error;
     }
     recordHistory(project.id, user.id, "initial");
@@ -283,24 +288,26 @@ export function registerProjectCatalogRoutes(app: FastifyInstance, context: Proj
       const name = text(body.name, 120);
       const controller = new AbortController();
       const disconnect = () => { if (!reply.raw.writableEnded) controller.abort(); };
-      reply.raw.on("close", disconnect);
-      const template = await templateCache.download(body.templateUrl, controller.signal)
-        .finally(() => reply.raw.off("close", disconnect));
-      if (controller.signal.aborted) return;
-      // Downloading may take time; do not create after access was revoked.
-      const creator = requireProjectCreator(request);
-      let project: ProjectRow;
-      try { project = await importArchive(request, creator, name, template.archive); }
-      catch (error) {
-        if (error instanceof HttpError) throw error;
+      reply.raw.once("close", disconnect);
+      if (reply.raw.destroyed) disconnect();
+      try {
+        const template = await templateCache.download(body.templateUrl, controller.signal);
+        controller.signal.throwIfAborted();
+        // Downloading may take time; do not create after access was revoked.
+        const creator = requireProjectCreator(request);
+        const project = await importArchive(request, creator, name, template.archive, controller.signal);
+        if (!template.cached) void templateCache.store(body.templateUrl, template);
+        return reply.code(201).send({ project: projectJson({
+          ...project, permission: "owner", owner_username: creator.username, owner_display_name: creator.display_name,
+          last_modified_username: creator.username, last_modified_display_name: creator.display_name
+        }) });
+      } catch (error) {
+        if (controller.signal.aborted) return reply.hijack();
         if (error instanceof ZipValidationError) return apiError(reply, 400, error.code, error.details);
-        return apiError(reply, 400, "ZIP_INVALID");
+        throw error;
+      } finally {
+        reply.raw.off("close", disconnect);
       }
-      if (!template.cached) await templateCache.store(body.templateUrl, template.archive);
-      return reply.code(201).send({ project: projectJson({
-        ...project, permission: "owner", owner_username: creator.username, owner_display_name: creator.display_name,
-        last_modified_username: creator.username, last_modified_display_name: creator.display_name
-      }) });
     }
     const project: ProjectRow = {
       id: randomUUID(), owner_id: user.id, last_modified_by: user.id, name: text(body?.name, 120),
@@ -336,9 +343,8 @@ export function registerProjectCatalogRoutes(app: FastifyInstance, context: Proj
       requireProjectCreator(request);
       project = await importArchive(request, user, name, archive);
     } catch (error) {
-      if (error instanceof HttpError) throw error;
       if (error instanceof ZipValidationError) return apiError(reply, 400, error.code, error.details);
-      return apiError(reply, 400, "ZIP_INVALID");
+      throw error;
     }
     return reply.code(201).send({ project: projectJson({
       ...project, permission: "owner", owner_username: user.username, owner_display_name: user.display_name,

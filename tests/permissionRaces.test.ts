@@ -117,7 +117,7 @@ it.each(["upload", "template"])("rejects project creation revoked before the %s 
   const writer = new ZipWriter(new Uint8ArrayWriter(), { useWebWorkers: false });
   await writer.add("main.tex", new TextReader("\\documentclass{article}\n\\begin{document}Test\\end{document}"));
   const archive = Buffer.from(await writer.close());
-  vi.spyOn(templateDownload, "downloadProjectTemplate").mockResolvedValue(archive);
+  vi.spyOn(templateDownload, "downloadProjectTemplate").mockResolvedValue({ archive, cacheUntil: null });
   const entered = deferred<void>(), release = deferred<void>();
   const extract = zip.extractProjectZip;
   vi.spyOn(zip, "extractProjectZip").mockImplementationOnce(async (...args) => {
