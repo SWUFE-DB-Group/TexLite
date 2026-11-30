@@ -1745,7 +1745,18 @@ practical choice when a repository may be created after token configuration.
 Only the owner can commit, push, checkout, restore, or configure the project
 repository. Transferring ownership changes which account credential is used;
 the former owner's personal token remains with that account. Commit messages
-are entered explicitly. Normal checkout preserves local changes and refuses
+are entered explicitly. TexLite manages one local backup branch, starting with
+the new GitHub repository's default branch or retaining an existing local
+branch. The history panel follows that branch. Checking out a historical
+commit records the local branch to return to; it does not create a new branch.
+GitHub repository setup checks the local backup branch and records the
+creation attempt before contacting GitHub. If binding fails, retrying the
+same name can finish setup using the matching repository-creation marker
+in the GitHub description. A retry must explicitly select the original
+visibility; a different visibility requires a different name. Existing
+repositories without that marker are not implicitly bound. Working diff previews report how many untracked files
+they skipped; the preview limit does not limit commits.
+Normal checkout preserves local changes and refuses
 conflicts; only the explicit force option discards tracked, untracked, and
 ignored working-tree files. Git operations use the same project coordination
 and durable-flush boundary as other source replacements.

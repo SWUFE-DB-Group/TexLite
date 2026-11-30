@@ -12,7 +12,7 @@ export interface ApiRequestInit extends RequestInit {
 }
 
 export class ApiError extends Error {
-  constructor(message: string, public readonly status: number, public readonly code: string | null = null) {
+  constructor(message: string, public readonly status: number, public readonly code: string | null = null, public readonly body: unknown = null) {
     super(message);
   }
 }
@@ -70,7 +70,7 @@ export async function api<T>(url: string, options: ApiRequestInit = {}): Promise
     if (response.status === 401 && !suppressSessionExpired && typeof window !== "undefined") {
       window.dispatchEvent(new Event("texlite:session-expired"));
     }
-    throw new ApiError(localizedResponseError(body, response.status), response.status, responseErrorCode(body));
+    throw new ApiError(localizedResponseError(body, response.status), response.status, responseErrorCode(body), body);
   }
   return body as T;
 }
@@ -110,7 +110,7 @@ export function apiUpload<T>(
       }
       if (xhr.status < 200 || xhr.status >= 300) {
         if (xhr.status === 401 && typeof window !== "undefined") window.dispatchEvent(new Event("texlite:session-expired"));
-        reject(new ApiError(localizedResponseError(responseBody, xhr.status), xhr.status, responseErrorCode(responseBody)));
+        reject(new ApiError(localizedResponseError(responseBody, xhr.status), xhr.status, responseErrorCode(responseBody), responseBody));
         return;
       }
       resolve(responseBody as T);

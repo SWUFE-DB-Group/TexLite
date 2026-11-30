@@ -3,7 +3,7 @@ import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { GitDialog } from "../src/client/GitDialog";
-import { api } from "../src/client/api";
+import { ApiError, api } from "../src/client/api";
 import i18n from "../src/client/i18n";
 import type { Project } from "../src/client/types";
 
@@ -19,9 +19,11 @@ it("toggles the current diff without refetching on close, refreshes on reopen an
   await i18n.changeLanguage("en");
   const commit = { sha: "abc", shortSha: "abc", message: "Earlier version", authorName: "Author", authoredAt: "2026-11-01" };
   let content = "+First change";
+  let omittedUntrackedFiles = 0;
   vi.mocked(api).mockImplementation(async (url) => {
     if (url.endsWith("/history")) return { commits: [commit] };
-    if (url.includes("/diff")) return { title: "Changes", diff: url.includes("revision=") ? "+Historical change" : content, truncated: false };
+    if (url.includes("revision=")) return { title: "Changes", diff: "+Historical change", truncated: false, omittedUntrackedFiles: 0 };
+    if (url.includes("/diff")) return { title: "Changes", diff: content, truncated: omittedUntrackedFiles > 0, omittedUntrackedFiles };
     return { status: { initialized: true, tokenConfigured: false, latestCommit: commit, branch: "main", dirty: true, ahead: 0, restorable: true,
       commitIdentity: { name: "admin", email: "admin@texlite.com" } } };
   });
@@ -46,8 +48,10 @@ it("toggles the current diff without refetching on close, refreshes on reopen an
   expect(current().getAttribute("aria-pressed")).toBe("false");
   expect(requests()).toBe(beforeClose); expect(flush).toHaveBeenCalledTimes(beforeFlush);
   content = "+Updated change";
+  omittedUntrackedFiles = 1;
   await click(current());
   expect(host.querySelector(".git-diff")?.textContent).toContain("Updated change");
+  expect(host.querySelector(".git-diff-heading small")?.textContent).toContain("1 untracked file omitted");
   const tabs = host.querySelectorAll<HTMLButtonElement>('[role="tab"]');
   await click(tabs[1]);
   expect(host.querySelector(".git-action-row, .git-diff-section")).toBeNull();
@@ -62,4 +66,77 @@ it("toggles the current diff without refetching on close, refreshes on reopen an
   expect(host.querySelector(".git-dialog-modal-fullscreen")).not.toBeNull();
   await click(current());
   expect(host.querySelector(".git-diff-section, .git-dialog-modal-fullscreen")).toBeNull();
+});
+
+it("keeps private selected on open and requires explicit opt-in to resume a public repository", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  await i18n.changeLanguage("en");
+  const status = { initialized: true, tokenConfigured: true, latestCommit: null, branch: "main",
+    pendingRepository: { name: "custom-backup", isPrivate: false }, commitIdentity: { name: "Owner", email: "owner@example.test" } };
+  vi.mocked(api).mockImplementation(async (url, request) => {
+    if (url.endsWith("/git/repository") && request?.method === "POST") {
+      return { status: { ...status, repositoryName: "custom-backup", remoteUrl: "https://github.com/owner/custom-backup.git", pendingRepository: null } };
+    }
+    return { status };
+  });
+  host = document.createElement("div"); document.body.append(host); root = createRoot(host);
+  await act(async () => root.render(createElement(GitDialog, { open: true, project: { id: "project", name: "Paper" } as Project,
+    onBeforeMutation: async () => true, onOpenChange: vi.fn() })));
+  const retry = host.querySelector<HTMLButtonElement>("button.git-primary-action")!;
+  const visibility = host.querySelector<HTMLInputElement>(".git-section-content input[type=checkbox]")!;
+  expect(retry.textContent).toBe(i18n.t("git.retryRepositorySetup"));
+  expect(host.querySelector<HTMLInputElement>(".git-section-content input:not([type=checkbox])")?.value).toBe("custom-backup");
+  expect(visibility.checked).toBe(true);
+  expect(retry.disabled).toBe(true);
+  expect(host.textContent).toContain(i18n.t("git.pendingPublicRepository", { name: "custom-backup" }));
+  await act(async () => visibility.click());
+  expect(retry.disabled).toBe(false);
+  await act(async () => retry.click());
+  expect(api).toHaveBeenCalledWith("/api/projects/project/git/repository", {
+    method: "POST", body: JSON.stringify({ name: "custom-backup", private: false })
+  });
+  expect(host.textContent).toContain(i18n.t("git.repositoryCreated"));
+});
+
+it("surfaces an older public attempt without changing a private selection or submitting again", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  await i18n.changeLanguage("en");
+  const status = { initialized: true, tokenConfigured: true, latestCommit: null, branch: "main",
+    pendingRepository: { name: "newer-backup", isPrivate: true }, commitIdentity: { name: "Owner", email: "owner@example.test" } };
+  const posted: Array<{ name: string; private: boolean }> = [];
+  vi.mocked(api).mockImplementation(async (url, request) => {
+    if (url.endsWith("/git/repository") && request?.method === "POST") {
+      const body = JSON.parse(String(request.body)) as { name: string; private: boolean };
+      posted.push(body);
+      if (body.name === "older-backup") throw new ApiError("Visibility differs", 409, "GIT_REPOSITORY_VISIBILITY_CONFLICT", {
+        pendingRepository: { name: "older-backup", isPrivate: false }
+      });
+      return { status: { ...status, repositoryName: body.name, remoteUrl: `https://github.com/owner/${body.name}.git`,
+        pendingRepository: null } };
+    }
+    return { status };
+  });
+  host = document.createElement("div"); document.body.append(host); root = createRoot(host);
+  await act(async () => root.render(createElement(GitDialog, { open: true, project: { id: "project", name: "Paper" } as Project,
+    onBeforeMutation: async () => true, onOpenChange: vi.fn() })));
+  const name = host.querySelector<HTMLInputElement>(".git-section-content input:not([type=checkbox])")!;
+  const visibility = host.querySelector<HTMLInputElement>(".git-section-content input[type=checkbox]")!;
+  const submit = host.querySelector<HTMLButtonElement>("button.git-primary-action")!;
+  const rename = (value: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(name, value);
+    name.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+
+  expect(name.value).toBe("newer-backup");
+  await rename("older-backup");
+  await act(async () => submit.click());
+  expect(host.textContent).toContain(i18n.t("git.pendingPublicRepository", { name: "older-backup" }));
+  expect(visibility.checked).toBe(true);
+  expect(submit.disabled).toBe(true);
+  expect(posted).toEqual([{ name: "older-backup", private: true }]);
+
+  await rename("new-private-name");
+  expect(submit.disabled).toBe(false);
+  await act(async () => submit.click());
+  expect(posted.at(-1)).toEqual({ name: "new-private-name", private: true });
 });

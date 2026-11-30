@@ -613,16 +613,22 @@ describe("database migrations", () => {
           { version: 26, name: "add_pending_project_deletions" },
           { version: 27, name: "add_project_tex_fmt_config" },
           { version: 28, name: "track_agent_native_session_storage" },
-          { version: 29, name: "track_agent_recovery_snapshot" }
+          { version: 29, name: "track_agent_recovery_snapshot" },
+          { version: 30, name: "track_github_repository_creation" }
         ]);
 
       // The old untracked migration copied this tag at every startup. Once
       // the baseline has been recorded, a deliberate deletion stays deleted.
       migrated.prepare("DELETE FROM user_tags WHERE id = 'tag-1'").run();
+      migrated.prepare(`INSERT INTO project_git_repository_attempts
+        (project_id, owner_id, github_login, repository_name, attempt_id, private, align_unborn)
+        VALUES ('project-1', 'user-1', 'test-owner', 'test-backup', 'test-attempt', 1, 0)`).run();
       migrated.close();
       migrated = openDatabase(config);
       expect(migrated.prepare("SELECT COUNT(*) AS count FROM user_tags WHERE id = 'tag-1'").get())
         .toEqual({ count: 0 });
+      expect(migrated.prepare("SELECT repository_name, attempt_id FROM project_git_repository_attempts WHERE project_id = 'project-1'").get())
+        .toEqual({ repository_name: "test-backup", attempt_id: "test-attempt" });
       expect(migrated.prepare("SELECT version, name FROM texlite_schema_migrations").all())
         .toEqual([
           { version: 1, name: "baseline_schema_and_legacy_upgrade" },
@@ -653,7 +659,8 @@ describe("database migrations", () => {
           { version: 26, name: "add_pending_project_deletions" },
           { version: 27, name: "add_project_tex_fmt_config" },
           { version: 28, name: "track_agent_native_session_storage" },
-          { version: 29, name: "track_agent_recovery_snapshot" }
+          { version: 29, name: "track_agent_recovery_snapshot" },
+          { version: 30, name: "track_github_repository_creation" }
         ]);
 
       migrated.prepare("INSERT INTO sessions (id, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)")
@@ -693,7 +700,7 @@ describe("database migrations", () => {
 
       database = openDatabase(config);
       expect(database.prepare("SELECT COUNT(*) AS count FROM user_tags").get()).toEqual({ count: 0 });
-      expect(database.prepare("SELECT version FROM texlite_schema_migrations").all()).toEqual(Array.from({ length: 29 }, (_, i) => ({ version: i + 1 })));
+      expect(database.prepare("SELECT version FROM texlite_schema_migrations").all()).toEqual(Array.from({ length: 30 }, (_, i) => ({ version: i + 1 })));
       expect(database.prepare("SELECT last_modified_by FROM projects WHERE id = 'project-1'").get())
         .toEqual({ last_modified_by: null });
       expect(database.prepare("SELECT main_file FROM compile_runs WHERE id = 'run-1'").get())
@@ -822,7 +829,7 @@ describe("database migrations", () => {
 
       const migrated = openDatabase(config);
       try {
-        expect(migrated.prepare("SELECT version FROM texlite_schema_migrations").all()).toEqual(Array.from({ length: 29 }, (_, i) => ({ version: i + 1 })));
+        expect(migrated.prepare("SELECT version FROM texlite_schema_migrations").all()).toEqual(Array.from({ length: 30 }, (_, i) => ({ version: i + 1 })));
       } finally {
         migrated.close();
       }

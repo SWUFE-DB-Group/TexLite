@@ -14,6 +14,11 @@ export interface GitCommit {
   message: string;
 }
 
+export interface PendingGitRepository {
+  name: string;
+  isPrivate: boolean;
+}
+
 export interface ProjectGitStatus {
   initialized: boolean;
   tokenConfigured: boolean;
@@ -21,7 +26,9 @@ export interface ProjectGitStatus {
   remoteUrl: string | null;
   repositoryName: string | null;
   repositoryHtmlUrl: string | null;
-  defaultBranch: string;
+  pendingRepository: PendingGitRepository | null;
+  /** Local backup branch to return to; null when no safe target is known. */
+  defaultBranch: string | null;
   branch: string | null;
   dirty: boolean;
   restorable: boolean;
@@ -30,4 +37,11 @@ export interface ProjectGitStatus {
   latestCommit: GitCommit | null;
   /** The project owner's configured author identity for new commits. */
   commitIdentity: GitIdentity;
+}
+
+export interface ProjectGitDiff {
+  title: string;
+  diff: string;
+  truncated: boolean;
+  omittedUntrackedFiles: number;
 }

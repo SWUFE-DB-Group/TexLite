@@ -75,6 +75,16 @@ describe("client API session handling", () => {
       .rejects.toMatchObject({ name: "Error", status: 200, code: "INVALID_RESPONSE" });
   });
 
+  it("preserves structured repository visibility conflicts for the setup dialog", async () => {
+    const pendingRepository = { name: "older-backup", isPrivate: false };
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({
+      code: "GIT_REPOSITORY_VISIBILITY_CONFLICT", error: "Visibility differs.", pendingRepository
+    }, { status: 409 })));
+    await expect(api("/api/projects/project-1/git/repository", { method: "POST", body: "{}" })).rejects.toMatchObject({
+      status: 409, code: "GIT_REPOSITORY_VISIBILITY_CONFLICT", body: { pendingRepository }
+    });
+  });
+
   it.each(["en", "zh", "zh-Hant"])("localizes the outdated-client refresh hint in %s without reloading automatically", async (locale) => {
     await i18n.changeLanguage(locale);
     const windowTarget = new EventTarget();

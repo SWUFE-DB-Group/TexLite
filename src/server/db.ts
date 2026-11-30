@@ -287,6 +287,18 @@ const databaseMigrations: readonly DatabaseMigration[] = [
   { version: 29, name: "track_agent_recovery_snapshot", apply: (db) => {
     if (!missingColumn(db, "agent_tasks", "recovery_snapshot_pending")) return;
     db.exec("ALTER TABLE agent_tasks ADD COLUMN recovery_snapshot_pending INTEGER NOT NULL DEFAULT 0 CHECK (recovery_snapshot_pending IN (0, 1))");
+  } },
+  { version: 30, name: "track_github_repository_creation", apply: (db) => {
+    db.exec(`CREATE TABLE IF NOT EXISTS project_git_repository_attempts (
+      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      github_login TEXT NOT NULL COLLATE NOCASE,
+      repository_name TEXT NOT NULL COLLATE NOCASE,
+      attempt_id TEXT NOT NULL,
+      private INTEGER NOT NULL CHECK (private IN (0, 1)),
+      align_unborn INTEGER NOT NULL CHECK (align_unborn IN (0, 1)),
+      PRIMARY KEY (project_id, owner_id, github_login, repository_name)
+    )`);
   } }
 ];
 

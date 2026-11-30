@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
+import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import type { Config } from "./config.js";
 import type { DatabaseConnection, ProjectRow, UserRow } from "./db.js";
@@ -8,11 +8,12 @@ import { assertGitAvailable } from "./environment.js";
 import { assertNoSourceSymlinks, sourceRoot, symbolicLinkError } from "./files.js";
 import { httpError } from "./http.js";
 import { afterProcessStop, detachedProcessGroup, spawnOwnedCommand, stopProcessTree } from "./processTree.js";
-import type { GitCommit, GitIdentity, ProjectGitStatus } from "../shared/gitProtocol.js";
+import type { GitCommit, GitIdentity, ProjectGitDiff, ProjectGitStatus } from "../shared/gitProtocol.js";
 export type { GitCommit, GitIdentity, ProjectGitStatus } from "../shared/gitProtocol.js";
 
 const MAX_COMMAND_OUTPUT = 8 * 1024 * 1024;
 const MAX_DIFF_OUTPUT = 1024 * 1024;
+const MAX_DIFF_UNTRACKED_FILES = 100;
 // Conflict recovery copies are local safety artifacts, never backup content.
 const backupPaths = [".", ":(top,exclude).texlite-agent-conflicts"];
 
@@ -34,6 +35,23 @@ interface UserGitHubSettingsRow {
   git_email: string | null;
   created_at: string;
   updated_at: string;
+}
+
+interface RepositoryAttempt {
+  repository_name: string;
+  attempt_id: string;
+  private: number;
+  align_unborn: number;
+}
+
+interface GitHubRepository {
+  name?: unknown;
+  owner?: { login?: unknown };
+  description?: unknown;
+  private?: unknown;
+  clone_url?: unknown;
+  html_url?: unknown;
+  default_branch?: unknown;
 }
 
 export interface GitHubAccountStatus {
@@ -66,23 +84,20 @@ export class ProjectGitService {
     assertNoSourceSymlinks(this.config, project.id);
     const settings = this.settings(project.id);
     const account = this.userSettings(project.owner_id);
+    const attempt = !settings?.remote_url && account?.github_login
+      ? this.latestRepositoryAttempt(project, account.github_login) : undefined;
+    const pendingRepository = attempt ? { name: attempt.repository_name, isPrivate: Boolean(attempt.private) } : null;
     const commitIdentity = this.identityForUser(project.owner_id);
-    const gitDirectory = path.join(sourceRoot(this.config, project.id), ".git");
-    let gitStat: fs.Stats | null = null;
-    try { gitStat = fs.lstatSync(gitDirectory); }
-    catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-    }
-    if (gitStat && !gitStat.isDirectory()) throw symbolicLinkError(".git");
-    const initialized = Boolean(gitStat);
-    if (!initialized) return {
+    const root = sourceRoot(this.config, project.id);
+    if (!this.gitDirectoryExists(root)) return {
       initialized: false,
       tokenConfigured: Boolean(account?.token_ciphertext),
       githubLogin: account?.github_login ?? null,
       remoteUrl: settings?.remote_url ?? null,
       repositoryName: settings?.repository_name ?? null,
       repositoryHtmlUrl: settings?.repository_html_url ?? null,
-      defaultBranch: settings?.default_branch ?? "main",
+      pendingRepository,
+      defaultBranch: null,
       branch: null,
       dirty: false,
       restorable: false,
@@ -91,11 +106,8 @@ export class ProjectGitService {
       latestCommit: null,
       commitIdentity
     };
-    const root = sourceRoot(this.config, project.id);
     const porcelain = (await this.git(root, ["status", "--porcelain=v1", "--", ...backupPaths])).stdout.trim();
-    const branchResult = await this.git(root, ["symbolic-ref", "--quiet", "--short", "HEAD"], [1]);
-    const branch = branchResult.code === 0 ? branchResult.stdout.trim() : null;
-    const remoteResult = await this.git(root, ["remote", "get-url", "origin"], [2]);
+    const branch = await this.currentBranch(root);
     const latestResult = await this.git(root, ["log", "-1", "--format=%H%x1f%h%x1f%an%x1f%ae%x1f%aI%x1f%s"], [128]);
     const upstreamResult = branch
       ? await this.git(root, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"], [128])
@@ -108,10 +120,13 @@ export class ProjectGitService {
       initialized: true,
       tokenConfigured: Boolean(account?.token_ciphertext),
       githubLogin: account?.github_login ?? null,
-      remoteUrl: settings?.remote_url ?? (remoteResult.code === 0 ? remoteResult.stdout.trim() : null),
+      // A local origin can already exist even when the binding transaction
+      // failed. Only project metadata confirms a complete binding.
+      remoteUrl: settings?.remote_url ?? null,
       repositoryName: settings?.repository_name ?? null,
       repositoryHtmlUrl: settings?.repository_html_url ?? null,
-      defaultBranch: settings?.default_branch ?? branch ?? "main",
+      pendingRepository,
+      defaultBranch: branch ?? await this.detachedBackupBranch(root, settings?.default_branch),
       branch,
       dirty: Boolean(porcelain),
       restorable: porcelain.split("\n").some((line) => Boolean(line) && !line.startsWith("??")),
@@ -175,33 +190,86 @@ export class ProjectGitService {
   }
 
   async createGitHubRepository(project: ProjectRow, name: string, isPrivate: boolean): Promise<ProjectGitStatus> {
-    if (!/^[A-Za-z0-9._-]{1,100}$/.test(name)) throw httpError(400, "GIT_REPOSITORY_NAME_INVALID");
+    if (!/^[A-Za-z0-9._-]{1,100}$/.test(name) || name === "." || name === "..") throw httpError(400, "GIT_REPOSITORY_NAME_INVALID");
     await this.ensureGitAvailable();
     const account = this.requireUserTokenSettings(project.owner_id);
     const settings = this.settings(project.id);
     if (settings?.remote_url) throw httpError(409, "GIT_REMOTE_ALREADY_CONFIGURED");
+    const login = account.github_login;
+    if (!login) throw httpError(409, "GIT_TOKEN_NOT_CONFIGURED");
+    const prior = this.db.prepare(`SELECT * FROM project_git_repository_attempts
+      WHERE project_id = ? AND owner_id = ? AND github_login = ? AND repository_name = ?`)
+      .get(project.id, project.owner_id, login, name) as RepositoryAttempt | undefined;
+    if (prior && Boolean(prior.private) !== isPrivate) {
+      // Never substitute an older visibility choice for this request, even
+      // if there's no remote repository yet. No GitHub call has been made.
+      throw httpError(409, "GIT_REPOSITORY_VISIBILITY_CONFLICT", {
+        pendingRepository: { name: prior.repository_name, isPrivate: Boolean(prior.private) }
+      });
+    }
     const token = decryptToken(this.config, account.token_ciphertext!);
-    const repository = await this.githubRequest<{
-      name?: unknown; clone_url?: unknown; html_url?: unknown; default_branch?: unknown;
-    }>(token, "/user/repos", {
+    const root = sourceRoot(this.config, project.id);
+    assertNoSourceSymlinks(this.config, project.id);
+    const initialized = this.gitDirectoryExists(root);
+    let branch = initialized
+      ? await this.currentBranch(root) ?? await this.detachedBackupBranch(root, settings?.default_branch)
+      : "main";
+    if (!branch) throw httpError(409, "GIT_BACKUP_BRANCH_NOT_FOUND");
+
+    this.ensureProjectSettings(project.id);
+    const attempt: RepositoryAttempt = prior ?? {
+      repository_name: name, attempt_id: randomUUID(), private: Number(isPrivate),
+      align_unborn: Number(!initialized || Boolean(this.latestRepositoryAttempt(project, login)?.align_unborn))
+    };
+    if (!prior) {
+      // Publish the attempt before contacting GitHub. If the create
+      // succeeds but its response or the bind is lost, the marker lets
+      // us distinguish our repository from an unrelated name collision.
+      this.db.prepare(`INSERT INTO project_git_repository_attempts
+        (project_id, owner_id, github_login, repository_name, attempt_id, private, align_unborn)
+        VALUES (?, ?, ?, ?, ?, ?, ?)`)
+        .run(project.id, project.owner_id, login, name, attempt.attempt_id, attempt.private, attempt.align_unborn);
+    }
+    await this.ensureRepository(project, branch);
+    const currentRemote = await this.git(root, ["remote", "get-url", "origin"], [2]);
+
+    const marker = `[TexLite backup ${attempt.attempt_id}]`;
+    let repository = prior ? await this.githubRequest<GitHubRepository | null>(token,
+      `/repos/${encodeURIComponent(login)}/${encodeURIComponent(attempt.repository_name)}`, { method: "GET" }, { notFound: null }) : null;
+    if (repository && (typeof repository.description !== "string" || !repository.description.endsWith(marker)
+      || typeof repository.owner?.login !== "string" || repository.owner.login.toLowerCase() !== login.toLowerCase()
+      || typeof repository.name !== "string" || repository.name.toLowerCase() !== name.toLowerCase()
+      || repository.private !== isPrivate)) {
+      throw httpError(409, "GIT_REPOSITORY_NAME_TAKEN");
+    }
+    repository ??= await this.githubRequest<GitHubRepository>(token, "/user/repos", {
       method: "POST",
-      body: JSON.stringify({ name, private: isPrivate, auto_init: false, description: `Backup of ${project.name}` })
+      body: JSON.stringify({ name: attempt.repository_name, private: isPrivate, auto_init: false,
+        description: `Backup of ${project.name} ${marker}` })
     });
-    if (typeof repository.clone_url !== "string" || typeof repository.html_url !== "string") {
+    const { clone_url: cloneUrl, html_url: htmlUrl, name: repositoryName } = repository;
+    if (typeof cloneUrl !== "string" || typeof htmlUrl !== "string" || repository.private !== isPrivate) {
       throw httpError(502, "GIT_REPOSITORY_RESPONSE_INVALID");
     }
-    await this.ensureRepository(project);
-    this.ensureProjectSettings(project.id);
-    const root = sourceRoot(this.config, project.id);
-    const currentRemote = await this.git(root, ["remote", "get-url", "origin"], [2]);
-    if (currentRemote.code === 0) await this.git(root, ["remote", "set-url", "origin", repository.clone_url]);
-    else await this.git(root, ["remote", "add", "origin", repository.clone_url]);
-    const defaultBranch = typeof repository.default_branch === "string" && repository.default_branch
+    const remoteBranch = typeof repository.default_branch === "string" && repository.default_branch
       ? repository.default_branch : "main";
-    this.db.prepare(`UPDATE project_git_settings SET remote_url = ?, repository_name = ?,
-      repository_html_url = ?, default_branch = ?, updated_at = ? WHERE project_id = ?`)
-      .run(repository.clone_url, typeof repository.name === "string" ? repository.name : name,
-        repository.html_url, defaultBranch, new Date().toISOString(), project.id);
+    // Align only the placeholder branch we created, never an existing
+    // branch with commits (including work committed between retries).
+    if (attempt.align_unborn && branch === "main" && remoteBranch !== branch
+      && await this.currentBranch(root) === branch
+      && (await this.git(root, ["rev-parse", "--verify", "HEAD"], [128])).code !== 0) {
+      await this.initializeBranch(root, remoteBranch);
+      branch = remoteBranch;
+    }
+    if (currentRemote.code === 0) await this.git(root, ["remote", "set-url", "origin", cloneUrl]);
+    else await this.git(root, ["remote", "add", "origin", cloneUrl]);
+    this.db.transaction(() => {
+      this.db.prepare(`UPDATE project_git_settings SET remote_url = ?, repository_name = ?,
+        repository_html_url = ?, default_branch = ?, updated_at = ? WHERE project_id = ?`)
+        .run(cloneUrl, typeof repositoryName === "string" ? repositoryName : name,
+          htmlUrl, branch, new Date().toISOString(), project.id);
+      this.db.prepare("DELETE FROM project_git_repository_attempts WHERE project_id = ?").run(project.id);
+    })();
     return this.status(project);
   }
 
@@ -210,8 +278,7 @@ export class ProjectGitService {
     if (!message || message.length > 300) throw httpError(400, "GIT_COMMIT_MESSAGE_INVALID");
     const root = this.requireRepository(project.id);
     assertNoSourceSymlinks(this.config, project.id);
-    const branch = await this.git(root, ["symbolic-ref", "--quiet", "--short", "HEAD"], [1]);
-    if (branch.code !== 0) throw httpError(409, "GIT_DETACHED_HEAD");
+    if (!await this.currentBranch(root)) throw httpError(409, "GIT_DETACHED_HEAD");
     await this.git(root, ["add", "--all", "--", ...backupPaths]);
     const staged = await this.git(root, ["diff", "--cached", "--quiet", "--", ...backupPaths], [1]);
     if (staged.code === 0) throw httpError(409, "GIT_NO_CHANGES");
@@ -244,10 +311,8 @@ export class ProjectGitService {
     assertNoSourceSymlinks(this.config, project.id);
     const head = await this.git(root, ["rev-parse", "--verify", "HEAD"], [128]);
     if (head.code !== 0) throw httpError(409, "GIT_NO_COMMIT");
-    const branchResult = await this.git(root, ["symbolic-ref", "--quiet", "--short", "HEAD"], [1]);
-    if (branchResult.code !== 0) throw httpError(409, "GIT_DETACHED_HEAD");
-    const branch = branchResult.stdout.trim();
-    if (!/^[A-Za-z0-9._/-]+$/.test(branch)) throw httpError(400, "GIT_BRANCH_INVALID");
+    const branch = await this.currentBranch(root);
+    if (!branch) throw httpError(409, "GIT_DETACHED_HEAD");
     const token = decryptToken(this.config, account.token_ciphertext!);
     await this.git(root, ["push", "--set-upstream", "origin", `HEAD:refs/heads/${branch}`], [], this.authEnvironment(token));
     return this.status(project);
@@ -255,15 +320,18 @@ export class ProjectGitService {
 
   async history(project: ProjectRow): Promise<GitCommit[]> {
     const root = this.requireRepository(project.id);
-    const result = await this.git(root, ["log", "--all", "-n", "100", "--format=%H%x1f%h%x1f%an%x1f%ae%x1f%aI%x1f%s"], [128]);
+    const branch = await this.currentBranch(root) ?? await this.detachedBackupBranch(root, this.settings(project.id)?.default_branch);
+    if (!branch) return [];
+    const result = await this.git(root, ["log", "-n", "100", "--format=%H%x1f%h%x1f%an%x1f%ae%x1f%aI%x1f%s", `refs/heads/${branch}`, "--"], [128]);
     if (result.code !== 0 || !result.stdout.trim()) return [];
     return result.stdout.trim().split("\n").map(parseCommit);
   }
 
-  async diff(project: ProjectRow, revision?: string): Promise<{ title: string; diff: string; truncated: boolean }> {
+  async diff(project: ProjectRow, revision?: string): Promise<ProjectGitDiff> {
     const root = this.requireRepository(project.id);
     let title = "Working tree";
     let output = "";
+    let omittedUntrackedFiles = 0;
     if (revision) {
       const sha = validateRevision(revision);
       await this.verifyCommit(root, sha);
@@ -273,32 +341,50 @@ export class ProjectGitService {
       const hasHead = (await this.git(root, ["rev-parse", "--verify", "HEAD"], [128])).code === 0;
       if (hasHead) output = (await this.git(root, ["diff", "--no-ext-diff", "--unified=3", "HEAD", "--", ...backupPaths])).stdout;
       const untracked = (await this.git(root, ["ls-files", "--others", "--exclude-standard", "-z", "--", ...backupPaths])).stdout
-        .split("\0").filter(Boolean).slice(0, 100);
-      for (const file of untracked) {
+        .split("\0").filter(Boolean);
+      let previewed = 0;
+      for (const file of untracked.slice(0, MAX_DIFF_UNTRACKED_FILES)) {
+        if (Buffer.byteLength(output, "utf8") >= MAX_DIFF_OUTPUT) break;
         const addition = await this.git(root, ["diff", "--no-index", "--", "/dev/null", file], [1]);
         output += `${output && !output.endsWith("\n") ? "\n" : ""}${addition.stdout}`;
-        if (Buffer.byteLength(output, "utf8") > MAX_DIFF_OUTPUT) break;
+        previewed++;
       }
+      omittedUntrackedFiles = untracked.length - previewed;
     }
     const bytes = Buffer.byteLength(output, "utf8");
     return {
       title,
       diff: bytes > MAX_DIFF_OUTPUT ? Buffer.from(output).subarray(0, MAX_DIFF_OUTPUT).toString("utf8") : output,
-      truncated: bytes > MAX_DIFF_OUTPUT
+      truncated: bytes > MAX_DIFF_OUTPUT || omittedUntrackedFiles > 0,
+      omittedUntrackedFiles
     };
   }
 
   async checkout(project: ProjectRow, revisionInput: string | null, force: boolean): Promise<string> {
     const root = this.requireRepository(project.id);
     const settings = this.settings(project.id);
-    const revision = revisionInput === null ? settings?.default_branch ?? "main" : validateRevision(revisionInput);
-    const target = revisionInput === null ? revision : await this.verifyCommit(root, revision);
-    await this.assertRevisionHasNoSymlinks(root, target);
+    const branch = await this.currentBranch(root);
+    const returning = revisionInput === null;
+    const target = returning
+      ? branch ?? await this.detachedBackupBranch(root, settings?.default_branch)
+      : await this.verifyCommit(root, validateRevision(revisionInput));
+    if (target === null) throw httpError(409, "GIT_BACKUP_BRANCH_NOT_FOUND");
+    await this.assertRevisionHasNoSymlinks(root, returning ? `refs/heads/${target}` : target);
+    const backupBranch = returning ? target : branch;
+    if (backupBranch && settings?.default_branch !== backupBranch) {
+      // The stored value in older projects came from GitHub, not the local
+      // repo. Persist the verified local branch before changing HEAD.
+      this.ensureProjectSettings(project.id);
+      this.db.prepare("UPDATE project_git_settings SET default_branch = ?, updated_at = ? WHERE project_id = ?")
+        .run(backupBranch, new Date().toISOString(), project.id);
+    }
     if (force) {
       await this.git(root, ["reset", "--hard", "HEAD"]);
       await this.git(root, ["clean", "-fdx"]);
     }
-    await this.git(root, ["-c", "core.hooksPath=/dev/null", "checkout", ...(revisionInput === null ? [] : ["--detach"]), ...(force ? ["--force"] : []), target]);
+    await this.git(root, returning
+      ? ["-c", "core.hooksPath=/dev/null", "switch", "--no-guess", ...(force ? ["--force"] : []), "--", target]
+      : ["-c", "core.hooksPath=/dev/null", "checkout", "--detach", ...(force ? ["--force"] : []), target]);
     assertNoSourceSymlinks(this.config, project.id);
     return target;
   }
@@ -312,36 +398,61 @@ export class ProjectGitService {
     assertNoSourceSymlinks(this.config, project.id);
   }
 
-  private async ensureRepository(project: ProjectRow): Promise<void> {
+  private async currentBranch(root: string): Promise<string | null> {
+    const result = await this.git(root, ["symbolic-ref", "--quiet", "HEAD"], [1]);
+    const ref = result.stdout.trim();
+    return result.code === 0 && ref.startsWith("refs/heads/") ? ref.slice("refs/heads/".length) : null;
+  }
+
+  private async detachedBackupBranch(root: string, saved?: string): Promise<string | null> {
+    const result = await this.git(root, ["for-each-ref", "--format=%(refname:strip=2)", "refs/heads/"]);
+    const branches = result.stdout.trim().split("\n").filter(Boolean);
+    if (saved && branches.includes(saved)) return saved;
+    // A legacy checkout may already be detached with an incorrect saved
+    // branch. Recover if there's exactly one local branch, never guess
+    // between branches and never create one from a remote tracking ref.
+    return branches.length === 1 ? branches[0] : null;
+  }
+
+  private async ensureRepository(project: ProjectRow, initialBranch: string): Promise<void> {
     const root = sourceRoot(this.config, project.id);
     assertNoSourceSymlinks(this.config, project.id);
     fs.mkdirSync(root, { recursive: true, mode: 0o700 });
-    const gitDirectory = path.join(root, ".git");
-    let gitStat: fs.Stats | null = null;
-    try { gitStat = fs.lstatSync(gitDirectory); }
-    catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-    }
-    if (gitStat) {
-      if (gitStat.isSymbolicLink() || !gitStat.isDirectory()) throw symbolicLinkError(".git");
-      return;
-    }
+    if (this.gitDirectoryExists(root)) return;
     await this.git(root, ["init"]);
-    await this.git(root, ["symbolic-ref", "HEAD", "refs/heads/main"]);
+    await this.initializeBranch(root, initialBranch);
+  }
+
+  private async initializeBranch(root: string, initialBranch: string): Promise<void> {
+    const ref = `refs/heads/${initialBranch}`;
+    if (initialBranch === "HEAD" || initialBranch.startsWith("-") || (await this.git(root, ["check-ref-format", ref], [1])).code !== 0) {
+      throw httpError(400, "GIT_BRANCH_INVALID");
+    }
+    await this.git(root, ["symbolic-ref", "HEAD", ref]);
   }
 
   private requireRepository(projectId: string): string {
     const root = sourceRoot(this.config, projectId);
     assertNoSourceSymlinks(this.config, projectId);
-    const gitDirectory = path.join(root, ".git");
-    let gitStat: fs.Stats | null = null;
-    try { gitStat = fs.lstatSync(gitDirectory); }
-    catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-    }
-    if (!gitStat) throw httpError(409, "GIT_REPOSITORY_NOT_INITIALIZED");
-    if (gitStat.isSymbolicLink() || !gitStat.isDirectory()) throw symbolicLinkError(".git");
+    if (!this.gitDirectoryExists(root)) throw httpError(409, "GIT_REPOSITORY_NOT_INITIALIZED");
     return root;
+  }
+
+  private gitDirectoryExists(root: string): boolean {
+    try {
+      if (!fs.lstatSync(path.join(root, ".git")).isDirectory()) throw symbolicLinkError(".git");
+    }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+      throw error;
+    }
+    return true;
+  }
+
+  private latestRepositoryAttempt(project: ProjectRow, login: string): RepositoryAttempt | undefined {
+    return this.db.prepare(`SELECT * FROM project_git_repository_attempts
+      WHERE project_id = ? AND owner_id = ? AND github_login = ? ORDER BY rowid DESC LIMIT 1`)
+      .get(project.id, project.owner_id, login) as RepositoryAttempt | undefined;
   }
 
   private settings(projectId: string): GitSettingsRow | undefined {
@@ -393,7 +504,7 @@ export class ProjectGitService {
     }
   }
 
-  private async githubRequest<T>(token: string, route: string, init: RequestInit): Promise<T> {
+  private async githubRequest<T>(token: string, route: string, init: RequestInit, options?: { notFound: T }): Promise<T> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.config.gitOperationTimeoutMs);
     try {
@@ -408,6 +519,7 @@ export class ProjectGitService {
           ...(init.body ? { "Content-Type": "application/json" } : {})
         }
       });
+      if (options && response.status === 404) return options.notFound;
       if (!response.ok) {
         const authError = classifyGitHubAuthFailure(response.status);
         if (authError) throw httpError(400, authError);

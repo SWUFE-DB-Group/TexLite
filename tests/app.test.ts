@@ -48,6 +48,10 @@ describe("texLite application", () => {
   let app: FastifyInstance;
   let cookie: string;
   let githubFailure: { pathSuffix: string; status: number; message: string; headers?: Record<string, string> } | null = null;
+  const githubRepositories = new Map<string, { name: string; clone_url: string; html_url: string; default_branch: string;
+    description: string; owner: { login: string }; private: boolean }>();
+  const githubCreates: string[] = [];
+  let githubRequestCount = 0;
 
   beforeAll(async () => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), "texlite-test-"));
@@ -61,6 +65,7 @@ describe("texLite application", () => {
       VALUES (?, 'admin', 'Administrator', ?, 'admin', 0, 0, 1, ?)`)
       .run(randomUUID(), await hashPassword("administrator password"), new Date().toISOString());
     const githubFetch: typeof fetch = async (input, init) => {
+      githubRequestCount++;
       const url = String(input);
       if (githubFailure && url.endsWith(githubFailure.pathSuffix)) {
         return Response.json({ message: githubFailure.message }, { status: githubFailure.status, headers: githubFailure.headers });
@@ -69,13 +74,24 @@ describe("texLite application", () => {
         return Response.json({ login: "texlite-owner" });
       }
       if (url.endsWith("/user/repos") && init?.method === "POST") {
-        const body = JSON.parse(String(init.body)) as { name: string };
-        return Response.json({
+        const body = JSON.parse(String(init.body)) as { name: string; description: string; private: boolean };
+        githubCreates.push(body.name);
+        if (githubRepositories.has(body.name)) return Response.json({ message: "Already exists" }, { status: 422 });
+        const repository = {
           name: body.name,
           clone_url: `https://github.com/texlite-owner/${body.name}.git`,
           html_url: `https://github.com/texlite-owner/${body.name}`,
-          default_branch: "main"
-        }, { status: 201 });
+          default_branch: ["git-backup-paper", "retry-backup"].includes(body.name) ? "trunk" : "main",
+          description: body.description,
+          owner: { login: "texlite-owner" },
+          private: body.private
+        };
+        githubRepositories.set(body.name, repository);
+        return Response.json(repository, { status: 201 });
+      }
+      const repository = init?.method === "GET" && /\/repos\/texlite-owner\/([^/]+)$/.exec(url);
+      if (repository && githubRepositories.has(repository[1])) {
+        return Response.json(githubRepositories.get(repository[1]));
       }
       return Response.json({ message: "Not found" }, { status: 404 });
     };
@@ -2209,6 +2225,114 @@ Another UniqueTerm appears here.
     }
   });
 
+  it("does not contact GitHub when the local backup branch is ambiguous", async () => {
+    const name = "ambiguous-backup";
+    const created = await app.inject({ method: "POST", url: "/api/projects", headers: { cookie }, payload: { name } });
+    const projectId = created.json().project.id as string;
+    const local = { cwd: sourceRoot(config, projectId) };
+    const repository = () => app.inject({ method: "POST", url: `/api/projects/${projectId}/git/repository`,
+      headers: { cookie }, payload: { name } });
+    await app.inject({ method: "PUT", url: "/api/account/github", headers: { cookie },
+      payload: { token: "github_pat_valid_test_token_1234567890" } });
+    try {
+      await execFileAsync("git", ["init"], local);
+      await execFileAsync("git", ["symbolic-ref", "HEAD", "refs/heads/main"], local);
+      const tree = await execFileAsync("git", ["write-tree"], local);
+      const commit = await execFileAsync("git", [
+        "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "-c", "commit.gpgSign=false",
+        "commit-tree", tree.stdout.trim(), "-m", "Initial"
+      ], local);
+      await execFileAsync("git", ["update-ref", "refs/heads/main", commit.stdout.trim()], local);
+      await execFileAsync("git", ["branch", "other"], local);
+      await execFileAsync("git", ["switch", "--detach", "HEAD"], local);
+      const refused = await repository();
+      expect(refused.statusCode).toBe(409);
+      expect(refused.json().code).toBe("GIT_BACKUP_BRANCH_NOT_FOUND");
+      expect(githubCreates).not.toContain(name);
+
+      await execFileAsync("git", ["switch", "main"], local);
+      expect((await repository()).json().status).toMatchObject({ repositoryName: name, branch: "main" });
+      expect(githubCreates.filter((entry) => entry === name)).toHaveLength(1);
+    } finally { await app.inject({ method: "DELETE", url: "/api/account/github", headers: { cookie } }); }
+  });
+
+  it("resumes the same GitHub repository after origin is set but SQLite binding fails", async () => {
+    const name = "retry-backup";
+    const created = await app.inject({ method: "POST", url: "/api/projects", headers: { cookie }, payload: { name } });
+    const projectId = created.json().project.id as string;
+    const local = { cwd: sourceRoot(config, projectId) };
+    const repository = (isPrivate: boolean) => app.inject({ method: "POST", url: `/api/projects/${projectId}/git/repository`,
+      headers: { cookie }, payload: { name, private: isPrivate } });
+    await app.inject({ method: "PUT", url: "/api/account/github", headers: { cookie },
+      payload: { token: "github_pat_valid_test_token_1234567890" } });
+    try {
+      db.exec(`CREATE TEMP TRIGGER fail_git_binding BEFORE UPDATE OF remote_url ON project_git_settings
+        WHEN NEW.project_id = '${projectId}' BEGIN SELECT RAISE(ABORT, 'fixture binding failure'); END`);
+      try {
+        expect((await repository(true)).statusCode).toBe(500);
+      } finally { db.exec("DROP TRIGGER fail_git_binding"); }
+      const remote = githubRepositories.get(name)!;
+      expect((await execFileAsync("git", ["remote", "get-url", "origin"], local)).stdout.trim()).toBe(remote.clone_url);
+      const interrupted = await app.inject({ method: "GET", url: `/api/projects/${projectId}/git`, headers: { cookie } });
+      expect(interrupted.json().status).toMatchObject({ remoteUrl: null, pendingRepository: { name, isPrivate: true } });
+
+      // A same-name repository that doesn't match the creation proof must
+      // never be adopted, even when it uses the same account and visibility.
+      githubRepositories.set(name, { ...remote, description: "Unrelated repository" });
+      const refused = await repository(true);
+      expect(refused.statusCode).toBe(409);
+      expect(refused.json().code).toBe("GIT_REPOSITORY_NAME_TAKEN");
+
+      githubRepositories.set(name, remote);
+      const mismatched = await repository(false);
+      expect(mismatched.statusCode).toBe(409);
+      expect(mismatched.json()).toMatchObject({
+        code: "GIT_REPOSITORY_VISIBILITY_CONFLICT", pendingRepository: { name, isPrivate: true }
+      });
+      const retried = await repository(true);
+      expect(retried.statusCode, retried.body).toBe(200);
+      expect(retried.json().status).toMatchObject({ remoteUrl: remote.clone_url, repositoryName: name,
+        pendingRepository: null, branch: "trunk", defaultBranch: "trunk" });
+      expect(githubCreates.filter((entry) => entry === name)).toHaveLength(1);
+    } finally { await app.inject({ method: "DELETE", url: "/api/account/github", headers: { cookie } }); }
+  });
+
+  it("rejects a private retry of an older public attempt before contacting GitHub", async () => {
+    const older = "older-public-backup";
+    const newer = "newer-private-backup";
+    const created = await app.inject({ method: "POST", url: "/api/projects", headers: { cookie }, payload: { name: "Visibility retry" } });
+    const projectId = created.json().project.id as string;
+    const repository = (name: string, isPrivate: boolean) => app.inject({
+      method: "POST", url: `/api/projects/${projectId}/git/repository`, headers: { cookie }, payload: { name, private: isPrivate }
+    });
+    await app.inject({ method: "PUT", url: "/api/account/github", headers: { cookie },
+      payload: { token: "github_pat_valid_test_token_1234567890" } });
+    try {
+      githubFailure = { pathSuffix: "/user/repos", status: 503, message: "Service unavailable" };
+      expect((await repository(older, false)).statusCode).toBe(500);
+      expect((await repository(newer, true)).statusCode).toBe(500);
+      githubFailure = null;
+      const status = await app.inject({ method: "GET", url: `/api/projects/${projectId}/git`, headers: { cookie } });
+      expect(status.json().status.pendingRepository).toEqual({ name: newer, isPrivate: true });
+      const before = githubRequestCount;
+      const conflict = await repository(older.toUpperCase(), true);
+      expect(conflict.statusCode).toBe(409);
+      expect(conflict.json()).toMatchObject({
+        code: "GIT_REPOSITORY_VISIBILITY_CONFLICT", pendingRepository: { name: older, isPrivate: false }
+      });
+      expect(githubRequestCount).toBe(before);
+      expect(githubRepositories.has(older)).toBe(false);
+      expect(db.prepare("SELECT remote_url FROM project_git_settings WHERE project_id = ?").get(projectId)).toEqual({ remote_url: null });
+
+      // Continuing with the original visibility remains an explicit option.
+      expect((await repository(older, false)).statusCode).toBe(200);
+      expect(githubRepositories.get(older)?.private).toBe(false);
+    } finally {
+      githubFailure = null;
+      await app.inject({ method: "DELETE", url: "/api/account/github", headers: { cookie } });
+    }
+  });
+
   it("manages an owner-only encrypted GitHub backup with commit, diff, checkout and push", async () => {
     const created = await app.inject({ method: "POST", url: "/api/projects", headers: { cookie }, payload: { name: "Git backup paper" } });
     const projectId = created.json().project.id as string;
@@ -2233,7 +2357,7 @@ Another UniqueTerm appears here.
       payload: { name: "git-backup-paper", private: true }
     });
     expect(repository.statusCode).toBe(200);
-    expect(repository.json().status).toMatchObject({ repositoryName: "git-backup-paper", defaultBranch: "main" });
+    expect(repository.json().status).toMatchObject({ repositoryName: "git-backup-paper", branch: "trunk", defaultBranch: "trunk" });
 
     const conflictDirectory = path.join(sourceRoot(config, projectId), ".texlite-agent-conflicts", "task");
     fs.mkdirSync(conflictDirectory, { recursive: true });
@@ -2264,11 +2388,22 @@ Second version.
     const workingDiff = await app.inject({ method: "GET", url: `/api/projects/${projectId}/git/diff`, headers: { cookie } });
     expect(workingDiff.statusCode).toBe(200);
     expect(workingDiff.json().diff).toContain("+Second version.");
+    expect(workingDiff.json()).toMatchObject({ truncated: false, omittedUntrackedFiles: 0 });
+    const extraPath = (index: number) => `extra-${String(index).padStart(3, "0")}.txt`;
+    for (let index = 0; index < 101; index++) {
+      fs.writeFileSync(path.join(sourceRoot(config, projectId), extraPath(index)), "tiny\n");
+    }
+    const limitedDiff = await app.inject({ method: "GET", url: `/api/projects/${projectId}/git/diff`, headers: { cookie } });
+    expect(limitedDiff.json()).toMatchObject({ truncated: true, omittedUntrackedFiles: 1 });
+    expect(limitedDiff.json().diff).toContain(extraPath(99));
+    expect(limitedDiff.json().diff).not.toContain(extraPath(100));
     const secondCommit = await app.inject({
       method: "POST", url: `/api/projects/${projectId}/git/commit`, headers: { cookie }, payload: { message: "Second backup" }
     });
     expect(secondCommit.statusCode).toBe(201);
     expect(secondCommit.json().status.ahead).toBe(2);
+    const committedExtra = await execFileAsync("git", ["show", `HEAD:${extraPath(100)}`], { cwd: sourceRoot(config, projectId) });
+    expect(committedExtra.stdout).toBe("tiny\n");
 
     const bare = path.join(root, "remote.git");
     await execFileAsync("git", ["init", "--bare", bare]);
@@ -2276,12 +2411,20 @@ Second version.
     const pushed = await app.inject({ method: "POST", url: `/api/projects/${projectId}/git/push`, headers: { cookie } });
     expect(pushed.statusCode).toBe(200);
     expect(pushed.json().status.ahead).toBe(0);
+    const remoteBranches = await execFileAsync("git", ["for-each-ref", "--format=%(refname)", "refs/heads/"], { cwd: bare });
+    expect(remoteBranches.stdout.trim()).toBe("refs/heads/trunk");
 
+    const storeBranch = db.prepare("UPDATE project_git_settings SET default_branch = ? WHERE project_id = ?");
+    // Simulate older metadata that named the remote's default rather than
+    // the actual branch checked out locally.
+    storeBranch.run("main", projectId);
     const checkedOut = await app.inject({
       method: "POST", url: `/api/projects/${projectId}/git/checkout`, headers: { cookie }, payload: { revision: firstSha, force: false }
     });
     expect(checkedOut.statusCode).toBe(200);
-    expect(checkedOut.json().status.branch).toBeNull();
+    expect(checkedOut.json().status).toMatchObject({ branch: null, defaultBranch: "trunk" });
+    expect(db.prepare("SELECT default_branch FROM project_git_settings WHERE project_id = ?").get(projectId))
+      .toEqual({ default_branch: "trunk" });
     const detachedCommit = await app.inject({
       method: "POST", url: `/api/projects/${projectId}/git/commit`, headers: { cookie }, payload: { message: "Detached commit" }
     });
@@ -2291,13 +2434,29 @@ Second version.
     const historicalFile = await app.inject({ method: "GET", url: `/api/projects/${projectId}/file?path=main.tex`, headers: { cookie } });
     expect(historicalFile.json().content).not.toContain("Second version.");
 
+    // Reproduce the same legacy mismatch for a project already detached at
+    // the time of upgrade; the sole local branch is recoverable.
+    storeBranch.run("main", projectId);
+    const legacyStatus = await app.inject({ method: "GET", url: `/api/projects/${projectId}/git`, headers: { cookie } });
+    expect(legacyStatus.json().status).toMatchObject({ branch: null, defaultBranch: "trunk" });
     const returned = await app.inject({
       method: "POST", url: `/api/projects/${projectId}/git/checkout`, headers: { cookie }, payload: { revision: null, force: false }
     });
     expect(returned.statusCode).toBe(200);
-    expect(returned.json().status.branch).toBe("main");
+    expect(returned.json().status.branch).toBe("trunk");
     const currentFile = await app.inject({ method: "GET", url: `/api/projects/${projectId}/file?path=main.tex`, headers: { cookie } });
     expect(currentFile.json().content).toContain("Second version.");
+    // Do not surface commits reachable only from another ref created by a
+    // host-side tool. TexLite only shows the backup branch's timeline.
+    const local = { cwd: sourceRoot(config, projectId) };
+    const externalCommit = await execFileAsync("git", [
+      "-c", "user.name=Backup fixture", "-c", "user.email=fixture@example.test", "-c", "commit.gpgSign=false",
+      "commit-tree", "HEAD^{tree}", "-m", "External ref"
+    ], local);
+    await execFileAsync("git", ["update-ref", "refs/heads/external", externalCommit.stdout.trim()], local);
+    const backupHistory = await app.inject({ method: "GET", url: `/api/projects/${projectId}/git/history`, headers: { cookie } });
+    expect(backupHistory.json().commits.map((commit: { message: string }) => commit.message))
+      .toEqual(["Second backup", "Initial backup"]);
 
     await app.inject({
       method: "PUT", url: `/api/projects/${projectId}/file`, headers: { cookie },
