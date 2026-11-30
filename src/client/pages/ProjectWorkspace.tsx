@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { api, ApiError, isAbortError } from "../api";
 import type { Comment, CommentMention, FileEntry, LatexCompletionIndex, Project, SiteConfig, User, WordCountResult } from "../types";
@@ -47,6 +47,7 @@ import { WorkspaceDialogs } from "../workspace/WorkspaceDialogs";
 import { WorkspaceContextPanel } from "../workspace/WorkspaceContextPanel";
 import { moveTab } from "../workspace/editorTabOrder";
 import { createSourceCursorStore, type SourceCursorStore } from "../workspace/sourceCursorStore";
+import { createSourceCursorMemory } from "../workspace/sourceCursorMemory";
 import { displayedPreviewSurface, isMarkdownPath } from "../workspace/markdownPreviewUtils";
 import { useMarkdownPreviewPreference } from "../workspace/useMarkdownPreviewPreference";
 import type { DiagnosticTab, PreviewSurface, PreviewTab, ProjectOutlineItem } from "../workspace/types";
@@ -141,6 +142,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
   const sourceCursorStoreRef = useRef<SourceCursorStore | null>(null);
   if (!sourceCursorStoreRef.current) sourceCursorStoreRef.current = createSourceCursorStore();
   const sourceCursorStore = sourceCursorStoreRef.current;
+  const cursorMemory = useMemo(() => createSourceCursorMemory(user.id, projectId), [user.id, projectId]);
   const [previewTab, setPreviewTab] = useState<Exclude<PreviewSurface, "markdown">>("pdf");
   const [diagnosticTab, setDiagnosticTab] = useState<DiagnosticTab>("log");
   const selectPreviewTab = (next: PreviewTab | "diagnostics"): void => {
@@ -271,6 +273,13 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
   }, [sourceCursorStore]);
 
   useEffect(() => () => sourceCursorStore.dispose(), [sourceCursorStore]);
+  useEffect(() => {
+    window.addEventListener("pagehide", cursorMemory.flush);
+    return () => {
+      window.removeEventListener("pagehide", cursorMemory.flush);
+      cursorMemory.flush();
+    };
+  }, [cursorMemory]);
 
   useEffect(() => () => {
     referenceNavigationRequest.current?.abort();
@@ -411,10 +420,13 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
     return () => window.clearTimeout(timer);
   }, [activeFile, loadedFile, content]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     activeFileRef.current = activeFile;
     sourceCursorStore.reset();
     setSelection({ selectedText: "", startOffset: 0, endOffset: 0 });
+  }, [activeFile, sourceCursorStore]);
+
+  useEffect(() => {
     if (!editorPreferences.openFilesInTabs) {
       if (openTabsRef.current.length > 0) {
         openTabsRef.current = [];
@@ -425,7 +437,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
     if (activeFile) {
       updateOpenTabs((current) => current.includes(activeFile) ? current : [...current, activeFile]);
     }
-  }, [activeFile, editorPreferences.openFilesInTabs, projectId, sourceCursorStore]);
+  }, [activeFile, editorPreferences.openFilesInTabs, projectId]);
 
   useEffect(() => {
     if (!dirty) return;
@@ -643,6 +655,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
       agentChanges.refresh();
       const source = filesEvent.source;
       const destination = filesEvent.destination;
+      cursorMemory.move(source, destination);
       const remap = (value: string) => value === source
         ? destination
         : value.startsWith(`${source}/`) ? `${destination}${value.slice(source.length)}` : value;
@@ -659,6 +672,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
       setNotice(t("editor.fileDeletedByCollaborator", { path: filesEvent.path }));
     }
     if (filesEvent.kind === "delete" && filesEvent.path) {
+      cursorMemory.remove(filesEvent.path);
       setDrawioPath((current) => current && pathContains(filesEvent.path!, current) ? null : current);
       setSelectedFolder((current) => current && pathContains(filesEvent.path!, current) ? null : current);
       setSelectedFile((current) => pathContains(filesEvent.path!, current) ? "" : current);
@@ -1014,6 +1028,8 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
     onProject: setProject,
     onActiveFile: setActiveFile,
     onActiveMainFile: setActiveMainFile,
+    onPathMoved: cursorMemory.move,
+    onPathDeleted: cursorMemory.remove,
     beforeOpenFile: () => drawioEditor.current?.confirmClose() ?? Promise.resolve(true),
     getDrawioLockToken: () => drawioEditor.current?.getLockToken(),
     onDrawioOpen: () => setWorkspaceLayout("editor-only")
@@ -1758,7 +1774,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
           setSelectionHistoryTarget({ filePath: activeFile, selection: { selectedText, startOffset, endOffset }, source });
         }}
         onCommentClick={openCommentFromSource}
-        onSpellCheckReplace={replaceSpellCheckIssue} onReferenceNavigate={navigateToReference} onCursor={updateSourceCursor}
+        onSpellCheckReplace={replaceSpellCheckIssue} onReferenceNavigate={navigateToReference} onCursor={updateSourceCursor} cursorMemory={cursorMemory}
         agentChanges={activeAgentChanges} activeAgentChangeId={activeAgentChangeId}
         agentChangeReveal={agentChangeReveal?.path === activeFile ? agentChangeReveal : null} onAgentChangesStale={agentChanges.refreshSoon}
         onOpenAgentChange={agentPanelAvailable ? openAgentChangeReview : undefined}

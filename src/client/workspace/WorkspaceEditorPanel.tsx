@@ -11,6 +11,7 @@ import type { Comment, LatexCompletionIndex, Project } from "../types";
 import type { EditorPreferences } from "../editorPreferences";
 import type { SpellCheckIssue } from "../spellCheck";
 import type { SpellCheckJump } from "../LatexEditor";
+import type { SourceCursorMemory } from "./sourceCursorMemory";
 import type { LatexReference } from "../../shared/latexReferences";
 import type { AgentChange } from "../../shared/agentProtocol";
 import { commentsForEditorFile, focusCommentForEditorFile } from "./commentNavigation";
@@ -81,6 +82,7 @@ export interface WorkspaceEditorPanelProps {
   onSpellCheckReplace: (issue: SpellCheckIssue, replacement: string) => void;
   onReferenceNavigate: (reference: LatexReference) => void;
   onCursor: (line: number, column: number, offset: number) => void;
+  cursorMemory?: SourceCursorMemory;
   /** Unreviewed coding-agent changes in the active file, for highlighting. */
   agentChanges?: { sourceHash: string; changes: AgentChange[] } | null;
   activeAgentChangeId?: string | null;
@@ -94,7 +96,7 @@ export function WorkspaceEditorPanel({
   editorPreferences, onVimActiveFileChange, completionIndex, nativeSpellCheck, spellCheckIssues, spellCheckJump, sourceJump, onSourceJumpHandled,
   collaborativeText, collaborationAwareness, undoManager, editorNotice, activateTab, closeTab,
   handleTabKeyDown, reorderTab, updateEditorContent, setSelection, onAddComment, onSelectionHistory, onCommentClick, onSpellCheckReplace, onReferenceNavigate, onCursor, terminal, mobileSync,
-  alternativeEditor, figurePdf = null, formatControls = null, agentChanges = null, activeAgentChangeId = null, agentChangeReveal = null, onAgentChangesStale, onOpenAgentChange
+  alternativeEditor, figurePdf = null, formatControls = null, agentChanges = null, activeAgentChangeId = null, agentChangeReveal = null, onAgentChangesStale, onOpenAgentChange, cursorMemory
 }: WorkspaceEditorPanelProps) {
   const { t } = useTranslation();
   const searchNonceRef = useRef(0);
@@ -151,6 +153,7 @@ export function WorkspaceEditorPanel({
         <Suspense fallback={<div className="preview-empty"><LoaderCircle className="spin" size={22} /><span>{t("common.loading")}</span></div>}>
           <LatexEditor key={editorKey} value={content} projectId={projectId} filePath={activeFile} mainFile={mainFile} readOnly={readOnly} comments={editorComments} focusComment={editorFocusComment} preferences={editorPreferences} nativeSpellCheck={nativeSpellCheck} completionIndex={completionIndex} spellCheckIssues={spellCheckIssues} spellCheckJump={spellCheckJump} jumpTo={loadedFile === activeFile && sourceJump?.path === activeFile ? sourceJump : null} searchRequest={activeSearchRequest} onSearchRequestHandled={(nonce) => setPendingSearch((current) => current?.nonce === nonce ? null : current)} collaboration={collaboration} onChange={updateEditorContent} onSelection={setSelection} onAddComment={onAddComment} onSelectionHistory={onSelectionHistory} onCommentClick={onCommentClick} onSpellCheckReplace={onSpellCheckReplace} onReferenceNavigate={onReferenceNavigate} onCursor={onCursor}
             onSourceJumpHandled={onSourceJumpHandled}
+            cursorMemory={cursorMemory} cursorSourceReady={loadedFile === activeFile}
             onVimActiveFileChange={onVimActiveFileChange}
             agentChanges={agentChanges} activeAgentChangeId={activeAgentChangeId} agentChangeReveal={agentChangeReveal} onAgentChangesStale={onAgentChangesStale} onOpenAgentChange={onOpenAgentChange} />
         </Suspense>

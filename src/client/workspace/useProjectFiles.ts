@@ -66,6 +66,8 @@ interface UseProjectFilesOptions {
   beforeOpenFile?: () => Promise<boolean>;
   getDrawioLockToken?: () => string | undefined;
   onDrawioOpen?: () => void;
+  onPathMoved?: (source: string, destination: string) => void;
+  onPathDeleted?: (path: string) => void;
   projectId: string;
   site: SiteConfig;
   activeFile: string;
@@ -78,7 +80,8 @@ interface UseProjectFilesOptions {
 }
 
 export function useProjectFiles({
-  projectId, site, activeFile, dirty, save, onError, onProject, onActiveFile, onActiveMainFile, beforeOpenFile, getDrawioLockToken, onDrawioOpen
+  projectId, site, activeFile, dirty, save, onError, onProject, onActiveFile, onActiveMainFile, beforeOpenFile, getDrawioLockToken, onDrawioOpen,
+  onPathMoved, onPathDeleted
 }: UseProjectFilesOptions) {
   const { t } = useTranslation();
   const [files, setFiles] = useState<FileEntry[]>([]);
@@ -386,6 +389,7 @@ export function useProjectFiles({
     const result = await api<{ path: string }>(`/api/projects/${projectId}/path`, {
       method: "PATCH", body: JSON.stringify({ source: entry.path, destinationDirectory, destinationName })
     });
+    onPathMoved?.(entry.path, result.path);
     const remap = (value: string) => value === entry.path
       ? result.path
       : value.startsWith(`${entry.path}/`) ? `${result.path}${value.slice(entry.path.length)}` : value;
@@ -449,6 +453,7 @@ export function useProjectFiles({
       await api(`/api/projects/${projectId}/file?path=${encodeURIComponent(path)}`, {
         method: "DELETE", ...(lockToken && { headers: { [DRAWIO_LOCK_HEADER]: lockToken } })
       });
+      onPathDeleted?.(path);
       if (closesDrawio) {
         setDrawioPath((current) => current === drawioPath ? null : current);
         setSelectedFile((current) => (!current || pathContains(path, current)) && !pathContains(path, activeFile) ? activeFile : current);

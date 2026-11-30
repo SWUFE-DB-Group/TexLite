@@ -7,6 +7,7 @@ import * as Y from "yjs";
 import { Awareness } from "y-protocols/awareness";
 import { defaultEditorPreferences } from "../src/client/editorPreferences";
 import { WorkspaceEditorPanel, type WorkspaceEditorPanelProps } from "../src/client/workspace/WorkspaceEditorPanel";
+import { createSourceCursorMemory } from "../src/client/workspace/sourceCursorMemory";
 import i18n from "../src/client/i18n";
 
 vi.mock("react-resizable-panels", async (original) => ({
@@ -103,6 +104,119 @@ describe("workspace collaboration undo", () => {
 });
 
 describe("workspace source navigation", () => {
+  it("restores independent file carets after switching and waits for the target source", async () => {
+    const memory = createSourceCursorMemory("caret-test", "switch");
+    const other = doc.getText("source:notes.txt");
+    const main = { cursorMemory: memory, activeFile: "main.tex", loadedFile: "main.tex", collaborativeText: text };
+    const secondary = { cursorMemory: memory, activeFile: "notes.txt", loadedFile: "notes.txt", collaborativeText: other, undoManager: undefined };
+    try {
+      await render(false, main);
+      await act(async () => vi.dynamicImportSettled());
+      await act(async () => view().dispatch({ selection: { anchor: 8 } }));
+      await render(false, { ...secondary, loadedFile: "" });
+      await act(async () => other.insert(0, "Notes\nSecond line"));
+      await render(false, secondary);
+      await act(async () => view().dispatch({ selection: { anchor: 10 } }));
+
+      await render(false, { ...main, loadedFile: "" });
+      expect(view().state.selection.main.head).toBe(0);
+      await render(false, main);
+      expect(view().state.selection.main.head).toBe(8);
+      await render(false, secondary);
+      expect(view().state.selection.main.head).toBe(10);
+    } finally { memory.flush(); }
+  });
+
+  it.each([false, true])("restores a reflowed viewport independently of the caret (explicit jump: %s)", async (jump) => {
+    const memory = createSourceCursorMemory("caret-test", `viewport-${jump}`);
+    const main = { cursorMemory: memory };
+    try {
+      await render(false, main);
+      await act(async () => vi.dynamicImportSettled());
+      await act(async () => view().dispatch({ selection: { anchor: 8 } }));
+      const leaving = view();
+      const { scrollDOM } = leaving;
+      // Happy DOM has no layout; simulate the first visible wrapped row.
+      Object.defineProperty(scrollDOM, "clientHeight", { value: 320 });
+      vi.spyOn(leaving, "posAndSideAtCoords").mockReturnValue({ pos: 4, assoc: 1 });
+      vi.spyOn(leaving, "coordsAtPos").mockReturnValue({ top: -6, bottom: 12, left: 0, right: 0 });
+      scrollDOM.scrollTop = 480;
+      scrollDOM.scrollLeft = 36;
+      const capture = vi.spyOn(leaving, "requestMeasure");
+      scrollDOM.dispatchEvent(new Event("scroll"));
+      const save = capture.mock.lastCall?.[0];
+      capture.mockRestore();
+      if (!save?.write) throw new Error("The editor did not schedule viewport capture");
+      save.write(save.read(leaving), leaving);
+      expect(memory.get("main.tex")).toEqual({ line: 1, column: 9, viewport: {
+        top: 480, left: 36, anchor: { line: 1, column: 5, side: 1, offset: -6 }
+      } });
+
+      await render(false, { ...main, activeFile: "notes.txt", loadedFile: "notes.txt", collaborativeText: undefined });
+      await render(false, { ...main, loadedFile: "" });
+      const returning = view();
+      const measure = vi.spyOn(returning, "requestMeasure");
+      const coords = vi.spyOn(returning, "coordsAtPos").mockReturnValue({ top: 280, bottom: 298, left: 0, right: 0 });
+      await render(false, main);
+      expect(returning.state.selection.main.head).toBe(8);
+      const restore = measure.mock.calls.find(([request]) => request?.key === returning.scrollDOM)?.[0];
+      measure.mockRestore();
+      if (!restore?.write) throw new Error("The editor did not schedule viewport restoration");
+
+      if (jump) await render(false, { ...main, sourceJump: { path: "main.tex", line: 1, column: 4, nonce: 1 } });
+      // Run the scheduled restoration without invoking layout measurement.
+      const { scrollTop, scrollLeft } = returning.scrollDOM;
+      restore.write(restore.read(returning), returning);
+      if (!jump) expect(coords).toHaveBeenLastCalledWith(4, 1);
+      expect(returning.state.selection.main.head).toBe(jump ? 3 : 8);
+      expect(returning.scrollDOM.scrollTop).toBe(jump ? scrollTop : 286);
+      expect(returning.scrollDOM.scrollLeft).toBe(jump ? scrollLeft : 36);
+    } finally { memory.flush(); }
+  });
+
+  it("preserves an active file's last caret when collaboration moves and clears its old text", async () => {
+    const memory = createSourceCursorMemory("caret-test", "active-rename");
+    await render(false, { cursorMemory: memory });
+    await act(async () => vi.dynamicImportSettled());
+    await act(async () => view().dispatch({ selection: { anchor: 8 } }));
+    await act(async () => doc.transact(() => text.delete(0, text.length), "remote"));
+    expect(view().state.selection.main.head).toBe(0);
+    memory.move("main.tex", "paper.tex");
+    await act(async () => root.render(null));
+    expect(memory.get("paper.tex")).toEqual({ line: 1, column: 9 });
+    expect(memory.get("main.tex")).toBeUndefined();
+    memory.flush();
+  });
+
+  it("gives explicit jumps precedence over a remembered caret and clamps stale coordinates", async () => {
+    const memory = createSourceCursorMemory("caret-test", "jumps");
+    memory.track("main.tex").remember(200, 200);
+    const onCursor = vi.fn();
+    try {
+      await render(false, { cursorMemory: memory, onCursor });
+      await act(async () => vi.dynamicImportSettled());
+      expect(view().state.selection.main.head).toBe(view().state.doc.length);
+      expect(onCursor).toHaveBeenLastCalledWith(2, 1, view().state.doc.length);
+      await act(async () => root.render(null));
+      await render(false, { cursorMemory: memory, sourceJump: { path: "main.tex", line: 1, column: 4, nonce: 1 } });
+      expect(view().state.selection.main.head).toBe(3);
+      expect(memory.get("main.tex")).toEqual({ line: 1, column: 4 });
+    } finally { memory.flush(); }
+  });
+
+  it("keeps saved carets isolated by user and project across remounts in the same browser session", () => {
+    const memory = createSourceCursorMemory("caret-owner", "paper-a");
+    const writer = memory.track("main.tex");
+    const viewport = { top: 184, left: 26, anchor: { line: 12, column: 3, side: -1 as const, offset: -3 } };
+    writer.remember(7, 3, viewport);
+    writer.remember(8, 4);
+    memory.flush();
+    expect(createSourceCursorMemory("caret-owner", "paper-a").get("main.tex"))
+      .toEqual({ line: 8, column: 4, viewport });
+    expect(createSourceCursorMemory("caret-reader", "paper-a").get("main.tex")).toBeUndefined();
+    expect(createSourceCursorMemory("caret-owner", "paper-b").get("main.tex")).toBeUndefined();
+  });
+
   it.each([
     ["main.tex", "ctrlKey", "hypertarget", "hyperlink", "a,b"],
     ["main.tex", "metaKey", "hypertarget", "hyperlink", "a,b"],

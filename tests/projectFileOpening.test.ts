@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, ApiError } from "../src/client/api";
 import type { FileEntry, SiteConfig } from "../src/client/types";
 import { useProjectFiles } from "../src/client/workspace/useProjectFiles";
+import { createSourceCursorMemory, type SourceCursorMemory } from "../src/client/workspace/sourceCursorMemory";
 import { prepareDrawioEditor } from "../src/client/workspace/drawioLoader";
 import { DRAWIO_LOCK_HEADER } from "../src/shared/drawio";
 import "../src/client/i18n";
@@ -18,6 +19,7 @@ let files: ReturnType<typeof useProjectFiles>;
 let root: Root;
 let host: HTMLDivElement;
 let unmounted: boolean;
+let cursorMemory: SourceCursorMemory;
 const onError = vi.fn();
 const onActiveFile = vi.fn();
 const onDrawioOpen = vi.fn();
@@ -27,12 +29,14 @@ const getDrawioLockToken = vi.fn<() => string | undefined>();
 function Harness() {
   const [activeFile, setActiveFile] = useState("main.tex");
   files = useProjectFiles({ projectId: "project", site, activeFile, dirty: false, save: async () => true,
+    onPathMoved: cursorMemory.move, onPathDeleted: cursorMemory.remove,
     onError, onProject: vi.fn(), beforeOpenFile, getDrawioLockToken, onDrawioOpen, onActiveFile: (value) => { onActiveFile(value); setActiveFile(value); }, onActiveMainFile: vi.fn() });
   return null;
 }
 
 beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  cursorMemory = createSourceCursorMemory("file-tests", "project");
   vi.mocked(api).mockReset(); onError.mockReset(); onActiveFile.mockReset(); onDrawioOpen.mockReset();
   beforeOpenFile.mockReset().mockResolvedValue(true);
   getDrawioLockToken.mockReset();
@@ -42,10 +46,41 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   if (!unmounted) await act(async () => root.unmount());
+  cursorMemory.flush();
   host.remove(); vi.unstubAllGlobals();
 });
 
 describe("opening suffix-classified project files", () => {
+  it("moves and clears saved positions only after file operations succeed, including nested paths", async () => {
+    const old = cursorMemory.track("draft/chapters/intro.tex");
+    old.remember(80, 3, { top: 1500, left: 0 });
+    cursorMemory.track("draft/draft.tex").remember(12, 4);
+    cursorMemory.track("draft-other/main.tex").remember(7, 1);
+    const entry: FileEntry = { path: "draft", type: "directory" };
+    await act(async () => { files.setMoveEntry(entry); files.setMoveName("paper"); });
+    vi.mocked(api).mockRejectedValueOnce(new ApiError("Unavailable", 503));
+    await act(async () => files.movePath());
+    expect(cursorMemory.get("draft/chapters/intro.tex")?.line).toBe(80);
+    vi.mocked(api).mockResolvedValueOnce({ path: "paper" }).mockResolvedValueOnce({ files: [] }).mockResolvedValueOnce({ project: {} });
+    await act(async () => files.movePath());
+    old.remember(99, 1); // A late update from the old editor must not restore the old entry.
+    expect(cursorMemory.get("draft/chapters/intro.tex")).toBeUndefined();
+    expect(cursorMemory.get("paper/chapters/intro.tex")).toEqual({ line: 80, column: 3, viewport: { top: 1500, left: 0 } });
+    expect(cursorMemory.get("paper/draft.tex")?.line).toBe(12);
+
+    const active = cursorMemory.track("paper/chapters/intro.tex");
+    await act(async () => files.setDeleteEntry({ ...entry, path: "paper" }));
+    vi.mocked(api).mockRejectedValueOnce(new ApiError("Unavailable", 503));
+    await act(async () => files.removePath());
+    expect(cursorMemory.get("paper/chapters/intro.tex")?.line).toBe(80);
+    vi.mocked(api).mockResolvedValueOnce({ ok: true });
+    await act(async () => files.removePath());
+    active.remember(91, 2);
+    expect(cursorMemory.get("paper/chapters/intro.tex")).toBeUndefined();
+    expect(cursorMemory.get("paper/draft.tex")).toBeUndefined();
+    expect(cursorMemory.get("draft-other/main.tex")?.line).toBe(7);
+  });
+
   it("deletes the active diagram with its lease, preserving the editor until deletion succeeds", async () => {
     const diagram: FileEntry = { path: "figures/diagram.drawio", type: "file", size: 100 };
     await act(async () => files.openFile(diagram));

@@ -45,6 +45,7 @@ import type { AgentChange } from "../shared/agentProtocol";
 import { agentChangeMarks, agentChangeStart, setAgentChangeMarks } from "./agents/agentChangeMarks";
 import { sourceHash } from "./sourceHash";
 import type { SourceJump } from "./workspace/useSyncTeX";
+import type { SourceCursorMemory, SourceViewport } from "./workspace/sourceCursorMemory";
 export type { SpellCheckIssue } from "./spellCheck";
 
 interface Props {
@@ -74,6 +75,8 @@ interface Props {
   onSpellCheckReplace: (issue: SpellCheckIssue, replacement: string) => void;
   onReferenceNavigate: (reference: LatexReference) => void;
   onCursor: (line: number, column: number, offset: number) => void;
+  cursorMemory?: SourceCursorMemory;
+  cursorSourceReady?: boolean;
   /** Unreviewed coding-agent changes in this file, with the source revision they refer to. */
   agentChanges?: { sourceHash: string; changes: AgentChange[] } | null;
   activeAgentChangeId?: string | null;
@@ -161,16 +164,44 @@ function referenceFromElement(element: EventTarget | null): LatexReference | nul
   };
 }
 
+function sourcePosition(state: EditorState, line: number, column: number) {
+  const target = state.doc.line(Math.min(line, state.doc.lines));
+  return Math.min(target.to, target.from + column - 1);
+}
+
+function readSourceViewport(editor: EditorView): SourceViewport {
+  const scroller = editor.scrollDOM;
+  const top = Math.max(0, scroller.scrollTop);
+  const left = scroller.scrollLeft;
+  const rect = scroller.getBoundingClientRect();
+  const viewportTop = rect.top + scroller.clientTop * editor.scaleY;
+  const position = editor.posAndSideAtCoords({
+    x: Math.max(rect.left, editor.contentDOM.getBoundingClientRect().left) + 1,
+    y: viewportTop + 0.5
+  });
+  if (!position) return { top, left };
+  const coords = editor.coordsAtPos(position.pos, position.assoc);
+  if (!coords) return { top, left };
+  const line = editor.state.doc.lineAt(position.pos);
+  return { top, left, anchor: {
+    line: line.number, column: position.pos - line.from + 1, side: position.assoc,
+    offset: (coords.top - viewportTop) / editor.scaleY
+  } };
+}
+
 export function LatexEditor({
   value, projectId, filePath, mainFile, readOnly, comments, focusComment, preferences, completionIndex, jumpTo, onSourceJumpHandled, searchRequest, onSearchRequestHandled,
   nativeSpellCheck, spellCheckIssues, spellCheckJump, collaboration, onChange, onSelection, onAddComment, onSelectionHistory, onCommentClick, onSpellCheckReplace, onReferenceNavigate, onCursor,
-  agentChanges = null, activeAgentChangeId = null, agentChangeReveal = null, onAgentChangesStale, onOpenAgentChange, onVimActiveFileChange
+  agentChanges = null, activeAgentChangeId = null, agentChangeReveal = null, onAgentChangesStale, onOpenAgentChange, onVimActiveFileChange,
+  cursorMemory, cursorSourceReady = true
 }: Props) {
   const { t, i18n } = useTranslation();
   const theme = useTheme();
   const undoManager = collaboration?.undoManager;
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
+  const restoredCursorView = useRef<EditorView | null>(null);
+  const pendingViewportRestore = useRef<EditorView | null>(null);
   const onChangeRef = useRef(onChange);
   const onSelectionRef = useRef(onSelection);
   const onAddCommentRef = useRef(onAddComment);
@@ -232,6 +263,7 @@ export function LatexEditor({
 
   useEffect(() => {
     if (!host.current) return;
+    const positionWriter = cursorMemory?.track(filePath);
     const isBibtexFile = /\.bib$/i.test(filePath);
     const isBstFile = /\.bst$/i.test(filePath);
     const isLatexFile = isLatexEditorFile(filePath);
@@ -324,20 +356,49 @@ export function LatexEditor({
             const range = update.state.selection.main;
             onSelectionRef.current(update.state.sliceDoc(range.from, range.to), range.from, range.to);
             const cursorLine = update.state.doc.lineAt(range.head);
-            onCursorRef.current(cursorLine.number, range.head - cursorLine.from + 1, range.head);
+            const column = range.head - cursorLine.from + 1;
+            // A file move clears the old Y.Text before the matching files event
+            // arrives. Don't let that implicit caret reset overwrite its record.
+            if (restoredCursorView.current === update.view && (update.selectionSet || update.state.doc.length)) {
+              positionWriter?.remember(cursorLine.number, column);
+            }
+            onCursorRef.current(cursorLine.number, column, range.head);
           }
         })
       ]
     });
-    view.current = new EditorView({ state, parent: host.current });
-    view.current.dispatch({ effects: setSourceComments.of(sourceCommentMarksForFile(comments, filePath)) });
+    const editor = new EditorView({ state, parent: host.current });
+    view.current = editor;
+    const canSaveViewport = () => positionWriter?.isCurrent() && restoredCursorView.current === editor
+      && pendingViewportRestore.current !== editor && editor.scrollDOM.clientHeight > 0 && editor.state.doc.length > 0;
+    const rememberViewport = (viewport: SourceViewport) => {
+      if (!canSaveViewport()) return;
+      const head = editor.state.selection.main.head;
+      const line = editor.state.doc.lineAt(head);
+      positionWriter?.remember(line.number, head - line.from + 1, viewport);
+    };
+    const onScroll = () => {
+      if (!canSaveViewport()) return;
+      editor.requestMeasure({
+        key: positionWriter,
+        read: () => canSaveViewport() ? readSourceViewport(editor) : null,
+        write: (viewport) => { if (viewport) rememberViewport(viewport); }
+      });
+    };
+    if (positionWriter) editor.scrollDOM.addEventListener("scroll", onScroll, { passive: true });
+    editor.dispatch({ effects: setSourceComments.of(sourceCommentMarksForFile(comments, filePath)) });
     return () => {
       vimStatusCleanup.current?.();
       vimStatusCleanup.current = null;
-      view.current?.destroy();
+      if (canSaveViewport()) rememberViewport(readSourceViewport(editor));
+      positionWriter?.close();
+      editor.scrollDOM.removeEventListener("scroll", onScroll);
+      editor.destroy();
       view.current = null;
+      restoredCursorView.current = null;
+      pendingViewportRestore.current = null;
     };
-  }, [filePath, i18n.resolvedLanguage, collaboration?.text, undoManager]);
+  }, [filePath, i18n.resolvedLanguage, collaboration?.text, undoManager, cursorMemory]);
 
   // A dropped connection also makes the editor read-only. Reconfiguring keeps
   // its cursor, scroll position, folds and focus through the reconnect.
@@ -466,17 +527,6 @@ export function LatexEditor({
     view.current?.dispatch({ effects: setSourceComments.of(sourceCommentMarksForFile(comments, filePath)) });
   }, [comments, filePath]);
 
-  useEffect(() => {
-    const editor = view.current;
-    if (!editor || !focusComment || focusComment.filePath !== filePath) return;
-    const anchor = sourceCommentAnchorForId(editor.state, focusComment.id) ?? focusComment;
-    if (anchor.orphaned) return;
-    const from = Math.min(anchor.startOffset, editor.state.doc.length);
-    const to = Math.min(Math.max(from, anchor.endOffset), editor.state.doc.length);
-    editor.dispatch({ selection: { anchor: from, head: to }, effects: EditorView.scrollIntoView(from, { y: "center" }) });
-    editor.focus();
-  }, [filePath, focusComment]);
-
   // Agent ranges are only placed on the exact revision they were computed
   // for; otherwise the editor holds newer text, so the marks already there
   // stay where editing carried them and a fresh result is requested.
@@ -495,6 +545,65 @@ export function LatexEditor({
     if (changes.length && !matches) onAgentChangesStaleRef.current?.();
   }, [agentChanges, activeAgentChangeId, canOpenAgentChange, i18n.resolvedLanguage]);
 
+  useEffect(() => {
+    const editor = view.current;
+    if (!editor || !cursorSourceReady || restoredCursorView.current === editor) return;
+    restoredCursorView.current = editor;
+    if (!cursorMemory || jumpTo || spellCheckJump) return;
+    const remembered = cursorMemory.get(filePath);
+    if (!remembered) return;
+    const anchor = sourcePosition(editor.state, remembered.line, remembered.column);
+    const viewport = remembered.viewport;
+    if (viewport) {
+      pendingViewportRestore.current = editor;
+      editor.dispatch({ selection: { anchor } });
+      // Use the anchor's new screen position after reflow. For a distant
+      // anchor, scroll to its logical line first so CodeMirror renders it.
+      const scroller = editor.scrollDOM;
+      const measureViewport = (attempt: number) => editor.requestMeasure({
+        key: scroller,
+        read: () => {
+          const target = viewport.anchor;
+          if (pendingViewportRestore.current !== editor) return null;
+          if (!target) return { top: viewport.top, retry: false };
+          const pos = sourcePosition(editor.state, target.line, target.column);
+          const coords = editor.coordsAtPos(pos, target.side);
+          const viewportTop = scroller.getBoundingClientRect().top + scroller.clientTop * editor.scaleY;
+          const y = coords?.top ?? editor.documentTop + editor.lineBlockAt(pos).top;
+          const delta = (y - viewportTop) / editor.scaleY - target.offset;
+          return { top: scroller.scrollTop + delta, retry: attempt < 2 && (!coords || Math.abs(delta) > 1) };
+        },
+        write: (measured) => {
+          if (!measured || view.current !== editor || pendingViewportRestore.current !== editor) return;
+          scroller.scrollTop = measured.top;
+          scroller.scrollLeft = viewport.left;
+          // Jumping to a newly rendered region can update CodeMirror's height
+          // estimates for wrapped lines. Refine after that layout settles.
+          if (measured.retry) requestAnimationFrame(() => {
+            if (pendingViewportRestore.current === editor) measureViewport(attempt + 1);
+          });
+          else pendingViewportRestore.current = null;
+        }
+      });
+      measureViewport(0);
+    } else {
+      editor.dispatch({ selection: { anchor }, effects: EditorView.scrollIntoView(anchor) });
+    }
+  }, [cursorMemory, cursorSourceReady, filePath, i18n.resolvedLanguage, collaboration?.text, undoManager, jumpTo, spellCheckJump]);
+
+  // Explicit navigation takes precedence over the remembered viewport.
+  useEffect(() => {
+    const editor = view.current;
+    if (!editor || !focusComment || focusComment.filePath !== filePath) return;
+    const anchor = sourceCommentAnchorForId(editor.state, focusComment.id) ?? focusComment;
+    if (anchor.orphaned) return;
+    pendingViewportRestore.current = null;
+    const from = Math.min(anchor.startOffset, editor.state.doc.length);
+    const to = Math.min(Math.max(from, anchor.endOffset), editor.state.doc.length);
+    editor.dispatch({ selection: { anchor: from, head: to }, effects: EditorView.scrollIntoView(from, { y: "center" }) });
+    editor.focus();
+  }, [filePath, focusComment]);
+
   const revealedAgentChange = useRef(0);
   useEffect(() => {
     const editor = view.current;
@@ -502,12 +611,14 @@ export function LatexEditor({
     const start = agentChangeStart(editor.state, agentChangeReveal.id);
     if (start === null) return;
     revealedAgentChange.current = agentChangeReveal.nonce;
+    pendingViewportRestore.current = null;
     editor.dispatch({ effects: EditorView.scrollIntoView(start, { y: "center", yMargin: 60 }) });
   }, [agentChangeReveal?.nonce, agentChanges]);
 
   useEffect(() => {
     const editor = view.current;
     if (!editor || !jumpTo) return;
+    pendingViewportRestore.current = null;
     const lineNumber = Math.max(1, Math.min(editor.state.doc.lines, jumpTo.line));
     const line = editor.state.doc.line(lineNumber);
     const position = Math.min(line.to, line.from + Math.max(0, jumpTo.column - 1));
@@ -526,7 +637,8 @@ export function LatexEditor({
 
   useEffect(() => {
     const editor = view.current;
-    if (!editor || !spellCheckJump) return;
+    if (!editor || !spellCheckJump || !cursorSourceReady) return;
+    pendingViewportRestore.current = null;
     const from = Math.max(0, Math.min(spellCheckJump.from, editor.state.doc.length));
     const to = Math.max(from, Math.min(spellCheckJump.to, editor.state.doc.length));
     editor.dispatch({
@@ -537,7 +649,7 @@ export function LatexEditor({
       ]
     });
     editor.focus();
-  }, [spellCheckJump?.nonce]);
+  }, [spellCheckJump?.nonce, cursorSourceReady]);
 
   useEffect(() => {
     const editor = view.current;
