@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, ChevronRight, Search, Zap } from "lucide-react";
 import { Modal } from "./Dialog";
@@ -27,6 +27,8 @@ export function QuickOpenDialog({ open, files, commands = [], initialMode = "fil
   onOpenFile: (path: string) => void;
 }) {
   const { t } = useTranslation();
+  const listboxId = useId();
+  const optionId = (mode: QuickOpenMode, key: string) => `${listboxId}-${mode}-${encodeURIComponent(key)}`;
   const [query, setQuery] = useState("");
   // undefined requests the first result (open or explicit query change);
   // null leaves selection empty after a live update removes the active path.
@@ -132,13 +134,20 @@ export function QuickOpenDialog({ open, files, commands = [], initialMode = "fil
     : isCommandMode
       ? t("navigation.quickOpenCommandsHint", { shortcut: commandShortcut, fileShortcut })
       : t("navigation.quickOpenFilesHint", { shortcut: fileShortcut, commandShortcut });
+  const hasResults = isCommandMode ? commandChoices.length > 0 : fileChoices.length > 0;
+  const activeOptionId = isCommandMode
+    ? activeCommand && optionId("commands", activeCommand.id)
+    : activeFile && optionId("files", activeFile.path);
 
   return <Modal open={open} wide title={modalTitle} description={modalDescription} onOpenChange={onOpenChange}>
     <div className="quick-open-dialog">
       <div className="quick-open-input-bar">
         <label>
           {isCommandMode ? <Search size={16} aria-hidden="true" /> : <Zap size={16} aria-hidden="true" />}
-          <input ref={input} value={query} placeholder={t(isCommandMode ? "navigation.commandPlaceholder" : "navigation.filePlaceholder")} onChange={(event) => {
+          <input ref={input} value={query} role="combobox" aria-label={modalTitle} aria-autocomplete="list"
+            aria-controls={listboxId} aria-expanded={open && hasResults}
+            aria-activedescendant={open ? activeOptionId ?? undefined : undefined}
+            placeholder={t(isCommandMode ? "navigation.commandPlaceholder" : "navigation.filePlaceholder")} onChange={(event) => {
             const nextValue = event.target.value;
             setQuery(nextValue);
             if (hasCommands && nextValue.trimStart().startsWith(">")) {
@@ -185,33 +194,34 @@ export function QuickOpenDialog({ open, files, commands = [], initialMode = "fil
         )}
       </div>
       <div className="quick-open-results">
-        {isCommandMode ? (
-          <>
-            {commandChoices.map(({ command }) => {
+        <div id={listboxId} role="listbox" aria-label={modalTitle} hidden={!hasResults}>
+          {isCommandMode ? (
+            commandChoices.map(({ command }) => {
               const isSelected = activeCommand?.id === command.id;
               return (
-                <button ref={isSelected ? selectedResult : undefined} className={`quick-open-command${isSelected ? " active" : ""}`} key={command.id} onMouseEnter={() => setSelectedCommandId(command.id)} onClick={() => chooseCommand(command)}>
+                <button type="button" role="option" id={optionId("commands", command.id)} aria-selected={isSelected} tabIndex={-1}
+                  ref={isSelected ? selectedResult : undefined} className={`quick-open-command${isSelected ? " active" : ""}`} key={command.id}
+                  onMouseDown={(event) => event.preventDefault()} onMouseMove={() => setSelectedCommandId(command.id)} onClick={() => chooseCommand(command)}>
                   <span className="quick-open-item-icon" aria-hidden="true">{command.icon ?? <ChevronRight size={14} />}</span>
                   <span className="quick-open-command-label">{command.label}</span>
                   {command.shortcut && <kbd className="ui-kbd">{command.shortcut}</kbd>}
                   <span className="quick-open-item-check" aria-hidden="true">{isSelected && <Check size={13} />}</span>
                 </button>
               );
-            })}
-            {commandChoices.length === 0 && <p className="muted padded">{t("navigation.noCommands")}</p>}
-          </>
-        ) : (
-          <>
-            {fileChoices.map(({ entry }, index) => (
-              <button ref={index === selectedFileIndex ? selectedResult : undefined} className={index === selectedFileIndex ? "active" : ""} key={entry.path} onMouseMove={() => setSelectedFilePath(entry.path)} onClick={() => chooseFile(entry.path)}>
+            })
+          ) : (
+            fileChoices.map(({ entry }, index) => (
+              <button type="button" role="option" id={optionId("files", entry.path)} aria-selected={index === selectedFileIndex} tabIndex={-1}
+                ref={index === selectedFileIndex ? selectedResult : undefined} className={index === selectedFileIndex ? "active" : ""} key={entry.path}
+                onMouseDown={(event) => event.preventDefault()} onMouseMove={() => setSelectedFilePath(entry.path)} onClick={() => chooseFile(entry.path)}>
                 <FileTypeIcon path={entry.path} size={14} />
                 <span>{entry.path}</span>
-                {index === selectedFileIndex && <Check size={13} />}
+                {index === selectedFileIndex && <Check size={13} aria-hidden="true" />}
               </button>
-            ))}
-            {fileChoices.length === 0 && <p className="muted padded">{t("navigation.noFiles")}</p>}
-          </>
-        )}
+            ))
+          )}
+        </div>
+        {!hasResults && <p className="muted padded" role="status">{t(isCommandMode ? "navigation.noCommands" : "navigation.noFiles")}</p>}
       </div>
     </div>
   </Modal>;

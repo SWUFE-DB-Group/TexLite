@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { api, ApiError, isAbortError } from "../api";
-import type { CitationLibraryEntry, Comment, CommentMention, FileEntry, LatexCompletionIndex, Project, SiteConfig, User, WordCountResult } from "../types";
+import type { Comment, CommentMention, FileEntry, LatexCompletionIndex, Project, SiteConfig, User, WordCountResult } from "../types";
 import i18n from "../i18n";
 import { AlertTriangle, AlignLeft, BookMarked, Columns2, FileClock, FileCode2, FileText, GitBranch, GripVertical, Hash, LoaderCircle, MessageSquare, Moon, PanelLeftClose, PanelLeftOpen, Play, Search, Settings, Sun, X } from "lucide-react";
 import { Group, Separator, type PanelImperativeHandle } from "react-resizable-panels";
@@ -58,6 +58,7 @@ import type { SelectionHistoryTarget } from "../SelectionHistoryDialog";
 
 import type { DrawioEditorHandle } from "../workspace/DrawioEditor";
 import { loadDrawioEditor } from "../workspace/drawioLoader";
+import { useWorkspaceCitationImport } from "../workspace/useWorkspaceCitationImport";
 import type { QuickOpenCommand, QuickOpenMode } from "../QuickOpenDialog";
 import { formatShortcutKey, isApplePlatform } from "../shortcuts";
 import { setTheme, useTheme } from "../theme";
@@ -65,17 +66,6 @@ import { DEFAULT_TEX_FMT_CONFIG } from "../../shared/texFmt";
 
 const WordCountDialog = lazy(() => import("../workspace/WordCountDialog").then((module) => ({ default: module.WordCountDialog })));
 const DrawioEditor = lazy(loadDrawioEditor);
-let citationLibraryModule: Promise<typeof import("../citationLibrary")> | null = null;
-
-function loadCitationLibrary() {
-  if (!citationLibraryModule) {
-    citationLibraryModule = import("../citationLibrary").catch((error) => {
-      citationLibraryModule = null;
-      throw error;
-    });
-  }
-  return citationLibraryModule;
-}
 
 type FormatterRecoveryAction = "file" | "selection";
 interface FormatterRecovery { action: FormatterRecoveryAction; kind: TexFmtFailureKind; detail: string }
@@ -992,44 +982,6 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
       if (formattingTaskRef.current === formattingTask) formattingTaskRef.current = null;
     }
   };
-  const insertCitationAtCursor = async (entry: CitationLibraryEntry): Promise<boolean> => {
-    const filePath = activeFileRef.current;
-    if (!/\.bib$/i.test(filePath) || project?.permission === "read" || !collaborationSynced) {
-      setNotice(t("citationLibrary.importRequiresWrite"));
-      return false;
-    }
-    const sharedText = collaboration.getText(filePath);
-    let citationLibrary: Awaited<ReturnType<typeof loadCitationLibrary>>;
-    try {
-      citationLibrary = await loadCitationLibrary();
-    } catch (loadError) {
-      setError(errorMessage(loadError));
-      return false;
-    }
-    if (activeFileRef.current !== filePath || !collaborationSynced) return false;
-    const source = sharedText.toString();
-    const parsedBibtex = citationLibrary.parseBibEntriesResult(source, site.maxCitationBibtexBytes);
-    if (parsedBibtex.status === "too-large") {
-      setNotice(t("citationLibrary.fileTooLarge", { size: citationLibrary.citationBibtexLimitLabel(site.maxCitationBibtexBytes) }));
-      return false;
-    }
-    if (parsedBibtex.status === "invalid") {
-      setNotice(t("citationLibrary.fileInvalid"));
-      return false;
-    }
-    if (parsedBibtex.entries.some((item) => item.citationKey.toLowerCase() === entry.citationKey.toLowerCase())) {
-      setNotice(t("citationErrors.alreadyInFile", { key: entry.citationKey }));
-      return false;
-    }
-    const offset = Math.max(0, Math.min(source.length, sourceCursorStore.getCursor().offset));
-    const before = source.slice(0, offset);
-    const after = source.slice(offset);
-    const prefix = !before ? "" : before.endsWith("\n\n") ? "" : before.endsWith("\n") ? "\n" : "\n\n";
-    const suffix = !after ? "" : after.startsWith("\n\n") ? "" : after.startsWith("\n") ? "\n" : "\n\n";
-    collaboration.applyTextEdits(filePath, [{ from: offset, to: offset, replacement: `${prefix}${entry.bibtex.trim()}${suffix}` }]);
-    setNotice(t("citationLibrary.imported", { key: entry.citationKey }));
-    return true;
-  };
   const {
     files, setFiles, loadFiles,
     drawioPath, setDrawioPath,
@@ -1361,6 +1313,12 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
   };
   const outline = useMemo(() => workspaceOutlineForMainFile(projectOutline, activeMainFile, analysisSource), [projectOutline, activeMainFile, analysisSource]);
   const showEditor = workspaceLayout !== "pdf-only";
+  const { available: showCitationLibrary, insert: insertCitationAtCursor } = useWorkspaceCitationImport({
+    activeFile, loadedFile, drawioPath, showEditor, collaboration, maxBytes: site.maxCitationBibtexBytes,
+    canWrite: project?.id === projectId && project.permission !== "read" && collaborationPermission !== "read" && collaborationSynced,
+    getOffset: () => sourceCursorStore.getCursor().offset, setNotice, setError, t
+  });
+  useEffect(() => { if (!showCitationLibrary) setCitationLibraryOpen(false); }, [showCitationLibrary]);
   const showPreview = workspaceLayout !== "editor-only";
   // Comments occupy only the preview region, leaving source/file widths intact.
   // Editor-only mode has no preview to overlay, so it retains an adjacent pane.
@@ -1652,13 +1610,6 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
       onSelect: () => setHistoryOpen(true)
     },
     {
-      id: "citations",
-      label: t("citationLibrary.title"),
-      keywords: "citation bibliography bibtex references 引用 文献",
-      icon: <BookMarked size={14} />,
-      onSelect: () => setCitationLibraryOpen(true)
-    },
-    {
       id: "settings",
       label: t("common.settings"),
       keywords: "settings preferences editor compiler 设置 偏好",
@@ -1666,6 +1617,13 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
       onSelect: () => setSidePanel(sidePanel === "settings" ? null : "settings")
     }
   );
+  if (showCitationLibrary) quickOpenCommands.push({
+    id: "citations",
+    label: t("citationLibrary.title"),
+    keywords: "citation bibliography bibtex references 引用 文献",
+    icon: <BookMarked size={14} />,
+    onSelect: () => setCitationLibraryOpen(true)
+  });
   if (project.ownerId === user.id) {
     quickOpenCommands.push({
       id: "git",
@@ -1690,7 +1648,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
       editorPreferences={editorPreferences} activeSessions={activeSessions} collaborationStatus={collaborationStatus}
       reconnectCollaboration={reconnectCollaboration} protocolUpgradeRequired={protocolUpgradeRequired} showEditor={showEditor} filesCollapsed={phone ? !phoneFilesOpen : filesCollapsed}
       toggleFilesPanel={toggleFilesPanel} workspaceLayout={workspaceLayout} changeWorkspaceLayout={changeWorkspaceLayout}
-      onBack={() => { void (drawioEditor.current?.confirmClose() ?? Promise.resolve(true)).then((confirmed) => { if (confirmed) onBack(); }); }} onShare={() => setShareOpen(true)} showCitationLibrary={showEditor && !drawioPath && /\.bib$/i.test(activeFile)}
+      onBack={() => { void (drawioEditor.current?.confirmClose() ?? Promise.resolve(true)).then((confirmed) => { if (confirmed) onBack(); }); }} onShare={() => setShareOpen(true)} showCitationLibrary={showCitationLibrary}
       citationLibraryOpen={citationLibraryOpen} onCitationLibrary={() => setCitationLibraryOpen(true)}
       onHistory={() => setHistoryOpen(true)} onGit={() => setGitOpen(true)} canManageGit={project.ownerId === user.id}
       formatting={formatting} readOnly={readOnly} collaborationSynced={collaborationSynced}
@@ -1862,7 +1820,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
       cancelComment={cancelComment} commentDraftRestored={commentDraftRestored} commentDraftCanRetarget={commentDraftCanRetarget}
       useCurrentCommentSelection={useCurrentCommentSelection}
       commentError={commentError} addComment={addComment}
-      shareOpen={shareOpen} setShareOpen={setShareOpen} onSharedMemberCountChange={updateSharedMemberCount} citationLibraryOpen={citationLibraryOpen}
+      shareOpen={shareOpen} setShareOpen={setShareOpen} onSharedMemberCountChange={updateSharedMemberCount} citationLibraryOpen={showCitationLibrary && citationLibraryOpen}
       setCitationLibraryOpen={setCitationLibraryOpen} insertCitationAtCursor={insertCitationAtCursor}
       tikzGalleryOpen={tikzGalleryOpen} setTikzGalleryOpen={setTikzGalleryOpen} tikzGalleryFolder={selectedFolder} addFile={addFile}
       quickOpen={quickOpen} setQuickOpen={setQuickOpen} quickOpenMode={quickOpenRequest.mode} quickOpenRequestNonce={quickOpenRequest.nonce} quickOpenCommands={quickOpenCommands} openFile={openFile}

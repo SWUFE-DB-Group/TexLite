@@ -191,11 +191,20 @@ describe("QuickOpenDialog command mode", () => {
 
     await render(allCommands);
     const input = document.querySelector<HTMLInputElement>(".quick-open-dialog input")!;
-    expect(document.querySelector(".quick-open-results button.active")?.textContent).toContain("Save and compile");
+    const listbox = document.getElementById(input.getAttribute("aria-controls")!)!;
+    const announced = () => document.getElementById(input.getAttribute("aria-activedescendant") ?? "");
+    expect(input.getAttribute("role")).toBe("combobox");
+    expect(listbox.getAttribute("role")).toBe("listbox");
+    expect(listbox.contains(announced())).toBe(true);
+    expect(announced()?.getAttribute("role")).toBe("option");
+    expect(announced()?.getAttribute("aria-selected")).toBe("true");
+    expect(announced()?.textContent).toContain("Save and compile");
 
     // Collaborator starts compiling -> "compile" disappears while it was highlighted.
     await render(allCommands.slice(1));
     expect(document.querySelector(".quick-open-results button.active")).toBeNull();
+    expect(input.hasAttribute("aria-activedescendant")).toBe(false);
+    expect(listbox.querySelector('[aria-selected="true"]')).toBeNull();
     await act(async () => {
       input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     });
@@ -206,7 +215,9 @@ describe("QuickOpenDialog command mode", () => {
     await act(async () => {
       input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
     });
-    expect(document.querySelector(".quick-open-results button.active")?.textContent).toContain("Format document");
+    expect(announced()?.textContent).toContain("Format document");
+    expect(announced()?.getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(input);
     await render([allCommands[0], allCommands[1]]);
     expect(document.querySelector(".quick-open-results button.active")?.textContent).toContain("Format document");
     await act(async () => {
