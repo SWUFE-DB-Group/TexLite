@@ -1,6 +1,6 @@
 import { redoDepth, undoDepth } from "@codemirror/commands";
 import { Facet, type Extension } from "@codemirror/state";
-import { EditorView } from "@codemirror/view";
+import type { EditorView } from "@codemirror/view";
 import { getCM, Vim, vim } from "@replit/codemirror-vim";
 
 interface VimHistoryCommands {
@@ -36,11 +36,7 @@ Vim.mapCommand("u", "action", "texliteUndo", {}, { context: "normal" });
 Vim.mapCommand("<C-r>", "action", "texliteRedo", {}, { context: "normal" });
 
 export function createVimExtension(historyCommands?: VimHistoryCommands): Extension {
-  return [
-    historyCommands ? vimHistoryCommands.of(historyCommands) : [],
-    vim(),
-    EditorView.contentAttributes.of({ "data-texlite-vim": "true" })
-  ];
+  return [historyCommands ? vimHistoryCommands.of(historyCommands) : [], vim()];
 }
 
 export function watchVimStatus(editor: EditorView, onChange: (mode: string) => void): () => void {

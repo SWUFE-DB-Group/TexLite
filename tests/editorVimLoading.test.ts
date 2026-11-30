@@ -160,7 +160,6 @@ describe("editor lazy Vim lifecycle", () => {
     await act(async () => pending.reject(new Error("Disconnected")));
     expect(getCM(current)).toBeNull();
     expect(onVimActiveFileChange).toHaveBeenLastCalledWith(null);
-    expect(current.contentDOM.hasAttribute("data-texlite-vim")).toBe(false);
     expect(host.querySelector(".vim-editor-status")?.textContent).toContain(i18n.t("editor.vimLoadFailed"));
     await act(async () => current.dispatch({ changes: { from: 0, insert: "Added " } }));
     const source = current.state.doc.toString();
@@ -246,7 +245,8 @@ describe("editor lazy Vim lifecycle", () => {
     }
   });
 
-  it("lets the installed Vim editor handle physical Ctrl+P before workspace Quick Open", async () => {
+  it.each([["Linux x86_64", false], ["Win32", false], ["MacIntel", true]])("uses the platform's Quick Open shortcut with Vim on %s", async (platform, apple) => {
+    vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
     const open = vi.fn();
     const remove = listenForWorkspaceNavigation(open);
     const pressP = (target: HTMLElement, metaKey = false) => act(async () => {
@@ -262,13 +262,19 @@ describe("editor lazy Vim lifecycle", () => {
         current.dispatch({ selection: { anchor: current.state.doc.line(2).from } });
       });
       await pressP(current.contentDOM);
-      expect(current.state.doc.lineAt(current.state.selection.main.head).number).toBe(1);
-      expect(open).not.toHaveBeenCalled();
-      await pressP(current.contentDOM, true);
+      expect(current.state.doc.lineAt(current.state.selection.main.head).number).toBe(apple ? 1 : 2);
+      if (apple) {
+        expect(open).not.toHaveBeenCalled();
+        await pressP(current.contentDOM, true);
+      }
       expect(open).toHaveBeenCalledExactlyOnceWith("files");
       open.mockClear();
       await toggle(false);
       await pressP(current.contentDOM);
+      if (apple) {
+        expect(open).not.toHaveBeenCalled();
+        await pressP(current.contentDOM, true);
+      }
       expect(open).toHaveBeenCalledExactlyOnceWith("files");
     } finally { remove(); }
   });
