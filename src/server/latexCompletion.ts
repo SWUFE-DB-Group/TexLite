@@ -12,6 +12,7 @@ interface MutableIndex {
   commands: Map<string, LatexCompletionItem>;
   environments: Map<string, LatexCompletionItem>;
   labels: Map<string, LatexCompletionItem>;
+  hypertargets: Map<string, LatexCompletionItem>;
   citations: Map<string, LatexCompletionItem>;
   packages: Map<string, LatexCompletionItem>;
   classes: Map<string, LatexCompletionItem>;
@@ -129,7 +130,8 @@ function item(label: string, detail: string, kind: LatexCompletionKind, source?:
 
 function createIndex(): MutableIndex {
   return {
-    commands: new Map(), environments: new Map(), labels: new Map(), citations: new Map(), packages: new Map(), classes: new Map(), files: new Map()
+    commands: new Map(), environments: new Map(), labels: new Map(), hypertargets: new Map(),
+    citations: new Map(), packages: new Map(), classes: new Map(), files: new Map()
   };
 }
 
@@ -147,7 +149,7 @@ function extractSymbols(index: MutableIndex, filePath: string, original: string)
   for (const symbol of symbols.commands) {
     commandItem(index, symbol.label, symbol.detail, filePath, symbol.apply);
   }
-  for (const group of ["environments", "labels", "packages", "classes", "files"] as const) {
+  for (const group of ["environments", "labels", "hypertargets", "packages", "classes", "files"] as const) {
     for (const symbol of symbols[group]) {
       const existing = index[group].get(symbol.label);
       if (!existing || existing.source === "LaTeX") index[group].set(symbol.label, { ...symbol, source: filePath });
@@ -299,6 +301,7 @@ export class LatexCompletionService {
     }
     const result = {
       commands: sorted(index.commands), environments: sorted(index.environments), labels: sorted(index.labels),
+      hypertargets: sorted(index.hypertargets),
       citations: sorted(index.citations), packages: sorted(index.packages), classes: sorted(index.classes), files: sorted(index.files)
     };
     const projectResults = this.resultCache.get(projectId) ?? new Map<string, CachedCompletionResult>();
@@ -355,7 +358,7 @@ function completionScope(mainFile: string | undefined): string {
 
 function mergeIndex(target: MutableIndex, source: MutableIndex, includeCitations: boolean): void {
   for (const value of source.commands.values()) commandItem(target, value.label, value.detail, value.source ?? "Project", value.apply);
-  for (const key of ["environments", "labels", "citations", "packages", "classes", "files"] as const) {
+  for (const key of ["environments", "labels", "hypertargets", "citations", "packages", "classes", "files"] as const) {
     if (key === "citations" && !includeCitations) continue;
     for (const [label, value] of source[key]) {
       const existing = target[key].get(label);

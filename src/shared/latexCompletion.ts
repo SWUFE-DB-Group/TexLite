@@ -14,6 +14,7 @@ export interface LatexCompletionIndex {
   commands: LatexCompletionItem[];
   environments: LatexCompletionItem[];
   labels: LatexCompletionItem[];
+  hypertargets: LatexCompletionItem[];
   citations: LatexCompletionItem[];
   packages: LatexCompletionItem[];
   classes: LatexCompletionItem[];

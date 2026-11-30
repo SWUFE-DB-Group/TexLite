@@ -1,7 +1,7 @@
 import type { LatexCompletionIndex, LatexCompletionItem, LatexCompletionKind } from "./latexCompletion.js";
 import { commandSnippet, newCommandArguments, xparseCommandArguments, xparseCommandDefinitions } from "./latexCommandSnippets.js";
 import { maskLatexComments, maskLatexLiteralContent } from "./latexLiterals.js";
-import { findLatexReferenceDefinitions } from "./latexReferences.js";
+import { findLatexSourceReferenceDefinitions } from "./latexReferences.js";
 
 /**
  * Extract source-derived completion symbols without I/O, editor state, caches,
@@ -15,6 +15,7 @@ export function extractLatexSymbols(original: string): LatexCompletionIndex {
     commands: new Map<string, LatexCompletionItem>(),
     environments: new Map<string, LatexCompletionItem>(),
     labels: new Map<string, LatexCompletionItem>(),
+    hypertargets: new Map<string, LatexCompletionItem>(),
     citations: new Map<string, LatexCompletionItem>(),
     packages: new Map<string, LatexCompletionItem>(),
     classes: new Map<string, LatexCompletionItem>(),
@@ -53,11 +54,10 @@ export function extractLatexSymbols(original: string): LatexCompletionIndex {
   for (const match of content.matchAll(/\\(?:newenvironment|renewenvironment|NewDocumentEnvironment|RenewDocumentEnvironment|DeclareDocumentEnvironment)\s*\*?\s*\{([^}]+)\}/g)) environment(match[1].trim(), "Project environment");
   for (const match of content.matchAll(/\\(?:newtheorem|declaretheorem)\s*\*?\s*\{([^}]+)\}/g)) environment(match[1].trim(), "Theorem environment");
 
-  for (const definition of findLatexReferenceDefinitions(original, "label")) {
-    add("labels", definition.key, "Label", "constant");
-  }
-  for (const definition of findLatexReferenceDefinitions(original, "citation")) {
-    add("citations", definition.key, "Bibliography key", "constant");
+  for (const { source, key } of findLatexSourceReferenceDefinitions(original)) {
+    if (source === "label") add("labels", key, "Label", "constant");
+    else if (source === "hypertarget") add("hypertargets", key, "Named anchor", "constant");
+    else if (source === "bibitem") add("citations", key, "Bibliography key", "constant");
   }
   for (const match of content.matchAll(/\\(?:input|include|subfile|import)\s*(?:\{([^}]+)\}|\s+([^\s%]+))/g)) {
     add("files", (match[1] ?? match[2] ?? "").trim(), "Project file", "text");
@@ -71,7 +71,7 @@ export function extractLatexSymbols(original: string): LatexCompletionIndex {
 
   return {
     commands: [...symbols.commands.values()], environments: [...symbols.environments.values()],
-    labels: [...symbols.labels.values()], citations: [...symbols.citations.values()],
+    labels: [...symbols.labels.values()], hypertargets: [...symbols.hypertargets.values()], citations: [...symbols.citations.values()],
     packages: [...symbols.packages.values()], classes: [...symbols.classes.values()], files: [...symbols.files.values()]
   };
 }

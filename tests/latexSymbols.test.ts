@@ -20,7 +20,8 @@ describe("shared LaTeX completion symbols", () => {
     expect(symbols.environments.map((item) => item.label)).toEqual(["teamdiscussion", "team:proof", "team.proof", "teamclaim"]);
     expect(symbols.packages.map((item) => item.label)).toEqual(["teamstyle", "localtools"]);
     expect(symbols.classes.map((item) => item.label)).toEqual(["teamclass"]);
-    expect(symbols.labels.map((item) => item.label)).toEqual(["sec:team", "team-anchor"]);
+    expect(symbols.labels.map((item) => item.label)).toEqual(["sec:team"]);
+    expect(symbols.hypertargets.map((item) => item.label)).toEqual(["team-anchor"]);
     expect(symbols.citations.map((item) => item.label)).toEqual(["teammanual"]);
     expect(symbols.files.map((item) => item.label)).toEqual(["chapters/intro"]);
   });

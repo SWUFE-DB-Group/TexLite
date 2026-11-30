@@ -63,7 +63,7 @@ describe("LaTeX completion cache", () => {
     expect(result.commands.map((item) => item.label)).not.toEqual(expect.arrayContaining(["\\fake", "\\inlinefake"]));
   });
 
-  it("uses the shared reference scanner for project labels", async () => {
+  it("uses the shared reference scanner and keeps project labels and anchors separate", async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "texlite-completions-"));
     roots.push(root);
     const source = path.join(root, "projects", "paper", "source");
@@ -73,8 +73,8 @@ describe("LaTeX completion cache", () => {
 \hypertarget{target-label}{Anchor}`);
 
     const result = await new LatexCompletionService(completionConfig(root)).build("paper");
-    expect(result.labels.map((item) => item.label)).toEqual(expect.arrayContaining(["visible-label", "target-label"]));
-    expect(result.labels.map((item) => item.label)).not.toContain("escaped-label");
+    expect(result.labels.map((item) => item.label)).toEqual(["visible-label"]);
+    expect(result.hypertargets.map((item) => item.label)).toEqual(["target-label"]);
   });
 
   it("indexes shared source symbols with file attribution while preserving bibliography scope", async () => {
@@ -98,7 +98,8 @@ describe("LaTeX completion cache", () => {
     expect(index.environments.find((item) => item.label === "teamclaim")).toMatchObject({ source: "main.tex" });
     expect(index.packages.find((item) => item.label === "teamstyle")).toMatchObject({ source: "main.tex" });
     expect(index.classes.find((item) => item.label === "teamclass")).toMatchObject({ source: "main.tex" });
-    expect(index.labels.map((item) => item.label)).toEqual(["sec:team", "team-anchor"]);
+    expect(index.labels.map((item) => item.label)).toEqual(["sec:team"]);
+    expect(index.hypertargets).toEqual([expect.objectContaining({ label: "team-anchor", source: "main.tex" })]);
     expect(index.citations).toEqual([expect.objectContaining({ label: "linked", source: "references.bib" })]);
   });
 

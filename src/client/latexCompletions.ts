@@ -67,7 +67,8 @@ function localCompletionIndexForDocument(context: CompletionContext): LatexCompl
 const completionDetailKeys: Record<string, string> = {
   "Project command": "projectCommand", "Project macro": "projectMacro", "Expl3 project command": "expl3Command",
   "Project math operator": "mathOperator", "Project math delimiter": "mathDelimiter", "Project environment": "projectEnvironment",
-  "Project file": "projectFile", "Package": "package", "Document class": "documentClass", "Current file": "currentFile", "Project": "project", "LaTeX": "latex"
+  "Project file": "projectFile", "Package": "package", "Document class": "documentClass", "Named anchor": "namedAnchor",
+  "Current file": "currentFile", "Project": "project", "LaTeX": "latex"
 };
 
 function completionFromItem(entry: LatexCompletionItem, t: TFunction, useSnippet = true): Completion {
@@ -238,10 +239,11 @@ export function latexCompletions(context: CompletionContext, t: TFunction, index
     };
   }
   const replacing = (options: Completion[], tail: RegExp) => options.map((option) => replacingTail(option, tail));
-  if (argument?.kind === "label") {
+  if (argument?.kind === "label" || argument?.kind === "hypertarget") {
     const spec = classifyLatexReferenceCommand(argument.command);
     const tail = spec?.keyList ? LIST_ITEM_TAIL : spec?.argumentKind === "optional" ? /^[^\]{}%\s]*/ : /^[^{}%\s]*/;
-    return { from: argument.from, options: replacing(mergeCompletionItems(t, local().labels, index?.labels ?? []), tail),
+    const group = argument.kind === "label" ? "labels" : "hypertargets";
+    return { from: argument.from, options: replacing(mergeCompletionItems(t, local()[group], index?.[group] ?? []), tail),
       validFor: new RegExp(`${tail.source}$`) };
   }
   if (argument?.kind === "citation") return { from: argument.from, options: replacing(mergeCompletionItems(t, local().citations, bibtexCitationItems(index)), LIST_ITEM_TAIL), validFor: /^[^,{}%\s]*$/ };

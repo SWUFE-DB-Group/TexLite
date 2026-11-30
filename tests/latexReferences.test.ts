@@ -2,8 +2,7 @@ import { describe, expect, it } from "vitest";
 import { findBibtexEntryKeys } from "../src/shared/bibtexReferences.js";
 import {
   findLatexBibliographyFiles,
-  findLatexCitationCompletion,
-  findLatexLabelCompletion,
+  findLatexReferenceCompletion,
   findLatexReferenceDefinitions,
   findLatexReferences,
   findLatexSourceIncludes,
@@ -20,8 +19,8 @@ describe("LaTeX reference lexer", () => {
     ]);
     expect(findLatexReferenceDefinitions(source, "label").map(({ key }) => key)).toEqual(["a", "a,b"]);
     expect(findLatexReferenceDefinitions(source, "hypertarget").map(({ key }) => key)).toEqual(["a,b"]);
-    expect(findLatexLabelCompletion(String.raw`\ref{a,b`)?.query).toBe("a,b");
-    expect(findLatexLabelCompletion(String.raw`\cref{a,b`)?.query).toBe("b");
+    expect(findLatexReferenceCompletion(String.raw`\ref{a,b`, "label")?.query).toBe("a,b");
+    expect(findLatexReferenceCompletion(String.raw`\cref{a,b`, "label")?.query).toBe("b");
   });
 
   it("finds individual citation and label keys while ignoring comments", () => {
@@ -125,24 +124,24 @@ See \citep[see][p. 4]{smith2025, doe2024} and \cref{fig:result, tab:summary}.`;
     const vpageref = String.raw`\vpageref[on the next page]{sec:res`;
     const hyperref = String.raw`\hyperref[tab:sum`;
 
-    expect(findLatexLabelCompletion(range)).toEqual({
+    expect(findLatexReferenceCompletion(range, "label")).toEqual({
       from: range.lastIndexOf("fig:af"),
       query: "fig:af"
     });
-    expect(findLatexLabelCompletion(vpageref)).toEqual({
+    expect(findLatexReferenceCompletion(vpageref, "label")).toEqual({
       from: vpageref.lastIndexOf("sec:res"),
       query: "sec:res"
     });
-    expect(findLatexLabelCompletion(hyperref)).toEqual({
+    expect(findLatexReferenceCompletion(hyperref, "label")).toEqual({
       from: hyperref.lastIndexOf("tab:sum"),
       query: "tab:sum"
     });
-    expect(findLatexLabelCompletion(String.raw`\href{https://example.test}`)).toBeNull();
+    expect(findLatexReferenceCompletion(String.raw`\href{https://example.test}`, "label")).toBeNull();
   });
 
   it("does not offer citation completion for citation-style configuration commands", () => {
-    expect(findLatexCitationCompletion(String.raw`\setcitestyle{auth`)).toBeNull();
-    expect(findLatexCitationCompletion(String.raw`\citep{auth`)).toEqual({ from: 7, query: "auth" });
+    expect(findLatexReferenceCompletion(String.raw`\setcitestyle{auth`, "citation")).toBeNull();
+    expect(findLatexReferenceCompletion(String.raw`\citep{auth`, "citation")).toEqual({ from: 7, query: "auth" });
   });
 
   it("ignores reference-shaped text in comments and literal TeX forms", () => {

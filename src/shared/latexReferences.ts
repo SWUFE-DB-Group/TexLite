@@ -110,7 +110,8 @@ function currentReferenceKey(source: string, start: number, keyList: boolean): {
   return { from, query: source.slice(from) };
 }
 
-function findLatexReferenceCompletion(
+/** Return the active key range using the same classification as navigation. */
+export function findLatexReferenceCompletion(
   source: string,
   kind: LatexReferenceKind
 ): { from: number; query: string } | null {
@@ -122,22 +123,6 @@ function findLatexReferenceCompletion(
     if (active !== null) result = currentReferenceKey(source, active, spec.keyList);
   });
   return result;
-}
-
-/**
- * Return the active key range while a citation command is still being
- * written. This shares navigation's command classification and lexical rules.
- */
-export function findLatexCitationCompletion(source: string): { from: number; query: string } | null {
-  return findLatexReferenceCompletion(source, "citation");
-}
-
-/**
- * Return the active label range while a cross-reference command is being
- * written, including both arguments of `\\crefrange`.
- */
-export function findLatexLabelCompletion(source: string): { from: number; query: string } | null {
-  return findLatexReferenceCompletion(source, "label");
 }
 
 /**
@@ -170,17 +155,19 @@ function hasMacroParameter(key: string): boolean {
   return false;
 }
 
-function definitionsFromLatex(source: string, kind: LatexReferenceKind): LatexReferenceDefinition[] {
+export function findLatexSourceReferenceDefinitions(source: string, kind?: LatexReferenceKind): LatexReferenceDefinition[] {
   const definitions: LatexReferenceDefinition[] = [];
-  const definingCommand = kind === "citation" ? "bibitem" : kind;
+  const filter = kind === "citation" ? "bibitem" : kind;
   forEachLatexCommand(source, (command) => {
-    if (command.name !== definingCommand) return;
+    const name = command.name;
+    if (name !== "label" && name !== "hypertarget" && name !== "bibitem") return;
+    if (filter && name !== filter) return;
     const argument = readLatexMandatoryArguments(source, command.to, 1)[0];
     if (!argument) return;
     const range = keyRanges(source, argument)[0];
     if (!range || hasMacroParameter(range.key)) return;
     definitions.push({
-      key: range.key, command: command.name, targetFrom: command.from, targetTo: argument.to, source: definingCommand
+      key: range.key, command: name, targetFrom: command.from, targetTo: argument.to, source: name
     });
   });
   return definitions;
@@ -202,7 +189,7 @@ export function findLatexReferenceDefinitions(
   bibtex = false
 ): LatexReferenceDefinition[] {
   if (bibtex) return kind === "citation" ? definitionsFromBibtex(source) : [];
-  return definitionsFromLatex(source, kind);
+  return findLatexSourceReferenceDefinitions(source, kind);
 }
 
 export function lineAndColumnAt(source: string, offset: number): { line: number; column: number } {

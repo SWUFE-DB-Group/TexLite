@@ -735,6 +735,6 @@
     "projectCommand": "Project command", "projectCommandArgs_one": "Project command ({{count}} argument)", "projectCommandArgs_other": "Project command ({{count}} arguments)", "projectMacro": "Project macro",
     "expl3Command": "Expl3 project command", "mathOperator": "Project math operator", "mathDelimiter": "Project math delimiter",
     "projectEnvironment": "Project environment", "projectFile": "Project file", "package": "Package", "documentClass": "Document class",
-    "currentFile": "Current file", "project": "Project", "latex": "LaTeX"
+    "namedAnchor": "Named anchor", "currentFile": "Current file", "project": "Project", "latex": "LaTeX"
   }
 }

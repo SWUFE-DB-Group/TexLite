@@ -2,12 +2,12 @@ import type { EditorState } from "@codemirror/state";
 import { ensureSyntaxTree, language } from "@codemirror/language";
 import type { SyntaxNode, Tree } from "@lezer/common";
 import { parser } from "./latex.mjs";
-import { classifyLatexReferenceCommand } from "../../shared/latexReferenceCommands";
+import { classifyLatexReferenceCommand, isLatexReferenceKind, type LatexReferenceKind } from "../../shared/latexReferenceCommands";
 import { maskLatexComments } from "../../shared/latexLiterals";
-import { findLatexCitationCompletion, findLatexLabelCompletion } from "../../shared/latexReferences";
+import { findLatexReferenceCompletion } from "../../shared/latexReferences";
 import { isLatexEscaped, readLatexBalancedArgument, skipLatexTrivia } from "../../shared/latexScanner";
 
-export type LatexArgumentKind = "environment" | "citation" | "label" | "file" | "package" | "class" | "bibliographyStyle";
+export type LatexArgumentKind = LatexReferenceKind | "environment" | "file" | "package" | "class" | "bibliographyStyle";
 export interface LatexCursorArgument {
   kind: LatexArgumentKind;
   command: string;
@@ -108,8 +108,7 @@ function commandKind(command: string): LatexArgumentKind | null {
   if (command === "bibliographystyle") return "bibliographyStyle";
   if (command === "usepackage" || command === "RequirePackage") return "package";
   if (command === "documentclass") return "class";
-  const kind = classifyLatexReferenceCommand(command)?.kind;
-  return kind === "citation" || kind === "label" ? kind : null;
+  return classifyLatexReferenceCommand(command)?.kind ?? null;
 }
 
 function listItem(source: string, start: number): { from: number; query: string } {
@@ -192,8 +191,7 @@ function argumentAt(state: EditorState, position: number, tree: Tree): LatexCurs
   for (const command of commands.reverse()) {
     const source = state.sliceDoc(command.from, position);
     let result: { from: number; query: string } | null;
-    if (command.kind === "citation") result = findLatexCitationCompletion(source);
-    else if (command.kind === "label") result = findLatexLabelCompletion(source);
+    if (isLatexReferenceKind(command.kind)) result = findLatexReferenceCompletion(source, command.kind);
     else {
       const tokenEnd = command.to - command.from + (source[command.to - command.from] === "*" ? 1 : 0);
       const first = secondArgumentCommands.has(command.command) ? completedFirstArgument(source, tokenEnd) : null;

@@ -1217,6 +1217,7 @@
       "invalidQuery": "正規表示式無效",
       "showReplace": "展開替換",
       "hideReplace": "收合替換",
+      "partialMatches_one": "{{count}} 處只比對到字元的一部分，無法替換",
       "partialMatches_other": "{{count}} 處只比對到字元的一部分，無法替換"
     }
   },
@@ -1854,6 +1855,7 @@
     "projectFile": "專案檔案",
     "package": "套件",
     "documentClass": "文件類別",
+    "namedAnchor": "命名錨點",
     "currentFile": "目前檔案",
     "project": "專案",
     "latex": "LaTeX"

@@ -12,7 +12,8 @@ const t = ((key: string) => key) as TFunction;
 const sharedSource = readFileSync(new URL("./fixtures/latex/completion-symbols.tex", import.meta.url), "utf8");
 const index: LatexCompletionIndex = {
   commands: [], environments: [{ label: "figure", kind: "keyword", detail: "Environment" }],
-  labels: [{ label: "fig:second", kind: "constant", detail: "Label" }], citations: [],
+  labels: [{ label: "fig:second", kind: "constant", detail: "Label" }],
+  hypertargets: [{ label: "target,project", kind: "constant", detail: "Named anchor", source: "appendix.tex" }], citations: [],
   packages: [{ label: "amssymb", kind: "text", detail: "Package" }],
   classes: [{ label: "article", kind: "class", detail: "Document class" }],
   files: [{ label: "figure.png", kind: "text", detail: "Project file" }]
@@ -99,6 +100,19 @@ describe("editor LaTeX completion source", () => {
     expect(options).toContain("visible-label");
     expect(options).not.toContain("escaped-label");
     expect(options).not.toContain("target-label");
+    expect(options).not.toContain("target,project");
+  });
+
+  it("completes named anchors from live source and the project index only in the target argument", () => {
+    const definitions = String.raw`\label{target,label}
+\hypertarget{target,local}{Anchor}
+`;
+    const source = definitions + String.raw`\hyperlink{target,`;
+    const result = complete(source)!;
+    expect(result.options.map((option) => option.label)).toEqual(["target,local", "target,project"]);
+    expect(result.from).toBe(source.lastIndexOf("target,"));
+    expect(result.validFor.test("target,local")).toBe(true);
+    expect(complete(definitions + String.raw`\hyperlink{target,local}{link text`, false)).toBeNull();
   });
 
   it("limits citation choices to project BibTeX entries and current-file bibitems", () => {
