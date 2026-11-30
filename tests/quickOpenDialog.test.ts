@@ -27,6 +27,63 @@ function setInput(input: HTMLInputElement, value: string): void {
   input.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
+describe("QuickOpenDialog file mode", () => {
+  const file = (path: string) => ({ path, type: "file" as const });
+  const input = () => document.querySelector<HTMLInputElement>(".quick-open-dialog input")!;
+  const active = () => document.querySelector(".quick-open-results button.active")?.textContent;
+  const key = (key: string, init: KeyboardEventInit = {}) => {
+    const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init });
+    input().dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  const render = (files: ReturnType<typeof file>[], onOpenFile = vi.fn()) =>
+    act(async () => root.render(createElement(QuickOpenDialog, { open: true, files, onOpenChange: vi.fn(), onOpenFile })));
+
+  it("keeps the selected path through a refresh and does not retarget after it disappears", async () => {
+    const onOpenFile = vi.fn();
+    await render([file("b.tex"), file("c.tex")], onOpenFile);
+    await act(async () => { key("ArrowDown"); });
+    expect(active()).toBe("c.tex");
+    await render([file("a.tex"), file("b.tex"), file("c.tex")], onOpenFile);
+    expect(active()).toBe("c.tex");
+    await act(async () => { key("Enter"); });
+    expect(onOpenFile).toHaveBeenCalledExactlyOnceWith("c.tex");
+    onOpenFile.mockClear();
+
+    await render([file("a.tex"), file("b.tex")], onOpenFile);
+    await render([file("a.tex"), file("b.tex"), file("c.tex")], onOpenFile);
+    expect(active()).toBeUndefined();
+    await act(async () => { key("Enter"); });
+    expect(onOpenFile).not.toHaveBeenCalled();
+    await act(async () => { key("ArrowDown"); });
+    await act(async () => { key("Enter"); });
+    expect(onOpenFile).toHaveBeenCalledExactlyOnceWith("a.tex");
+  });
+
+  it("keeps a negative-scoring long path match while excluding a nonmatch", async () => {
+    const longPath = `sections/${"a".repeat(218)}x-by.tex`;
+    await render([file(longPath), file("sections/x.tex")]);
+    await act(async () => setInput(input(), "xy"));
+    const results = [...document.querySelectorAll(".quick-open-results button")];
+    expect(results.map((button) => button.textContent)).toEqual([longPath]);
+    expect(active()).toBe(longPath);
+  });
+
+  it("leaves both navigation arrows and Enter to the IME while composing", async () => {
+    const onOpenFile = vi.fn();
+    await render([file("a.tex"), file("b.tex"), file("c.tex")], onOpenFile);
+    await act(async () => { key("ArrowDown"); });
+    expect(active()).toBe("b.tex");
+    for (const pressed of ["ArrowUp", "ArrowDown", "Enter"]) {
+      await act(async () => { expect(key(pressed, { isComposing: true })).toBe(false); });
+      expect(active()).toBe("b.tex");
+    }
+    expect(onOpenFile).not.toHaveBeenCalled();
+    await act(async () => { key("Enter"); });
+    expect(onOpenFile).toHaveBeenCalledExactlyOnceWith("b.tex");
+  });
+});
+
 describe("QuickOpenDialog command mode", () => {
   const files = [
     { path: "main.tex", type: "file" as const },

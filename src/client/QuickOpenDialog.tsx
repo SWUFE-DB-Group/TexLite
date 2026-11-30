@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Check, ChevronRight, Search } from "lucide-react";
+import { Check, ChevronRight, Search, Zap } from "lucide-react";
 import { Modal } from "./Dialog";
 import { FileTypeIcon } from "./fileIcons";
 import { formatShortcutKey } from "./shortcuts";
@@ -28,7 +28,9 @@ export function QuickOpenDialog({ open, files, commands = [], initialMode = "fil
 }) {
   const { t } = useTranslation();
   const [query, setQuery] = useState("");
-  const [selectedFileIndex, setSelectedFileIndex] = useState(0);
+  // undefined requests the first result (open or explicit query change);
+  // null leaves selection empty after a live update removes the active path.
+  const [selectedFilePath, setSelectedFilePath] = useState<string | null>();
   const [selectedCommandId, setSelectedCommandId] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const selectedResult = useRef<HTMLButtonElement>(null);
@@ -41,8 +43,10 @@ export function QuickOpenDialog({ open, files, commands = [], initialMode = "fil
   const fileChoices = useMemo(() => {
     if (isCommandMode) return [];
     return files.filter((entry) => entry.type === "file")
-      .map((entry) => ({ entry, score: fuzzyScore(entry.path, query) }))
-      .filter((item) => item.score >= 0)
+      .flatMap((entry) => {
+        const score = fuzzyScore(entry.path, query);
+        return score === null ? [] : [{ entry, score }];
+      })
       .sort((left, right) => right.score - left.score || left.entry.path.localeCompare(right.entry.path))
       .slice(0, 100);
   }, [files, isCommandMode, query]);
@@ -52,6 +56,9 @@ export function QuickOpenDialog({ open, files, commands = [], initialMode = "fil
     return matchCommands(commands, commandQuery);
   }, [commands, commandQuery, isCommandMode]);
 
+  const selectedFileIndex = selectedFilePath === undefined ? (fileChoices.length ? 0 : -1)
+    : fileChoices.findIndex(({ entry }) => entry.path === selectedFilePath);
+  const activeFile = fileChoices[selectedFileIndex]?.entry;
   const selectedCommandIndex = isCommandMode && selectedCommandId !== null
     ? commandChoices.findIndex((item) => item.command.id === selectedCommandId)
     : -1;
@@ -59,10 +66,11 @@ export function QuickOpenDialog({ open, files, commands = [], initialMode = "fil
 
   useEffect(() => {
     if (!open) return;
-    const nextQuery = initialMode === "commands" && hasCommands ? "> " : "";
+    const startInCommands = initialMode === "commands" && commandsRef.current.length > 0;
+    const nextQuery = startInCommands ? "> " : "";
     setQuery(nextQuery);
-    setSelectedFileIndex(0);
-    setSelectedCommandId(initialMode === "commands" && hasCommands
+    setSelectedFilePath(undefined);
+    setSelectedCommandId(startInCommands
       ? matchCommands(commandsRef.current, "")[0]?.command.id ?? null
       : null);
     window.setTimeout(() => {
@@ -71,11 +79,13 @@ export function QuickOpenDialog({ open, files, commands = [], initialMode = "fil
       element.focus();
       element.setSelectionRange(nextQuery.length, nextQuery.length);
     }, 0);
-  }, [open, initialMode, requestNonce, hasCommands]);
+  }, [open, initialMode, requestNonce]);
 
-  useEffect(() => {
-    setSelectedFileIndex((current) => Math.min(current, Math.max(0, fileChoices.length - 1)));
-  }, [fileChoices.length]);
+  useLayoutEffect(() => {
+    if (!open || isCommandMode) return;
+    if (selectedFilePath === undefined && activeFile) setSelectedFilePath(activeFile.path);
+    else if (typeof selectedFilePath === "string" && !activeFile) setSelectedFilePath(null);
+  }, [open, isCommandMode, selectedFilePath, activeFile]);
 
   useEffect(() => {
     // If a live state change removes the highlighted command (for example,
@@ -89,7 +99,7 @@ export function QuickOpenDialog({ open, files, commands = [], initialMode = "fil
   useEffect(() => {
     if (!open) return;
     selectedResult.current?.scrollIntoView({ block: "nearest" });
-  }, [open, selectedFileIndex, selectedCommandId, isCommandMode]);
+  }, [open, selectedFileIndex, activeFile?.path, selectedCommandId, selectedCommandIndex, isCommandMode]);
 
   const chooseFile = (path: string) => { onOpenFile(path); onOpenChange(false); };
   const chooseCommand = (command: QuickOpenCommand) => { onOpenChange(false); command.onSelect(); };
@@ -103,7 +113,7 @@ export function QuickOpenDialog({ open, files, commands = [], initialMode = "fil
       const nextCommandQuery = nextQuery.trimStart().slice(1).trim();
       setSelectedCommandId(matchCommands(commands, nextCommandQuery)[0]?.command.id ?? null);
     } else {
-      setSelectedFileIndex(0);
+      setSelectedFilePath(undefined);
       setSelectedCommandId(null);
     }
     window.setTimeout(() => {
@@ -127,7 +137,7 @@ export function QuickOpenDialog({ open, files, commands = [], initialMode = "fil
     <div className="quick-open-dialog">
       <div className="quick-open-input-bar">
         <label>
-          <Search size={16} aria-hidden="true" />
+          {isCommandMode ? <Search size={16} aria-hidden="true" /> : <Zap size={16} aria-hidden="true" />}
           <input ref={input} value={query} placeholder={t(isCommandMode ? "navigation.commandPlaceholder" : "navigation.filePlaceholder")} onChange={(event) => {
             const nextValue = event.target.value;
             setQuery(nextValue);
@@ -135,36 +145,28 @@ export function QuickOpenDialog({ open, files, commands = [], initialMode = "fil
               const nextCommandQuery = nextValue.trimStart().slice(1).trim();
               setSelectedCommandId(matchCommands(commands, nextCommandQuery)[0]?.command.id ?? null);
             } else {
-              setSelectedFileIndex(0);
+              setSelectedFilePath(undefined);
               setSelectedCommandId(null);
             }
           }} onKeyDown={(event) => {
-            if (event.key === "ArrowDown") {
+            if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+            if (event.key === "ArrowDown" || event.key === "ArrowUp") {
               event.preventDefault();
+              const forward = event.key === "ArrowDown";
               if (isCommandMode) {
-                if (commandChoices.length === 0) return;
-                const nextIndex = selectedCommandIndex < 0 ? 0 : Math.min(commandChoices.length - 1, selectedCommandIndex + 1);
-                setSelectedCommandId(commandChoices[nextIndex].command.id);
+                const next = commandChoices[moveSelection(selectedCommandIndex, commandChoices.length, forward)];
+                if (next) setSelectedCommandId(next.command.id);
               } else {
-                setSelectedFileIndex((current) => Math.min(Math.max(0, fileChoices.length - 1), current + 1));
+                const next = fileChoices[moveSelection(selectedFileIndex, fileChoices.length, forward)];
+                if (next) setSelectedFilePath(next.entry.path);
               }
             }
-            if (event.key === "ArrowUp") {
-              event.preventDefault();
-              if (isCommandMode) {
-                if (commandChoices.length === 0) return;
-                const nextIndex = selectedCommandIndex < 0 ? commandChoices.length - 1 : Math.max(0, selectedCommandIndex - 1);
-                setSelectedCommandId(commandChoices[nextIndex].command.id);
-              } else {
-                setSelectedFileIndex((current) => Math.max(0, current - 1));
-              }
-            }
-            if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+            if (event.key === "Enter") {
               if (isCommandMode) {
                 if (activeCommand) { event.preventDefault(); chooseCommand(activeCommand); }
-              } else if (fileChoices[selectedFileIndex]) {
+              } else if (activeFile) {
                 event.preventDefault();
-                chooseFile(fileChoices[selectedFileIndex].entry.path);
+                chooseFile(activeFile.path);
               }
             }
           }} />
@@ -201,7 +203,7 @@ export function QuickOpenDialog({ open, files, commands = [], initialMode = "fil
         ) : (
           <>
             {fileChoices.map(({ entry }, index) => (
-              <button ref={index === selectedFileIndex ? selectedResult : undefined} className={index === selectedFileIndex ? "active" : ""} key={entry.path} onMouseEnter={() => setSelectedFileIndex(index)} onClick={() => chooseFile(entry.path)}>
+              <button ref={index === selectedFileIndex ? selectedResult : undefined} className={index === selectedFileIndex ? "active" : ""} key={entry.path} onMouseMove={() => setSelectedFilePath(entry.path)} onClick={() => chooseFile(entry.path)}>
                 <FileTypeIcon path={entry.path} size={14} />
                 <span>{entry.path}</span>
                 {index === selectedFileIndex && <Check size={13} />}
@@ -215,19 +217,24 @@ export function QuickOpenDialog({ open, files, commands = [], initialMode = "fil
   </Modal>;
 }
 
+function moveSelection(index: number, length: number, forward: boolean) {
+  if (index < 0) return forward ? 0 : length - 1;
+  return Math.max(0, Math.min(length - 1, index + (forward ? 1 : -1)));
+}
+
 function matchCommands(commands: QuickOpenCommand[], query: string) {
   return commands
-    .map((command, index) => {
+    .flatMap((command, index) => {
       const labelScore = fuzzyScore(command.label, query);
-      const keywordScore = command.keywords ? fuzzyScore(command.keywords, query) : -1;
-      const score = Math.max(labelScore, keywordScore >= 0 ? keywordScore * 0.9 : -1);
-      return { command, score, index };
+      const keywordScore = command.keywords ? fuzzyScore(command.keywords, query) : null;
+      if (labelScore === null && keywordScore === null) return [];
+      const score = Math.max(labelScore ?? -Infinity, keywordScore === null ? -Infinity : keywordScore - Math.abs(keywordScore) * 0.1);
+      return [{ command, score, index }];
     })
-    .filter((item) => item.score >= 0)
     .sort((left, right) => right.score - left.score || left.index - right.index);
 }
 
-function fuzzyScore(value: string, query: string): number {
+function fuzzyScore(value: string, query: string): number | null {
   const target = value.toLocaleLowerCase();
   const needle = query.trim().toLocaleLowerCase();
   if (!needle) return 1;
@@ -237,7 +244,7 @@ function fuzzyScore(value: string, query: string): number {
   let score = 0;
   for (const character of needle) {
     const index = target.indexOf(character, cursor);
-    if (index < 0) return -1;
+    if (index < 0) return null;
     score += index === cursor ? 5 : 1;
     cursor = index + 1;
   }
