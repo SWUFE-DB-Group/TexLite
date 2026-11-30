@@ -6,7 +6,6 @@ import { api } from "../src/client/api";
 import { useAgentAccess } from "../src/client/agents/useAgentAccess";
 import { Dashboard } from "../src/client/pages/Dashboard";
 import { WorkspaceTopbar, type WorkspaceTopbarProps } from "../src/client/workspace/WorkspaceTopbar";
-import { defaultEditorPreferences } from "../src/client/editorPreferences";
 import i18n from "../src/client/i18n";
 import { defaultTerminalPreferences, saveTerminalPreferences } from "../src/client/terminalPreferences";
 import { GlobalTooltip } from "../src/client/GlobalTooltip";
@@ -26,7 +25,7 @@ const counts = { all: 0, owned: 0, shared: 0 };
 const filters = { ownership: "all", archived: false, search: "", tag: "", sort: "updated" } as const;
 const noop = () => {};
 const topbarProps: WorkspaceTopbarProps = {
-  site, project, activeFile: "main.tex", saveStateLabel: "Saved", editorPreferences: defaultEditorPreferences,
+  site, project, activeFile: "main.tex", saveStateLabel: "Saved", vimActive: false,
   activeSessions: [], collaborationStatus: "connected", reconnectCollaboration: noop, protocolUpgradeRequired: false,
   showEditor: true, filesCollapsed: false, toggleFilesPanel: noop, workspaceLayout: "editor-pdf", changeWorkspaceLayout: noop,
   onBack: noop, onShare: noop, showCitationLibrary: false, citationLibraryOpen: false, onCitationLibrary: noop,

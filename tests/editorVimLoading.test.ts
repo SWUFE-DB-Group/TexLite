@@ -3,6 +3,7 @@ import { act, createElement, StrictMode, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EditorView } from "@codemirror/view";
+import { isolateHistory } from "@codemirror/commands";
 import { getCM, Vim } from "@replit/codemirror-vim";
 import * as Y from "yjs";
 import { Awareness } from "y-protocols/awareness";
@@ -11,6 +12,7 @@ import { defaultEditorPreferences } from "../src/client/editorPreferences";
 import { setTheme } from "../src/client/theme";
 import { loadVimSupport, type VimSupport } from "../src/client/vimLoader";
 import * as support from "../src/client/vimSupport";
+import { listenForWorkspaceNavigation } from "../src/client/workspace/workspaceNavigationShortcuts";
 import i18n from "../src/client/i18n";
 
 vi.mock("../src/client/vimLoader", () => ({ loadVimSupport: vi.fn() }));
@@ -151,10 +153,14 @@ describe("editor lazy Vim lifecycle", () => {
   it("keeps ordinary editing available on failure and retries without replacing the editor", async () => {
     const pending = deferred();
     vi.mocked(loadVimSupport).mockReturnValueOnce(pending.promise).mockResolvedValueOnce(support);
-    await toggle(true);
+    const onVimActiveFileChange = vi.fn();
+    await render({ onVimActiveFileChange, preferences: { ...props.preferences, vimMode: true } });
     const current = editor();
+    expect(onVimActiveFileChange).not.toHaveBeenCalled();
     await act(async () => pending.reject(new Error("Disconnected")));
     expect(getCM(current)).toBeNull();
+    expect(onVimActiveFileChange).toHaveBeenLastCalledWith(null);
+    expect(current.contentDOM.hasAttribute("data-texlite-vim")).toBe(false);
     expect(host.querySelector(".vim-editor-status")?.textContent).toContain(i18n.t("editor.vimLoadFailed"));
     await act(async () => current.dispatch({ changes: { from: 0, insert: "Added " } }));
     const source = current.state.doc.toString();
@@ -162,7 +168,10 @@ describe("editor lazy Vim lifecycle", () => {
     expect(editor()).toBe(current);
     expect(current.state.doc.toString()).toBe(source);
     expect(getCM(current)).toBeDefined();
+    expect(onVimActiveFileChange).toHaveBeenLastCalledWith(props.filePath);
     expect(host.querySelector(".vim-editor-status")?.textContent).toBe("--NORMAL--");
+    await act(async () => root.render(null));
+    expect(onVimActiveFileChange).toHaveBeenLastCalledWith(null);
   });
 
   it("ignores a rejected import after unmount", async () => {
@@ -199,26 +208,68 @@ describe("editor lazy Vim lifecycle", () => {
     expect(current.state.doc.toString()).toBe(`Added ${props.value}`);
   });
 
-  it("uses the session's Yjs undo manager and preserves another author's edits", async () => {
+  it("repeats undo and redo on three separate ordinary history entries", async () => {
+    await toggle(true);
+    const current = editor();
+    for (const edit of ["One ", "Two ", "Three "]) {
+      await act(async () => current.dispatch({ changes: { from: 0, insert: edit }, annotations: isolateHistory.of("full") }));
+    }
+    await press("3"); await press("u");
+    expect(current.state.doc.toString()).toBe(props.value);
+    await press("3"); await press("<C-r>");
+    expect(current.state.doc.toString()).toBe(`Three Two One ${props.value}`);
+  });
+
+  it("repeats collaborative undo and redo across three local groups without undoing another author", async () => {
     const doc = new Y.Doc(), text = doc.getText("file");
     text.insert(0, props.value);
     const awareness = new Awareness(doc), undoManager = new Y.UndoManager(text);
     try {
       await render({ collaboration: { text, awareness, undoManager }, preferences: { ...props.preferences, vimMode: true } });
       const current = editor();
-      await act(async () => current.dispatch({ changes: { from: 0, insert: "Local " } }));
-      undoManager.stopCapturing();
+      for (const edit of ["One ", "Two ", "Three "]) {
+        await act(async () => current.dispatch({ changes: { from: 0, insert: edit } }));
+        undoManager.stopCapturing();
+      }
       await act(async () => doc.transact(() => text.insert(text.length, "Remote\n"), "remote-author"));
-      expect(current.state.doc.toString()).toBe(`Local ${props.value}Remote\n`);
-      await press("u");
+      expect(current.state.doc.toString()).toBe(`Three Two One ${props.value}Remote\n`);
+      await press("3"); await press("u");
       expect(current.state.doc.toString()).toBe(`${props.value}Remote\n`);
       expect(text.toString()).toBe(`${props.value}Remote\n`);
-      await press("<C-r>");
-      expect(current.state.doc.toString()).toBe(`Local ${props.value}Remote\n`);
+      await press("3"); await press("<C-r>");
+      expect(current.state.doc.toString()).toBe(`Three Two One ${props.value}Remote\n`);
+      expect(text.toString()).toBe(current.state.doc.toString());
       expect(editor()).toBe(current);
     } finally {
       await act(async () => root.render(null));
       undoManager.destroy(); awareness.destroy(); doc.destroy();
     }
+  });
+
+  it("lets the installed Vim editor handle physical Ctrl+P before workspace Quick Open", async () => {
+    const open = vi.fn();
+    const remove = listenForWorkspaceNavigation(open);
+    const pressP = (target: HTMLElement, metaKey = false) => act(async () => {
+      target.dispatchEvent(new KeyboardEvent("keydown", {
+        key: "p", code: "KeyP", keyCode: 80, ctrlKey: !metaKey, metaKey, bubbles: true, cancelable: true
+      }));
+    });
+    try {
+      await render({ value: "one\ntwo\nthree", preferences: { ...props.preferences, vimMode: true } });
+      const current = editor();
+      await act(async () => {
+        current.focus();
+        current.dispatch({ selection: { anchor: current.state.doc.line(2).from } });
+      });
+      await pressP(current.contentDOM);
+      expect(current.state.doc.lineAt(current.state.selection.main.head).number).toBe(1);
+      expect(open).not.toHaveBeenCalled();
+      await pressP(current.contentDOM, true);
+      expect(open).toHaveBeenCalledExactlyOnceWith("files");
+      open.mockClear();
+      await toggle(false);
+      await pressP(current.contentDOM);
+      expect(open).toHaveBeenCalledExactlyOnceWith("files");
+    } finally { remove(); }
   });
 });

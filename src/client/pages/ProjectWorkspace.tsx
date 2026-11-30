@@ -60,7 +60,8 @@ import type { DrawioEditorHandle } from "../workspace/DrawioEditor";
 import { loadDrawioEditor } from "../workspace/drawioLoader";
 import { useWorkspaceCitationImport } from "../workspace/useWorkspaceCitationImport";
 import type { QuickOpenCommand, QuickOpenMode } from "../QuickOpenDialog";
-import { formatShortcutKey, isApplePlatform } from "../shortcuts";
+import { formatShortcutKey } from "../shortcuts";
+import { listenForWorkspaceNavigation } from "../workspace/workspaceNavigationShortcuts";
 import { setTheme, useTheme } from "../theme";
 import { DEFAULT_TEX_FMT_CONFIG } from "../../shared/texFmt";
 
@@ -194,6 +195,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
   const [citationLibraryOpen, setCitationLibraryOpen] = useState(false);
   const [cleanMode, setCleanMode] = useState<CompileCleanMode | null>(null);
   const [quickOpen, setQuickOpen] = useState(false);
+  const [vimActiveFile, setVimActiveFile] = useState<string | null>(null);
   const [quickOpenRequest, setQuickOpenRequest] = useState<{ mode: QuickOpenMode; nonce: number }>({ mode: "files", nonce: 0 });
   const openQuickOpenInMode = useCallback((mode: QuickOpenMode) => {
     setQuickOpenRequest((current) => ({ mode, nonce: current.nonce + 1 }));
@@ -1249,25 +1251,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
   });
   const tikzPdf = useTikzFigurePdf({ projectId, userId: user.id, projectEngine: project?.engine, allowedEngines: site.allowedEngines, compile, onError: setError });
   const standaloneFigure = useMemo(() => loadedFile === activeFile && /\.tex$/i.test(activeFile) && isStandaloneTikz(content), [activeFile, loadedFile, content]);
-  useEffect(() => {
-    const openNavigation = (event: KeyboardEvent) => {
-      if (event.altKey || event.shiftKey) return;
-      const key = event.key.toLocaleLowerCase();
-      if ((event.ctrlKey || event.metaKey) && key === "p") {
-        event.preventDefault();
-        openQuickOpenInMode("files");
-        return;
-      }
-      const inTerminal = event.target instanceof Element && Boolean(event.target.closest(".agent-xterm"));
-      const commandMod = isApplePlatform() ? (event.metaKey && !event.ctrlKey) : (event.ctrlKey || event.metaKey);
-      if (commandMod && key === "k" && !(inTerminal && event.ctrlKey)) {
-        event.preventDefault();
-        openQuickOpenInMode("commands");
-      }
-    };
-    window.addEventListener("keydown", openNavigation, true);
-    return () => window.removeEventListener("keydown", openNavigation, true);
-  }, [openQuickOpenInMode]);
+  useEffect(() => listenForWorkspaceNavigation(openQuickOpenInMode), [openQuickOpenInMode]);
   const updateEditorPreferences = (next: EditorPreferences) => {
     saveEditorPreferences(user.id, projectId, next); setEditorPreferences(next);
   };
@@ -1645,7 +1629,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
     <WorkspaceTopbar
       agentTerminal={showEditor && agentAccess.visible && project.permission !== "read" ? { open: terminalOpen, activeCount: agentAccess.activeCount, toggle: () => setTerminalOpen((value) => !value) } : undefined}
       site={site} project={project} activeFile={drawioPath ?? activeFile} saveStateLabel={drawioPath ? "" : saveStateLabel}
-      editorPreferences={editorPreferences} activeSessions={activeSessions} collaborationStatus={collaborationStatus}
+      vimActive={showEditor && !drawioPath && editorPreferences.vimMode && vimActiveFile === activeFile} activeSessions={activeSessions} collaborationStatus={collaborationStatus}
       reconnectCollaboration={reconnectCollaboration} protocolUpgradeRequired={protocolUpgradeRequired} showEditor={showEditor} filesCollapsed={phone ? !phoneFilesOpen : filesCollapsed}
       toggleFilesPanel={toggleFilesPanel} workspaceLayout={workspaceLayout} changeWorkspaceLayout={changeWorkspaceLayout}
       onBack={() => { void (drawioEditor.current?.confirmClose() ?? Promise.resolve(true)).then((confirmed) => { if (confirmed) onBack(); }); }} onShare={() => setShareOpen(true)} showCitationLibrary={showCitationLibrary}
@@ -1730,7 +1714,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
           pasteRequest={agentPasteRequest} onPasteFinished={finishAgentPaste} /></Suspense> : null}
         project={project} projectId={projectId} activeFile={activeFile} mainFile={activeMainFile} openTabs={openTabs}
         content={content} loadedFile={loadedFile} readOnly={readOnly} comments={comments}
-        focusComment={focusComment} editorPreferences={editorPreferences} completionIndex={completionIndex}
+        focusComment={focusComment} editorPreferences={editorPreferences} onVimActiveFileChange={setVimActiveFile} completionIndex={completionIndex}
         nativeSpellCheck={spellCheck.nativeFallback} spellCheckIssues={spellCheck.issues}
         spellCheckJump={spellCheck.jump} sourceJump={sourceJump} onSourceJumpHandled={finishSourceJump} collaborativeText={collaborativeText}
         collaborationAwareness={collaboration.awareness} undoManager={activeFile && canTrackUndo ? collaboration.getUndoManager(activeFile) : undefined}

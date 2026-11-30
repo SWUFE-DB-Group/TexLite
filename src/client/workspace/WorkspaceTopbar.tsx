@@ -1,7 +1,6 @@
 import { BookMarked, Eye, FileClock, GitBranch, Keyboard, LoaderCircle, MessageSquare, PanelLeftClose, PanelLeftOpen, Play, Settings, TerminalSquare, Users, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { ActiveSession, CollaborationStatus } from "../collaboration";
-import type { EditorPreferences } from "../editorPreferences";
 import type { Project, SiteConfig } from "../types";
 import type { WorkspaceLayout } from "./types";
 import { CollaborationPresence, WorkspaceLayoutMenu } from "./WorkspaceChrome";
@@ -16,7 +15,7 @@ export interface WorkspaceTopbarProps {
   project: Project;
   activeFile: string;
   saveStateLabel: string;
-  editorPreferences: EditorPreferences;
+  vimActive: boolean;
   activeSessions: ActiveSession[];
   collaborationStatus: CollaborationStatus;
   reconnectCollaboration: () => void;
@@ -51,7 +50,7 @@ export interface WorkspaceTopbarProps {
 }
 
 export function WorkspaceTopbar({
-  site, project, activeFile, saveStateLabel, editorPreferences, activeSessions, collaborationStatus,
+  site, project, activeFile, saveStateLabel, vimActive, activeSessions, collaborationStatus,
   reconnectCollaboration, protocolUpgradeRequired, showEditor, filesCollapsed, toggleFilesPanel, workspaceLayout,
   changeWorkspaceLayout, onBack, onShare, showCitationLibrary, citationLibraryOpen,
   onCitationLibrary, onHistory, onGit, canManageGit, formatting, readOnly, collaborationSynced,
@@ -74,7 +73,7 @@ export function WorkspaceTopbar({
     titleAccessory={project.permission === "read" && <span className="workspace-readonly-badge" title={`${t("common.permission")}: ${t("common.readOnly")}`}><Eye size={12} aria-hidden="true" /><span>{t("common.readOnly")}</span></span>}
     leading={showEditor && <button className={`files-action${!filesCollapsed ? " active" : ""}`} aria-label={t("common.files")} title={t("common.files")} aria-expanded={!filesCollapsed} onClick={toggleFilesPanel}>{filesCollapsed ? <PanelLeftOpen size={15} /> : <PanelLeftClose size={15} />}<span className="workspace-action-label">{t("common.files")}</span></button>}
     accessory={<>
-    {editorPreferences.vimMode && <span className="vim-status-badge" title={t("editor.vimOnHint")}><Keyboard size={14} />{t("editor.vimOn")}</span>}
+    {vimActive && <span className="vim-status-badge" title={t("editor.vimOnHint")}><Keyboard size={14} />{t("editor.vimOn")}</span>}
     <CollaborationPresence sessions={activeSessions} status={collaborationStatus} />
     {collaborationStatus === "disconnected" && !protocolUpgradeRequired && <div className="collaboration-recovery" role="status"><span>{t("editor.collaboration.disconnected")}</span><button type="button" onClick={reconnectCollaboration}>{t("editor.collaboration.reconnect")}</button></div>}
     </>}>

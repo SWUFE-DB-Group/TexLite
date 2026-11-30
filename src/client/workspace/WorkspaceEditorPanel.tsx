@@ -58,6 +58,7 @@ export interface WorkspaceEditorPanelProps {
   comments: Comment[];
   focusComment: Comment | null;
   editorPreferences: EditorPreferences;
+  onVimActiveFileChange?: (filePath: string | null) => void;
   completionIndex: LatexCompletionIndex | null;
   nativeSpellCheck: boolean;
   spellCheckIssues: SpellCheckIssue[];
@@ -90,7 +91,7 @@ export interface WorkspaceEditorPanelProps {
 
 export function WorkspaceEditorPanel({
   project, projectId, activeFile, mainFile, openTabs, content, loadedFile, readOnly, comments, focusComment,
-  editorPreferences, completionIndex, nativeSpellCheck, spellCheckIssues, spellCheckJump, sourceJump, onSourceJumpHandled,
+  editorPreferences, onVimActiveFileChange, completionIndex, nativeSpellCheck, spellCheckIssues, spellCheckJump, sourceJump, onSourceJumpHandled,
   collaborativeText, collaborationAwareness, undoManager, editorNotice, activateTab, closeTab,
   handleTabKeyDown, reorderTab, updateEditorContent, setSelection, onAddComment, onSelectionHistory, onCommentClick, onSpellCheckReplace, onReferenceNavigate, onCursor, terminal, mobileSync,
   alternativeEditor, figurePdf = null, formatControls = null, agentChanges = null, activeAgentChangeId = null, agentChangeReveal = null, onAgentChangesStale, onOpenAgentChange
@@ -150,6 +151,7 @@ export function WorkspaceEditorPanel({
         <Suspense fallback={<div className="preview-empty"><LoaderCircle className="spin" size={22} /><span>{t("common.loading")}</span></div>}>
           <LatexEditor key={editorKey} value={content} projectId={projectId} filePath={activeFile} mainFile={mainFile} readOnly={readOnly} comments={editorComments} focusComment={editorFocusComment} preferences={editorPreferences} nativeSpellCheck={nativeSpellCheck} completionIndex={completionIndex} spellCheckIssues={spellCheckIssues} spellCheckJump={spellCheckJump} jumpTo={loadedFile === activeFile && sourceJump?.path === activeFile ? sourceJump : null} searchRequest={activeSearchRequest} onSearchRequestHandled={(nonce) => setPendingSearch((current) => current?.nonce === nonce ? null : current)} collaboration={collaboration} onChange={updateEditorContent} onSelection={setSelection} onAddComment={onAddComment} onSelectionHistory={onSelectionHistory} onCommentClick={onCommentClick} onSpellCheckReplace={onSpellCheckReplace} onReferenceNavigate={onReferenceNavigate} onCursor={onCursor}
             onSourceJumpHandled={onSourceJumpHandled}
+            onVimActiveFileChange={onVimActiveFileChange}
             agentChanges={agentChanges} activeAgentChangeId={activeAgentChangeId} agentChangeReveal={agentChangeReveal} onAgentChangesStale={onAgentChangesStale} onOpenAgentChange={onOpenAgentChange} />
         </Suspense>
         </div>

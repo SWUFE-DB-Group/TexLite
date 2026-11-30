@@ -63,6 +63,7 @@ interface Props {
   onSourceJumpHandled?: (nonce: number) => void;
   searchRequest: number;
   onSearchRequestHandled?: (nonce: number) => void;
+  onVimActiveFileChange?: (filePath: string | null) => void;
   collaboration?: { text: Y.Text; awareness: Awareness; undoManager?: Y.UndoManager };
   onChange: (value: string) => void;
   onSelection: (selectedText: string, startOffset: number, endOffset: number) => void;
@@ -162,7 +163,7 @@ function referenceFromElement(element: EventTarget | null): LatexReference | nul
 export function LatexEditor({
   value, projectId, filePath, mainFile, readOnly, comments, focusComment, preferences, completionIndex, jumpTo, onSourceJumpHandled, searchRequest, onSearchRequestHandled,
   nativeSpellCheck, spellCheckIssues, spellCheckJump, collaboration, onChange, onSelection, onAddComment, onSelectionHistory, onCommentClick, onSpellCheckReplace, onReferenceNavigate, onCursor,
-  agentChanges = null, activeAgentChangeId = null, agentChangeReveal = null, onAgentChangesStale, onOpenAgentChange
+  agentChanges = null, activeAgentChangeId = null, agentChangeReveal = null, onAgentChangesStale, onOpenAgentChange, onVimActiveFileChange
 }: Props) {
   const { t, i18n } = useTranslation();
   const theme = useTheme();
@@ -195,6 +196,8 @@ export function LatexEditor({
   const [languageLoadFailed, setLanguageLoadFailed] = useState(false);
   const [languageRetry, setLanguageRetry] = useState(0);
   const vimStatusCleanup = useRef<(() => void) | null>(null);
+  const onVimActiveFileChangeRef = useRef(onVimActiveFileChange);
+  onVimActiveFileChangeRef.current = onVimActiveFileChange;
   const [vimStatus, setVimStatus] = useState("");
   const [vimLoadState, setVimLoadState] = useState<"off" | "loading" | "working" | "error">("off");
   const [vimRetry, setVimRetry] = useState(0);
@@ -393,17 +396,20 @@ export function LatexEditor({
       } : undefined)) });
       vimStatusCleanup.current = support.watchVimStatus(editor, setVimStatus);
       setVimLoadState("working");
+      onVimActiveFileChangeRef.current?.(filePath);
     }).catch(() => {
       if (cancelled || view.current !== editor) return;
       vimStatusCleanup.current?.();
       vimStatusCleanup.current = null;
       editor.dispatch({ effects: vimMode.current.reconfigure([]) });
       setVimStatus(""); setVimLoadState("error");
+      onVimActiveFileChangeRef.current?.(null);
     });
     return () => {
       cancelled = true;
       vimStatusCleanup.current?.();
       vimStatusCleanup.current = null;
+      onVimActiveFileChangeRef.current?.(null);
     };
   }, [preferences.vimMode, filePath, i18n.resolvedLanguage, collaboration?.text, undoManager, vimRetry]);
 
