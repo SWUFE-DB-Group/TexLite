@@ -4,7 +4,7 @@ export type TextLanguageKind = "json" | "yaml" | "javascript" | "jsx" | "typescr
   | "html" | "css" | "xml" | "markdown" | "latexmkrc" | "python";
 
 export function isLatexEditorFile(filePath: string): boolean {
-  return /\.(?:tex|sty|cls|ltx|dtx|ins|def)$/i.test(filePath);
+  return /\.(?:tex|sty|cls|ltx|dtx|ins|def|tikz)$/i.test(filePath);
 }
 
 /** File detection stays synchronous and must not import any auxiliary parsers. */

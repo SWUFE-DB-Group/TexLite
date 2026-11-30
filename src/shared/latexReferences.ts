@@ -42,17 +42,17 @@ export interface LatexReferenceDefinition {
   command: string;
   targetFrom: number;
   targetTo: number;
-  source: "label" | "bibitem" | "bibtex";
+  source: "label" | "hypertarget" | "bibitem" | "bibtex";
 }
 
-function keyRanges(source: string, argument: LatexArgumentSpan): Array<{ key: string; from: number; to: number }> {
+function keyRanges(source: string, argument: LatexArgumentSpan, keyList = false): Array<{ key: string; from: number; to: number }> {
   const ranges: Array<{ key: string; from: number; to: number }> = [];
   // Preserve source offsets while treating comments as whitespace. In
   // particular, a comment after a comma must not become part of the next key.
   const masked = maskLatexComments(source.slice(argument.contentFrom, argument.contentTo));
   let segmentStart = 0;
   for (let index = 0; index <= masked.length; index += 1) {
-    if (index !== masked.length && masked[index] !== ",") continue;
+    if (index !== masked.length && (!keyList || masked[index] !== ",")) continue;
     let from = segmentStart;
     let to = index;
     while (from < to && /\s/.test(masked[from])) from += 1;
@@ -97,9 +97,9 @@ function unfinishedReferenceArgument(source: string, start: number, spec: LatexR
   return null;
 }
 
-function currentReferenceKey(source: string, start: number): { from: number; query: string } {
+function currentReferenceKey(source: string, start: number, keyList: boolean): { from: number; query: string } {
   let itemStart = start;
-  for (let index = start; index < source.length; index += 1) {
+  for (let index = start; keyList && index < source.length; index += 1) {
     if (isLatexCommentStart(source, index)) {
       index = skipLatexComment(source, index) - 1;
       continue;
@@ -114,14 +114,14 @@ function findLatexReferenceCompletion(
   source: string,
   kind: LatexReferenceKind
 ): { from: number; query: string } | null {
-  let argumentStart: number | null = null;
+  let result: { from: number; query: string } | null = null;
   forEachLatexCommand(source, (command) => {
     const spec = classifyLatexReferenceCommand(command.name);
     if (!spec || spec.kind !== kind) return;
     const active = unfinishedReferenceArgument(source, command.to, spec);
-    if (active !== null) argumentStart = active;
+    if (active !== null) result = currentReferenceKey(source, active, spec.keyList);
   });
-  return argumentStart === null ? null : currentReferenceKey(source, argumentStart);
+  return result;
 }
 
 /**
@@ -153,7 +153,7 @@ export function findLatexReferences(source: string): LatexReference[] {
       ? readLatexOptionalArguments(source, command.to, spec.maximumArguments)
       : readLatexMandatoryArguments(source, command.to, spec.maximumArguments);
     for (const argument of argumentsFound) {
-      for (const range of keyRanges(source, argument)) {
+      for (const range of keyRanges(source, argument, spec.keyList)) {
         references.push({ kind: spec.kind, command: command.name, ...range });
       }
     }
@@ -172,36 +172,16 @@ function hasMacroParameter(key: string): boolean {
 
 function definitionsFromLatex(source: string, kind: LatexReferenceKind): LatexReferenceDefinition[] {
   const definitions: LatexReferenceDefinition[] = [];
+  const definingCommand = kind === "citation" ? "bibitem" : kind;
   forEachLatexCommand(source, (command) => {
-    if (kind === "label" && (command.name === "label" || command.name === "hypertarget")) {
-      const argument = readLatexMandatoryArguments(source, command.to, 1)[0];
-      if (!argument) return;
-      for (const range of keyRanges(source, argument)) {
-        if (hasMacroParameter(range.key)) continue;
-        definitions.push({
-          key: range.key,
-          command: command.name,
-          targetFrom: command.from,
-          targetTo: argument.to,
-          source: "label"
-        });
-      }
-      return;
-    }
-    if (kind === "citation" && command.name === "bibitem") {
-      const argument = readLatexMandatoryArguments(source, command.to, 1)[0];
-      if (!argument) return;
-      for (const range of keyRanges(source, argument)) {
-        if (hasMacroParameter(range.key)) continue;
-        definitions.push({
-          key: range.key,
-          command: command.name,
-          targetFrom: command.from,
-          targetTo: argument.to,
-          source: "bibitem"
-        });
-      }
-    }
+    if (command.name !== definingCommand) return;
+    const argument = readLatexMandatoryArguments(source, command.to, 1)[0];
+    if (!argument) return;
+    const range = keyRanges(source, argument)[0];
+    if (!range || hasMacroParameter(range.key)) return;
+    definitions.push({
+      key: range.key, command: command.name, targetFrom: command.from, targetTo: argument.to, source: definingCommand
+    });
   });
   return definitions;
 }

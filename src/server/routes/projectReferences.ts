@@ -7,7 +7,7 @@ import { apiError, httpError } from "../http.js";
 import type { ProjectMutationCoordinator } from "../projectMutations.js";
 import { resolveProjectReference, validReferenceKey } from "../projectReferences.js";
 import { accessibleProject } from "../projects.js";
-import type { LatexReferenceKind } from "../../shared/latexReferences.js";
+import { isLatexReferenceKind } from "../../shared/latexReferenceCommands.js";
 
 interface ProjectReferenceRouteContext {
   config: Config;
@@ -26,8 +26,8 @@ export function registerProjectReferenceRoutes(app: FastifyInstance, context: Pr
     const project = accessibleProject(db, id, user);
     if (!project) return apiError(reply, 404, "PROJECT_NOT_FOUND");
     const query = request.query as { kind?: unknown; key?: unknown; path?: unknown; mainFile?: unknown };
-    const kind = query.kind === "citation" || query.kind === "label" ? query.kind as LatexReferenceKind : null;
-    if (!kind || !validReferenceKey(query.key)) return apiError(reply, 400, "REQUEST_INVALID");
+    const { kind } = query;
+    if (!isLatexReferenceKind(kind) || !validReferenceKey(query.key)) return apiError(reply, 400, "REQUEST_INVALID");
     const key = query.key;
     const preferredPath = typeof query.path === "string" && query.path ? safeRelativePath(query.path) : "";
     const requestedMainFile = typeof query.mainFile === "string" && query.mainFile

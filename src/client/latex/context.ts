@@ -108,7 +108,8 @@ function commandKind(command: string): LatexArgumentKind | null {
   if (command === "bibliographystyle") return "bibliographyStyle";
   if (command === "usepackage" || command === "RequirePackage") return "package";
   if (command === "documentclass") return "class";
-  return classifyLatexReferenceCommand(command)?.kind ?? null;
+  const kind = classifyLatexReferenceCommand(command)?.kind;
+  return kind === "citation" || kind === "label" ? kind : null;
 }
 
 function listItem(source: string, start: number): { from: number; query: string } {
@@ -170,8 +171,10 @@ function typedArgumentAt(state: EditorState, position: number, ancestors: readon
       ? source.startsWith("{") && !readLatexBalancedArgument(source, 0, "{", "}") ? 1 : null
       : unfinishedMandatoryArgument(source, 0, false);
     if (start === null) continue;
-    const result = ["citation", "label", "package"].includes(kind) || command === "bibliography"
-      ? listItem(source, start) : { from: start, query: source.slice(start) };
+    const keyList = classifyLatexReferenceCommand(command)?.keyList;
+    const argumentStart = kind === "label" ? skipLatexTrivia(source, start) : start;
+    const result = keyList || kind === "package" || command === "bibliography"
+      ? listItem(source, start) : { from: argumentStart, query: source.slice(argumentStart) };
     return { ...result, from: result.from + node.from, command, commandFrom: token.from, kind };
   }
   return null;

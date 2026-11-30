@@ -1404,9 +1404,9 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
         || activeFileRef.current !== preferredPath
         || activeMainFileRef.current !== mainFile) return;
       if (!target) {
-        setError(t(reference.kind === "citation" ? "editor.citationTargetNotFound" : "editor.labelTargetNotFound", {
-          key: reference.key
-        }));
+        const message = reference.kind === "citation" ? "editor.citationTargetNotFound"
+          : reference.kind === "hypertarget" ? "editor.hypertargetTargetNotFound" : "editor.labelTargetNotFound";
+        setError(t(message, { key: reference.key }));
         return;
       }
       if (workspaceLayoutRef.current === "pdf-only") changeWorkspaceLayout("editor-pdf");

@@ -867,6 +867,8 @@
     "labelJumpHint": "按住 Ctrl/Cmd 並點選以開啟標籤定義「{{key}}」。",
     "citationTargetNotFound": "沒有找到「{{key}}」對應的參考文獻項目。",
     "labelTargetNotFound": "沒有找到「{{key}}」對應的標籤定義。",
+    "hypertargetJumpHint": "按住 Ctrl/Cmd 並點選可跳至命名錨點「{{key}}」。",
+    "hypertargetTargetNotFound": "找不到「{{key}}」對應的 \\hypertarget 定義。",
     "citationHoverLoading": "正在載入參考文獻項目…",
     "citationHoverUnavailable": "暫時無法顯示參考文獻資訊。",
     "citationHoverInSource": "文件內參考文獻項目", "citationHoverEntryUnreadable": "無法從參考文獻檔案中讀取此項目。",

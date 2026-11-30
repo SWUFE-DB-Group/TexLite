@@ -11,6 +11,19 @@ import {
 } from "../src/shared/latexReferences.js";
 
 describe("LaTeX reference lexer", () => {
+  it("keeps single keys intact and separates named hyperlink anchors from labels", () => {
+    const source = String.raw`\label{a}\label{a,b}\hypertarget{a,b}{Anchor}
+\ref{a,b}\hyperref[a,b]{Label}\hyperlink{a,b}{Anchor}\cref{a,b}\cite{a,b}`;
+    expect(findLatexReferences(source).map(({ kind, key }) => [kind, key])).toEqual([
+      ["label", "a,b"], ["label", "a,b"], ["hypertarget", "a,b"],
+      ["label", "a"], ["label", "b"], ["citation", "a"], ["citation", "b"]
+    ]);
+    expect(findLatexReferenceDefinitions(source, "label").map(({ key }) => key)).toEqual(["a", "a,b"]);
+    expect(findLatexReferenceDefinitions(source, "hypertarget").map(({ key }) => key)).toEqual(["a,b"]);
+    expect(findLatexLabelCompletion(String.raw`\ref{a,b`)?.query).toBe("a,b");
+    expect(findLatexLabelCompletion(String.raw`\cref{a,b`)?.query).toBe("b");
+  });
+
   it("finds individual citation and label keys while ignoring comments", () => {
     const source = String.raw`% \cite{ignored}
 See \citep[see][p. 4]{smith2025, doe2024} and \cref{fig:result, tab:summary}.`;
@@ -89,6 +102,7 @@ See \citep[see][p. 4]{smith2025, doe2024} and \cref{fig:result, tab:summary}.`;
 
     expect(findLatexReferenceDefinitions(source, "label").map((entry) => entry.key))
       .toEqual(["fig:fixed", "fig:real", String.raw`literal:\#1`]);
+    expect(findLatexReferenceDefinitions(source, "hypertarget")).toEqual([]);
     expect(findLatexReferenceDefinitions(source, "citation").map((entry) => entry.key))
       .toEqual(["manual:real"]);
   });

@@ -547,6 +547,27 @@ describe("texLite application", () => {
     expect(current.json().project).toMatchObject({ name: "Settings final", chktexEnabled: true, texFmtConfig: "wrap = true\nwraplen = 88" });
   });
 
+  it("resolves label and named-link clicks against their distinct definitions", async () => {
+    const created = await app.inject({ method: "POST", url: "/api/projects", headers: { cookie }, payload: { name: "Reference targets" } });
+    expect(created.statusCode).toBe(201);
+    const base = `/api/projects/${created.json().project.id}`;
+    for (const [path, content] of [
+      ["main.tex", String.raw`\hypertarget{a,b}{Anchor}
+\input{figure.tikz}\ref{a,b}\hyperlink{a,b}{Jump}`],
+      ["figure.tikz", String.raw`\label{a,b}`]
+    ]) {
+      const saved = await app.inject({ method: "PUT", url: `${base}/file`, headers: { cookie }, payload: { path, content } });
+      expect(saved.statusCode).toBe(200);
+    }
+    const locate = (kind: string) => app.inject({ method: "GET", url: `${base}/references/resolve?kind=${kind}&key=a%2Cb&path=main.tex`, headers: { cookie } });
+    const label = await locate("label");
+    expect(label.statusCode).toBe(200);
+    expect(label.json().target).toMatchObject({ path: "figure.tikz", source: "label", line: 1 });
+    const anchor = await locate("hypertarget");
+    expect(anchor.statusCode).toBe(200);
+    expect(anchor.json().target).toMatchObject({ path: "main.tex", source: "hypertarget", line: 1 });
+  });
+
   it("creates, edits, compiles and comments on a project", async () => {
     const created = await app.inject({ method: "POST", url: "/api/projects", headers: { cookie }, payload: { name: "Paper" } });
     expect(created.statusCode).toBe(201);

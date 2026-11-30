@@ -1,14 +1,17 @@
 import fs from "node:fs";
 import type { Config } from "./config.js";
 import { BoundedExpiringCache } from "./boundedExpiringCache.js";
-import { listProjectFilesAsync, resolveSourcePath } from "./files.js";
+import { listProjectFilesAsync, resolveSourcePath, sourceRoot } from "./files.js";
+import { isCollaborativeTextFile, maxCollaborativeFileBytes } from "./collaboration.js";
+import { isTextContent } from "../shared/fileTypes.js";
 import {
-  findLatexReferenceDefinitions,
+  findLatexReferenceDefinitions, type LatexReferenceDefinition,
   lineAndColumnAt,
   type LatexReferenceKind
 } from "../shared/latexReferences.js";
 import {
   documentSourceOrder,
+  documentSourceTraversal,
   latexDocumentDirectives,
   resolveProjectReferencePath,
   uniqueProjectPaths,
@@ -20,7 +23,7 @@ export interface ProjectReferenceTarget {
   line: number;
   column: number;
   kind: LatexReferenceKind;
-  source: "label" | "bibitem" | "bibtex";
+  source: LatexReferenceDefinition["source"];
   /**
    * Opaque version of the file that contains the definition. It changes
    * whenever that file's size or modification time does, so a client may reuse
@@ -47,20 +50,22 @@ const definitionExtensions = /\.(?:tex|sty|cls)$/i;
 const texExtension = /\.tex$/i;
 const bibExtension = /\.bib$/i;
 const MAX_REFERENCE_KEY_LENGTH = 512;
+const MAX_PROJECT_SOURCE_CACHE_BYTES = 8 * 1024 * 1024;
 
-interface CachedProjectSources {
-  signature: string;
-  contents: Map<string, string>;
-  directives: Map<string, LatexDocumentDirectives>;
+interface CachedSource {
+  revision: string;
+  source: string;
+  directives: LatexDocumentDirectives;
+  bytes: number;
 }
 
 // Hover and navigation can resolve many keys from one project in quick
-// succession. Cache the source snapshot by file metadata so different keys do
-// not re-read and re-parse every LaTeX source inside the same short window.
-const sourceCache = new BoundedExpiringCache<CachedProjectSources>({
+// succession. Cache individual sources within the project's byte budget.
+// The caller's roots only decide which cached files to traverse.
+const sourceCache = new BoundedExpiringCache<ReadonlyMap<string, CachedSource>>({
   ttlMs: 15_000,
   maxEntries: 16,
-  maxEntryBytes: 8 * 1024 * 1024,
+  maxEntryBytes: MAX_PROJECT_SOURCE_CACHE_BYTES,
   maxBytes: 32 * 1024 * 1024
 });
 
@@ -101,8 +106,12 @@ export function validReferenceKey(value: unknown): value is string {
     && !/[\u0000-\u001f\u007f]/.test(value);
 }
 
+function fileRevision({ size, mtimeMs }: { size?: number; mtimeMs?: number }): string {
+  return size === undefined || mtimeMs === undefined ? "" : `${size}:${mtimeMs}`;
+}
+
 /**
- * Resolve a source-level citation or label target from the project tree.
+ * Resolve a source-level citation, label, or named hyperlink target.
  *
  * A document's own input graph and declared bibliography files are checked
  * before unrelated files in the project. This keeps a stale \bibitem in an
@@ -117,32 +126,32 @@ export async function resolveProjectReference(
   lookup: ProjectReferenceLookupOptions = {}
 ): Promise<ProjectReferenceTarget | null> {
   const key = keyInput.trim();
-  const files = (await listProjectFilesAsync(config, projectId))
-    .filter((entry) => entry.type === "file" && (definitionExtensions.test(entry.path) || bibExtension.test(entry.path)));
-  const sourceEntries = files.filter((entry) => definitionExtensions.test(entry.path));
+  const files = (await listProjectFilesAsync(config, projectId)).filter((entry) => entry.type === "file");
+  const sourceEntries = files.filter((entry) => !bibExtension.test(entry.path) && isCollaborativeTextFile(entry.path)
+    && (entry.size ?? 0) <= maxCollaborativeFileBytes(config));
   const bibEntries = files.filter((entry) => bibExtension.test(entry.path));
+  const requestedMain = lookup.mainFile && texExtension.test(lookup.mainFile) ? lookup.mainFile : "";
+  const requestedPreferred = lookup.preferredPath ?? "";
   const { contents: sourceContents, directives: sourceDirectives } =
-    await projectSourceSnapshot(config, projectId, sourceEntries);
-  const sourcePaths = [...sourceContents.keys()].sort((left, right) => left.localeCompare(right));
+    await projectSourceSnapshot(config, projectId, sourceEntries, [requestedMain, requestedPreferred]);
+  const sourcePaths = [...sourceContents.keys()].filter((entryPath) => definitionExtensions.test(entryPath))
+    .sort((left, right) => left.localeCompare(right));
   const bibPaths = bibEntries.map((entry) => entry.path).sort((left, right) => left.localeCompare(right));
   // Without both size and mtime there is no trustworthy version; an empty
   // revision is omitted from the target and disables server-side caching.
-  const revisions = new Map(files.map((entry) => [entry.path,
-    entry.size === undefined || entry.mtimeMs === undefined ? "" : `${entry.size}:${entry.mtimeMs}`]));
+  const revisions = new Map(files.map((entry) => [entry.path, fileRevision(entry)]));
 
-  const preferredPath = sourceContents.has(lookup.preferredPath ?? "") ? lookup.preferredPath ?? "" : "";
-  const mainFile = sourceContents.has(lookup.mainFile ?? "") && texExtension.test(lookup.mainFile ?? "")
-    ? lookup.mainFile ?? ""
-    : "";
-  const documentSources = documentSourceOrder(sourceDirectives, mainFile);
+  const preferredPath = sourceContents.has(requestedPreferred) ? requestedPreferred : "";
+  const documentSources = documentSourceOrder(sourceDirectives, requestedMain);
   const prioritizedSources = uniqueProjectPaths([
-    ...(preferredPath ? [preferredPath] : []),
-    ...documentSources
+    preferredPath,
+    ...documentSources,
+    ...(!documentSources.includes(preferredPath) ? documentSourceOrder(sourceDirectives, preferredPath) : [])
   ]);
 
-  const orderedPaths = kind === "label"
-    ? uniqueProjectPaths([...prioritizedSources, ...sourcePaths])
-    : citationLookupOrder(sourceDirectives, prioritizedSources, bibPaths, sourcePaths);
+  const orderedPaths = kind === "citation"
+    ? citationLookupOrder(sourceDirectives, prioritizedSources, bibPaths, sourcePaths)
+    : uniqueProjectPaths([...prioritizedSources, ...sourcePaths]);
 
   for (const entryPath of orderedPaths) {
     const revision = revisions.get(entryPath) ?? "";
@@ -152,10 +161,9 @@ export async function resolveProjectReference(
       if (!location) continue;
       return { path: entryPath, ...location, kind, source: "bibtex", ...(revision ? { revision } : {}) };
     }
-    const source = sourceContents.get(entryPath)
-      ?? await readProjectFile(config, projectId, entryPath);
-    if (source === null) continue;
-    const definition = findLatexReferenceDefinitions(source, kind, bibExtension.test(entryPath))
+    const source = sourceContents.get(entryPath);
+    if (source === undefined) continue;
+    const definition = findLatexReferenceDefinitions(source, kind)
       .find((candidate) => candidate.key === key);
     if (!definition) continue;
     const location = lineAndColumnAt(source, definition.targetFrom);
@@ -167,20 +175,69 @@ export async function resolveProjectReference(
 async function projectSourceSnapshot(
   config: Config,
   projectId: string,
-  entries: ReadonlyArray<{ path: string; size?: number; mtimeMs?: number }>
+  entries: ReadonlyArray<{ path: string; size?: number; mtimeMs?: number }>,
+  roots: readonly string[]
 ): Promise<{ contents: Map<string, string>; directives: Map<string, LatexDocumentDirectives> }> {
-  const signature = entries
-    .map((entry) => `${entry.path}:${entry.size ?? 0}:${entry.mtimeMs ?? 0}`)
-    .sort()
-    .join("\n");
-  const cached = sourceCache.get(projectId);
-  if (cached?.signature === signature) return cached;
-
-  const contents = await readProjectSources(config, projectId, entries.map((entry) => entry.path));
+  const cacheKey = sourceRoot(config, projectId);
+  const previous = sourceCache.get(cacheKey);
+  const revisions = new Map(entries.map(entry => [entry.path, fileRevision(entry)]));
+  const paths = [...revisions.keys()];
+  const primaryPaths = paths.filter((entryPath) => definitionExtensions.test(entryPath));
+  const contents = new Map<string, string>();
   const directives = new Map<string, LatexDocumentDirectives>();
-  for (const [entryPath, source] of contents) directives.set(entryPath, latexDocumentDirectives(source));
-  const bytes = [...contents.values()].reduce((total, source) => total + Buffer.byteLength(source, "utf8"), 0);
-  sourceCache.set(projectId, { signature, contents, directives }, bytes);
+  const loaded = new Map<string, CachedSource>();
+  const traversed = new Set<string>();
+  const attempted = new Set<string>();
+  const load = async (entryPath: string) => {
+    if (attempted.has(entryPath)) return;
+    attempted.add(entryPath);
+    const revision = revisions.get(entryPath) ?? "";
+    let file = previous?.get(entryPath);
+    if (!revision || file?.revision !== revision) {
+      const source = await readProjectFile(config, projectId, entryPath, true);
+      if (source === null) return;
+      file = { revision, source, directives: latexDocumentDirectives(source), bytes: Buffer.byteLength(source, "utf8") };
+    }
+    contents.set(entryPath, file.source);
+    directives.set(entryPath, file.directives);
+    if (revision) loaded.set(entryPath, file);
+  };
+  await Promise.all(primaryPaths.map(load));
+  // Only explicitly included or opened auxiliary text belongs in a lookup,
+  // even if another user's lookup has loaded it into the shared cache.
+  for (const root of uniqueProjectPaths(roots)) {
+    const traversal = documentSourceTraversal(revisions, root);
+    for (let next = traversal.next(); !next.done;) {
+      const entryPath = next.value;
+      await load(entryPath);
+      traversed.add(entryPath);
+      next = traversal.next(directives.get(entryPath));
+    }
+  }
+  // Rebase on the current cache so concurrent lookups of different roots
+  // retain one another's files, provided their revisions are still usable.
+  const latest = sourceCache.get(cacheKey);
+  const retained = new Map<string, CachedSource>();
+  let bytes = 0;
+  const retain = (entryPath: string, file: CachedSource) => {
+    if (retained.has(entryPath) || revisions.get(entryPath) !== file.revision
+      || bytes + file.bytes > MAX_PROJECT_SOURCE_CACHE_BYTES) return;
+    retained.set(entryPath, file);
+    bytes += file.bytes;
+  };
+  // Prioritize this lookup's document graph, then its fallback sources.
+  // Only carry over other users' sources when there is room for them.
+  for (const entryPath of traversed) {
+    const file = loaded.get(entryPath);
+    if (file) retain(entryPath, file);
+  }
+  for (const [entryPath, file] of loaded) retain(entryPath, file);
+  for (const [entryPath, file] of latest ?? []) retain(entryPath, file);
+  if (!retained.size && latest) sourceCache.delete(cacheKey);
+  else if (retained.size && (latest?.size !== retained.size
+    || [...retained].some(([entryPath, file]) => latest.get(entryPath) !== file))) {
+    sourceCache.set(cacheKey, retained, bytes);
+  }
   return { contents, directives };
 }
 
@@ -232,22 +289,12 @@ async function bibliographyIndex(
   return locations;
 }
 
-async function readProjectSources(
-  config: Config,
-  projectId: string,
-  paths: readonly string[]
-): Promise<Map<string, string>> {
-  const contents = new Map<string, string>();
-  await Promise.all(paths.map(async (entryPath) => {
-    const source = await readProjectFile(config, projectId, entryPath);
-    if (source !== null) contents.set(entryPath, source);
-  }));
-  return contents;
-}
-
-async function readProjectFile(config: Config, projectId: string, entryPath: string): Promise<string | null> {
+async function readProjectFile(config: Config, projectId: string, entryPath: string, validateText = false): Promise<string | null> {
   try {
-    return await fs.promises.readFile(resolveSourcePath(config, projectId, entryPath), "utf8");
+    const filename = resolveSourcePath(config, projectId, entryPath);
+    if (!validateText) return await fs.promises.readFile(filename, "utf8");
+    const bytes = await fs.promises.readFile(filename);
+    return bytes.length <= maxCollaborativeFileBytes(config) && isTextContent(bytes) ? bytes.toString("utf8") : null;
   } catch (error) {
     // A concurrent file deletion is harmless for navigation. The project
     // mutation barrier prevents partial writes; simply continue to the next

@@ -57,26 +57,39 @@ export function documentSourceOrder(
   sources: ReadonlyMap<string, LatexDocumentDirectives>,
   mainFile: string
 ): string[] {
-  if (!mainFile || !sources.has(mainFile)) return [];
   const result: string[] = [];
+  const traversal = documentSourceTraversal(sources, mainFile);
+  for (let next = traversal.next(); !next.done;) {
+    const directives = sources.get(next.value);
+    if (directives) result.push(next.value);
+    next = traversal.next(directives);
+  }
+  return result;
+}
+
+/** Yield each reachable path before requesting its directives, so callers
+ * can load explicitly included sources on demand without scanning all files. */
+export function* documentSourceTraversal(
+  available: ReadonlySet<string> | ReadonlyMap<string, unknown>,
+  mainFile: string
+): Generator<string, void, LatexDocumentDirectives | undefined> {
+  if (!mainFile || !available.has(mainFile)) return;
   const queued: Array<{ path: string; importBase: string }> = [{ path: mainFile, importBase: "" }];
   // A source can technically be reached under more than one import context.
   // Keeping its first discovered context mirrors the ordinary project graph
   // traversal while bounding recursive import-package structures.
   const seen = new Set<string>();
-  while (queued.length) {
-    const current = queued.shift();
-    if (!current || seen.has(current.path)) continue;
-    const directives = sources.get(current.path);
-    if (!directives) continue;
+  for (let index = 0; index < queued.length; index++) {
+    const current = queued[index];
+    if (seen.has(current.path)) continue;
     seen.add(current.path);
-    result.push(current.path);
+    const directives = yield current.path;
+    if (!directives) continue;
     for (const include of directives.includes) {
-      const resolved = resolveLatexInclude(include, current.importBase, sources);
+      const resolved = resolveLatexInclude(include, current.importBase, available);
       if (resolved && !seen.has(resolved.path)) queued.push(resolved);
     }
   }
-  return result;
 }
 
 /**

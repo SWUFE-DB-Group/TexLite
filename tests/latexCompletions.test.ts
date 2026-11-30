@@ -28,15 +28,23 @@ describe("editor LaTeX completion source", () => {
     [String.raw`\usepackage{amsmath, ams`, "amssymb", String.raw`\usepackage{amsmath, amssymb`],
     [String.raw`\RequirePackage[opt]{amsmath, ams`, "amssymb", String.raw`\RequirePackage[opt]{amsmath, amssymb`],
     [String.raw`\cref{fig:first, fig:`, "fig:second", String.raw`\cref{fig:first, fig:second`],
-    [String.raw`\Cref{fig:first, fig:`, "fig:second", String.raw`\Cref{fig:first, fig:second`],
-    [String.raw`\crefrange{fig:first}{fig:`, "fig:second", String.raw`\crefrange{fig:first}{fig:second`],
-    [String.raw`\vpageref[on the next page]{fig:`, "fig:second", String.raw`\vpageref[on the next page]{fig:second`],
-    [String.raw`\hyperref[fig:`, "fig:second", String.raw`\hyperref[fig:second`]
+    [String.raw`\Cref{fig:first, fig:`, "fig:second", String.raw`\Cref{fig:first, fig:second`]
   ])("preserves earlier list entries in %s", (source, label, expected) => {
     const result = complete(source)!;
     expect(result.options.some((item) => item.label === label)).toBe(true);
     expect(source.slice(0, result.from) + label).toBe(expected);
     expect(result.validFor.test("item,")).toBe(false);
+  });
+
+  it.each([
+    [String.raw`\crefrange{fig:first}{fig:`, "fig:second", String.raw`\crefrange{fig:first}{fig:second`],
+    [String.raw`\vpageref[on the next page]{fig:`, "fig:second", String.raw`\vpageref[on the next page]{fig:second`],
+    [String.raw`\hyperref[fig:`, "fig:second", String.raw`\hyperref[fig:second`]
+  ])("completes a single label argument in %s", (source, label, expected) => {
+    const result = complete(source)!;
+    expect(result.options.some((item) => item.label === label)).toBe(true);
+    expect(source.slice(0, result.from) + label).toBe(expected);
+    expect(result.validFor.test("item,")).toBe(true);
   });
 
   it.each(["nocite", "citep*", "citet*", "Parencite", "Textcite", "Autocite", "Citeauthor"])("completes %s citations", (command) => {
@@ -88,8 +96,9 @@ describe("editor LaTeX completion source", () => {
 \hypertarget{target-label}{Anchor}
 \ref{vis`;
     const options = complete(source)!.options.map((option) => option.label);
-    expect(options).toEqual(expect.arrayContaining(["visible-label", "target-label"]));
+    expect(options).toContain("visible-label");
     expect(options).not.toContain("escaped-label");
+    expect(options).not.toContain("target-label");
   });
 
   it("limits citation choices to project BibTeX entries and current-file bibitems", () => {

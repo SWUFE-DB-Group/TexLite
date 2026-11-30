@@ -37,6 +37,7 @@ import { loadVimSupport } from "./vimLoader";
 import { selectionLineActions, type SelectionLineAction } from "./selectionLineActions";
 import { setSourceComments, sourceCommentAnchorForId, sourceCommentDecorations, sourceCommentMarksForFile } from "./sourceCommentDecorations";
 import type { LatexReference } from "../shared/latexReferences";
+import { isLatexReferenceKind } from "../shared/latexReferenceCommands";
 import { latexReferenceMarks, referenceNavigationSettings, type ReferenceNavigationSettings } from "./latexReferenceMarks";
 import type { SpellCheckIssue } from "./spellCheck";
 import { SpellSuggestionsMenu, type WritingSuggestionAnchor } from "./SpellSuggestionsMenu";
@@ -150,7 +151,7 @@ function referenceFromElement(element: EventTarget | null): LatexReference | nul
   const target = element.closest<HTMLElement>("[data-latex-reference-kind][data-latex-reference-key]");
   const kind = target?.dataset.latexReferenceKind;
   const key = target?.dataset.latexReferenceKey;
-  if ((kind !== "citation" && kind !== "label") || !key) return null;
+  if (!isLatexReferenceKind(kind) || !key) return null;
   return {
     kind,
     key,
@@ -251,7 +252,7 @@ export function LatexEditor({
         closeBrackets(), indentOnInput(), sourceCommentDecorations({
           label: t("editor.openSourceComment"), onOpen: (id, toggle) => onCommentClickRef.current(id, toggle)
         }), spellCheckIssueMarks, activeSpellCheckIssueMarks, agentChangeMarks,
-        referenceNavigation.current.of(isLatexFile ? referenceNavigationSettings.of(referenceNavigationOptions(filePath, t, preferences.citationHover)) : []),
+        referenceNavigation.current.of(isLatexFile ? referenceNavigationSettings.of(referenceNavigationOptions(t, preferences.citationHover)) : []),
         ...(isLatexFile ? [latexReferenceMarks, latexReferenceHover] : []),
         citationHover.current.of(preferences.citationHover && isLatexFile ? latexCitationHover({
           projectId, filePath, mainFile, labels: citationHoverLabels(t)
@@ -364,7 +365,7 @@ export function LatexEditor({
     if (!editor) return;
     editor.dispatch({ effects: [
       appearance.current.reconfigure(editorAppearance(preferences, nativeSpellCheck, theme)),
-      referenceNavigation.current.reconfigure(isLatexEditorFile(filePath) ? referenceNavigationSettings.of(referenceNavigationOptions(filePath, t, preferences.citationHover)) : []),
+      referenceNavigation.current.reconfigure(isLatexEditorFile(filePath) ? referenceNavigationSettings.of(referenceNavigationOptions(t, preferences.citationHover)) : []),
       citationHover.current.reconfigure(preferences.citationHover && isLatexEditorFile(filePath) ? latexCitationHover({
         projectId, filePath, mainFile, labels: citationHoverLabels(t)
       }) : []),
@@ -635,14 +636,13 @@ function citationHoverLabels(t: TFunction): CitationHoverLabels {
   };
 }
 
-function referenceNavigationOptions(filePath: string, t: TFunction, citationHover = false): ReferenceNavigationSettings {
-  const enabled = /\.(?:tex|sty|cls)$/i.test(filePath);
+function referenceNavigationOptions(t: TFunction, citationHover = false): ReferenceNavigationSettings {
   return {
-    enabled,
+    enabled: true,
     citationHover,
     title: (reference) => reference.kind === "citation"
       ? t("editor.citationJumpHint", { key: reference.key })
-      : t("editor.labelJumpHint", { key: reference.key })
+      : t(reference.kind === "hypertarget" ? "editor.hypertargetJumpHint" : "editor.labelJumpHint", { key: reference.key })
   };
 }
 

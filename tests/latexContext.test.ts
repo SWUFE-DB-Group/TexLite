@@ -23,6 +23,8 @@ describe("LaTeX cursor context", () => {
     [String.raw`\citep[see][p. 5]{one, tw▮}`, "citation", "tw"],
     [String.raw`\cites[see]{first}[p. 2]{seco▮}`, "citation", "seco"],
     [String.raw`\smartcite{pa▮}`, "citation", "pa"],
+    [String.raw`\ref{a,b▮}`, "label", "a,b"],
+    [String.raw`\cref{a,b▮}`, "label", "b"],
     [String.raw`\crefrange{fig:first}{fig:se▮}`, "label", "fig:se"],
     [String.raw`\hyperref[fig:se▮]{caption}`, "label", "fig:se"],
     [String.raw`\begin { fig▮}`, "environment", " fig"],

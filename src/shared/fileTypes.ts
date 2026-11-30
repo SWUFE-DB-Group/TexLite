@@ -1,7 +1,7 @@
 export const MAX_TEXT_EDITOR_BYTES = 5 * 1024 * 1024;
 
 const textExtensions = new Set([
-  "tex", "latex", "ltx", "bib", "bibtex", "bst", "sty", "cls", "dtx", "ins", "def", "fd",
+  "tex", "latex", "ltx", "bib", "bibtex", "bst", "sty", "cls", "dtx", "ins", "def", "fd", "tikz",
   "aux", "bbl", "blg", "log", "toc", "lof", "lot", "idx", "ilg", "ind", "nav", "snm", "out", "vrb",
   "txt", "text", "dat", "csv", "tsv", "md", "markdown", "mdown", "mkdn", "rst", "ps", "eps",
   "json", "jsonc", "json5", "jsonl", "ipynb", "yaml", "yml", "toml", "ini", "cfg", "conf", "cnf", "env", "properties", "rc", "lock",

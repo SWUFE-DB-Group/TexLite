@@ -7,6 +7,7 @@ import type { LatexCompletionIndex, LatexCompletionItem } from "./types";
 import { latexCompletionContext, latexEnvironmentCompletionPlan } from "./latexCompletionContexts";
 import { isLatexEscaped } from "../shared/latexScanner";
 import { extractLatexSymbols } from "../shared/latexSymbols";
+import { classifyLatexReferenceCommand } from "../shared/latexReferenceCommands";
 
 const fallbackCommandLabels = [
   "\\noindent", "\\indent", "\\par", "\\leavevmode", "\\newline", "\\linebreak", "\\nolinebreak", "\\pagebreak", "\\nopagebreak", "\\newpage", "\\clearpage", "\\cleardoublepage",
@@ -237,7 +238,12 @@ export function latexCompletions(context: CompletionContext, t: TFunction, index
     };
   }
   const replacing = (options: Completion[], tail: RegExp) => options.map((option) => replacingTail(option, tail));
-  if (argument?.kind === "label") return { from: argument.from, options: replacing(mergeCompletionItems(t, local().labels, index?.labels ?? []), LIST_ITEM_TAIL), validFor: /^[^,{}%\s]*$/ };
+  if (argument?.kind === "label") {
+    const spec = classifyLatexReferenceCommand(argument.command);
+    const tail = spec?.keyList ? LIST_ITEM_TAIL : spec?.argumentKind === "optional" ? /^[^\]{}%\s]*/ : /^[^{}%\s]*/;
+    return { from: argument.from, options: replacing(mergeCompletionItems(t, local().labels, index?.labels ?? []), tail),
+      validFor: new RegExp(`${tail.source}$`) };
+  }
   if (argument?.kind === "citation") return { from: argument.from, options: replacing(mergeCompletionItems(t, local().citations, bibtexCitationItems(index)), LIST_ITEM_TAIL), validFor: /^[^,{}%\s]*$/ };
   if (argument?.kind === "file") return {
     from: argument.from,

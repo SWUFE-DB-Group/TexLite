@@ -5,6 +5,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Config } from "../src/server/config.js";
 import { resolveProjectReference } from "../src/server/projectReferences.js";
+import * as documentGraph from "../src/server/latexDocumentGraph.js";
 
 const roots: string[] = [];
 
@@ -87,6 +88,43 @@ describe("project reference navigation", () => {
     })).resolves.toMatchObject({
       path: "preamble.tex", line: 1, column: 19, kind: "label", source: "label"
     });
+  });
+
+  it("follows explicit text inputs ahead of archive definitions without scanning unrelated text", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "texlite-references-input-"));
+    roots.push(root);
+    const projectId = "text-inputs";
+    const source = path.join(root, "projects", projectId, "source");
+    fs.mkdirSync(path.join(source, "archive"), { recursive: true });
+    fs.writeFileSync(path.join(source, "main.tex"), String.raw`\input{section.txt}\input{invalid.tikz}\ref{fig:demo}`);
+    fs.writeFileSync(path.join(source, "section.txt"), String.raw`\input{figure.tikz}`);
+    fs.writeFileSync(path.join(source, "figure.tikz"), String.raw`\label{fig:demo}`);
+    fs.writeFileSync(path.join(source, "archive", "old.tex"), String.raw`\label{fig:demo}`);
+    fs.writeFileSync(path.join(source, "README.md"), String.raw`\label{unrelated}`);
+    fs.writeFileSync(path.join(source, "invalid.tikz"), "\0" + String.raw`\label{invalid}`);
+    const resolve = (key: string) => resolveProjectReference(referenceConfig(root), projectId, "label", key, { mainFile: "main.tex" });
+
+    await expect(resolve("fig:demo")).resolves.toMatchObject({ path: "figure.tikz", line: 1 });
+    await expect(resolve("unrelated")).resolves.toBeNull();
+    await expect(resolve("invalid")).resolves.toBeNull();
+  });
+
+  it("selects the requested definition kind and full key despite earlier lookalikes", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "texlite-references-hyperlinks-"));
+    roots.push(root);
+    const projectId = "hyperlinks";
+    const source = path.join(root, "projects", projectId, "source");
+    fs.mkdirSync(source, { recursive: true });
+    fs.writeFileSync(path.join(source, "main.tex"), String.raw`\hypertarget{intro}{Anchor}
+\label{intro}
+\label{a}
+\label{a,b}
+\hypertarget{anchor-only}{Target}`);
+    const config = referenceConfig(root);
+    await expect(resolveProjectReference(config, projectId, "label", "intro")).resolves.toMatchObject({ line: 2, source: "label" });
+    await expect(resolveProjectReference(config, projectId, "hypertarget", "intro")).resolves.toMatchObject({ line: 1, source: "hypertarget" });
+    await expect(resolveProjectReference(config, projectId, "label", "a,b")).resolves.toMatchObject({ line: 4 });
+    await expect(resolveProjectReference(config, projectId, "label", "anchor-only")).resolves.toBeNull();
   });
 
   it("reports a revision of the defining file that changes only when that file does", async () => {
@@ -173,6 +211,70 @@ describe("project reference navigation", () => {
     fs.writeFileSync(mainFile, `% shifted\n${original}`);
     await expect(resolveProjectReference(config, projectId, "citation", "cached2026"))
       .resolves.toMatchObject({ path: "main.tex", line: 5, source: "bibitem" });
+  });
+
+  it("reuses reads and directive parsing as lookups alternate roots and preferred files", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "texlite-reference-file-cache-"));
+    roots.push(root);
+    const projectId = "alternating-roots";
+    const source = path.join(root, "projects", projectId, "source");
+    fs.mkdirSync(source, { recursive: true });
+    for (const name of ["one", "two"]) {
+      fs.writeFileSync(path.join(source, name + ".tex"), `\\input{${name}.tikz}\n\\ref{local}`);
+      fs.writeFileSync(path.join(source, name + ".tikz"), String.raw`\label{local}`);
+    }
+    const config = referenceConfig(root);
+    const read = vi.spyOn(fs.promises, "readFile");
+    const parse = vi.spyOn(documentGraph, "latexDocumentDirectives");
+    const lookup = (main: string, preferred: string) => resolveProjectReference(config, projectId, "label", "local", {
+      mainFile: main + ".tex", preferredPath: preferred + ".tex"
+    });
+    try {
+      await expect(lookup("one", "one")).resolves.toMatchObject({ path: "one.tikz" });
+      await expect(lookup("two", "two")).resolves.toMatchObject({ path: "two.tikz" });
+      await expect(lookup("one", "two")).resolves.toMatchObject({ path: "one.tikz" });
+      await expect(lookup("two", "one")).resolves.toMatchObject({ path: "two.tikz" });
+      expect(read).toHaveBeenCalledTimes(4);
+      expect(parse).toHaveBeenCalledTimes(4);
+
+      read.mockClear(); parse.mockClear();
+      fs.writeFileSync(path.join(source, "one.tikz"), "% shift location\n" + String.raw`\label{local}`);
+      await expect(lookup("one", "one")).resolves.toMatchObject({ path: "one.tikz", line: 2 });
+      await expect(lookup("two", "two")).resolves.toMatchObject({ path: "two.tikz", line: 1 });
+      expect(read).toHaveBeenCalledTimes(1);
+      expect(parse).toHaveBeenCalledTimes(1);
+    } finally { read.mockRestore(); parse.mockRestore(); }
+  });
+
+  it("keeps hot files cached when several main documents exceed the project budget together", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "texlite-reference-budget-"));
+    roots.push(root);
+    const projectId = "large-alternating-roots";
+    const source = path.join(root, "projects", projectId, "source");
+    fs.mkdirSync(source, { recursive: true });
+    const filler = "%" + "x".repeat(4.5 * 1024 * 1024) + "\n";
+    for (const name of ["one", "two"]) {
+      fs.writeFileSync(path.join(source, name + ".tex"), `\\input{${name}.tikz}`);
+      fs.writeFileSync(path.join(source, name + ".tikz"), String.raw`\label{local}` + "\n" + filler);
+    }
+    const read = vi.spyOn(fs.promises, "readFile");
+    const config = referenceConfig(root);
+    const lookup = (main: string) => resolveProjectReference(config, projectId, "label", "local", { mainFile: main + ".tex" });
+    const filenames = () => read.mock.calls.map(([filename]) => path.basename(String(filename)));
+    try {
+      await expect(lookup("one")).resolves.toMatchObject({ path: "one.tikz" });
+      read.mockClear();
+      await expect(lookup("two")).resolves.toMatchObject({ path: "two.tikz" });
+      expect(filenames()).toEqual(["two.tikz"]);
+      read.mockClear();
+      await expect(lookup("two")).resolves.toMatchObject({ path: "two.tikz" });
+      expect(filenames()).toEqual([]);
+      await expect(lookup("one")).resolves.toMatchObject({ path: "one.tikz" });
+      expect(filenames()).toEqual(["one.tikz"]);
+      read.mockClear();
+      await expect(lookup("one")).resolves.toMatchObject({ path: "one.tikz" });
+      expect(filenames()).toEqual([]);
+    } finally { read.mockRestore(); }
   });
 });
 
