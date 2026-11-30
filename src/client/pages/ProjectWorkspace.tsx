@@ -62,14 +62,14 @@ import { useWorkspaceCitationImport } from "../workspace/useWorkspaceCitationImp
 import type { QuickOpenCommand, QuickOpenMode } from "../QuickOpenDialog";
 import { formatShortcutKey } from "../shortcuts";
 import { listenForWorkspaceNavigation } from "../workspace/workspaceNavigationShortcuts";
+import { captureFormattingSelection, matchesFormattingTarget, resolveFormattingSelection, resolveFormattingSelectionEdits, resumeFormatting, type FormattingTarget } from "../workspace/formattingTarget";
 import { setTheme, useTheme } from "../theme";
 import { DEFAULT_TEX_FMT_CONFIG } from "../../shared/texFmt";
 
 const WordCountDialog = lazy(() => import("../workspace/WordCountDialog").then((module) => ({ default: module.WordCountDialog })));
 const DrawioEditor = lazy(loadDrawioEditor);
 
-type FormatterRecoveryAction = "file" | "selection";
-interface FormatterRecovery { action: FormatterRecoveryAction; kind: TexFmtFailureKind; detail: string }
+interface FormatterRecovery { target: FormattingTarget; kind: TexFmtFailureKind; detail: string }
 interface FormattedSource { formatted: string }
 interface LoadOptions { signal?: AbortSignal; isCurrent?: () => boolean }
 // Main-document detection and the main-file fallback outline scan source text
@@ -212,6 +212,9 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
   const [wordCountPlainResult, setWordCountPlainResult] = useState<PlainTextCount | null>(null);
   const [formatting, setFormatting] = useState(false);
   const [formatterRecovery, setFormatterRecovery] = useState<FormatterRecovery | null>(null);
+  const formatterRecoveryRef = useRef(formatterRecovery);
+  formatterRecoveryRef.current = formatterRecovery;
+  useEffect(() => () => { formatterRecoveryRef.current = null; }, []);
   const [permissionDowngradeBusy, setPermissionDowngradeBusy] = useState(false);
   const [permissionDowngradeError, setPermissionDowngradeError] = useState("");
   const [editorPreferences, setEditorPreferences] = useState<EditorPreferences>(() => loadEditorPreferences(user.id, projectId));
@@ -822,19 +825,21 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
     const result = await formatWithTexFmt(source, texFmtConfig);
     return { formatted: result.output };
   };
-  const createSourceTextEdits = async (filePath: string, source: string, formatted: string, baseOffset = 0) => {
-    if (!/\.bib$/i.test(filePath)) return createLatexTextEdits(source, formatted, baseOffset);
-    try { return await createBibtexTextEdits(source, formatted, baseOffset); }
+  const createSourceTextEdits = async (filePath: string, source: string, formatted: string) => {
+    if (!/\.bib$/i.test(filePath)) return createLatexTextEdits(source, formatted);
+    try { return await createBibtexTextEdits(source, formatted); }
     catch (diffError) {
       if (!(diffError instanceof BibtexFormatterError)) throw diffError;
       throw new Error(t(diffError.kind === "timeout" ? "editor.bibtexFormatterTimeout" : "editor.bibtexFormatterUnavailable"));
     }
   };
-  const formatCurrentFile = async (texFmtConfig?: string): Promise<void> => {
+  const sameFormattingFile = (filePath: string) => !formattingContext.current.drawioPath && activeFileRef.current === filePath;
+  const formatCurrentFile = async (texFmtConfig?: string, retryTarget?: FormattingTarget): Promise<void> => {
     if (!project || project.permission === "read" || !collaborationSynced || formattingRef.current
       || !isFormattableLatexFile(activeFileRef.current)) return;
-    const filePath = activeFileRef.current;
-    const sharedText = collaboration.getText(filePath);
+    const filePath = retryTarget?.path ?? activeFileRef.current;
+    if (!sameFormattingFile(filePath)) return;
+    const sharedText = retryTarget?.text ?? collaboration.getText(filePath);
     formattingRef.current = true;
     setFormatting(true);
     let finishFormattingTask: () => void = () => {};
@@ -847,7 +852,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
       lease = await collaboration.acquireFormatLease(filePath);
       const source = sharedText.toString();
       const { formatted } = await formatSource(filePath, source, texFmtConfig);
-      if (activeFileRef.current !== filePath || sharedText.toString() !== source) {
+      if (!sameFormattingFile(filePath) || sharedText.toString() !== source) {
         setError(t("editor.formatSourceChanged"));
         return;
       }
@@ -856,12 +861,12 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
       // before the final apply confirmation.
       await lease.confirm();
       const edits = await createSourceTextEdits(filePath, source, formatted);
-      if (activeFileRef.current !== filePath || sharedText.toString() !== source) {
+      if (!sameFormattingFile(filePath) || sharedText.toString() !== source) {
         setError(t("editor.formatSourceChanged"));
         return;
       }
       await lease.confirm();
-      if (activeFileRef.current !== filePath || sharedText.toString() !== source) {
+      if (!sameFormattingFile(filePath) || sharedText.toString() !== source) {
         setError(t("editor.formatSourceChanged"));
         return;
       }
@@ -872,7 +877,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
       setNotice(t("editor.formatFileComplete"));
     } catch (formatError) {
       if (isTexFmtError(formatError)) {
-        setFormatterRecovery({ action: "file", kind: formatError.kind, detail: formatError.message });
+        setFormatterRecovery({ target: { path: filePath, text: sharedText }, kind: formatError.kind, detail: formatError.message });
         setError("");
       } else setError(t("editor.formatFileFailed", { message: errorMessage(formatError) }));
     } finally {
@@ -887,6 +892,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
     if (!editorPreferences.formatOnCompile || !project || project.permission === "read"
       || !collaborationSynced || !isFormattableLatexFile(activeFileRef.current) || formattingRef.current) return;
     const filePath = activeFileRef.current;
+    if (!sameFormattingFile(filePath)) return;
     const sharedText = collaboration.getText(filePath);
     formattingRef.current = true;
     setFormatting(true);
@@ -897,11 +903,11 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
       const { formatted } = await formatSource(filePath, source);
       await lease.confirm();
       const edits = await createSourceTextEdits(filePath, source, formatted);
-      if (activeFileRef.current !== filePath || sharedText.toString() !== source) {
+      if (!sameFormattingFile(filePath) || sharedText.toString() !== source) {
         throw new Error(t("editor.formatSourceChanged"));
       }
       await lease.confirm();
-      if (activeFileRef.current !== filePath || sharedText.toString() !== source) {
+      if (!sameFormattingFile(filePath) || sharedText.toString() !== source) {
         throw new Error(t("editor.formatSourceChanged"));
       }
       if (edits.length) collaboration.applyTextEdits(filePath, edits);
@@ -911,7 +917,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
       setFormatterRecovery(null);
     } catch (formatError) {
       if (isTexFmtError(formatError)) {
-        setFormatterRecovery({ action: "file", kind: formatError.kind, detail: formatError.message });
+        setFormatterRecovery({ target: { path: filePath, text: sharedText }, kind: formatError.kind, detail: formatError.message });
         setError("");
       } else setError(t("editor.formatFailedContinue", { message: errorMessage(formatError) }));
     } finally {
@@ -925,7 +931,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
     await formatBeforeCompile();
     return save();
   };
-  const formatSelectedSource = async (texFmtConfig?: string): Promise<void> => {
+  const formatSelectedSource = async (texFmtConfig?: string, retryTarget?: FormattingTarget): Promise<void> => {
     if (!project || project.permission === "read" || !collaborationSynced || formattingRef.current
       || !isFormattableLatexFile(activeFileRef.current)) return;
     const currentSelection = selectionRef.current;
@@ -933,13 +939,15 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
       setNotice(t("editor.formatSelectionRequired"));
       return;
     }
-    const filePath = activeFileRef.current;
-    const { startOffset, endOffset, selectedText } = currentSelection;
-    const sharedText = collaboration.getText(filePath);
-    if (sharedText.toString().slice(startOffset, endOffset) !== selectedText) {
+    const filePath = retryTarget?.path ?? activeFileRef.current;
+    if (!sameFormattingFile(filePath)) return;
+    const sharedText = retryTarget?.text ?? collaboration.getText(filePath);
+    const trackedSelection = retryTarget?.selection ?? captureFormattingSelection(sharedText, currentSelection);
+    if (!trackedSelection) {
       setError(t("editor.formatSelectionChanged"));
       return;
     }
+    const { selectedText } = trackedSelection;
     formattingRef.current = true;
     setFormatting(true);
     let finishFormattingTask: () => void = () => {};
@@ -948,32 +956,28 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
     let lease: FormatLease | null = null;
     try {
       lease = await collaboration.acquireFormatLease(filePath);
-      const source = sharedText.toString();
-      if (source.slice(startOffset, endOffset) !== selectedText) {
+      if (!sameFormattingFile(filePath) || !resolveFormattingSelection(sharedText, trackedSelection)) {
         setError(t("editor.formatSelectionChanged"));
         return;
       }
       const result = await formatSource(filePath, selectedText, texFmtConfig);
       const formatted = reindentLatexSelection(selectedText, result.formatted);
       await lease.confirm();
-      const edits = await createSourceTextEdits(filePath, selectedText, formatted, startOffset);
-      if (activeFileRef.current !== filePath || sharedText.toString().slice(startOffset, endOffset) !== selectedText) {
-        setError(t("editor.formatSelectionChanged"));
-        return;
-      }
+      const edits = await createSourceTextEdits(filePath, selectedText, formatted);
       await lease.confirm();
-      if (activeFileRef.current !== filePath || sharedText.toString().slice(startOffset, endOffset) !== selectedText) {
+      const resolved = sameFormattingFile(filePath) && resolveFormattingSelectionEdits(sharedText, trackedSelection, edits);
+      if (!resolved) {
         setError(t("editor.formatSelectionChanged"));
         return;
       }
-      if (edits.length) collaboration.applyTextEdits(filePath, edits);
+      if (resolved.length) collaboration.applyTextEdits(filePath, resolved);
       if (edits.length) await persistPendingEdits();
       setFormatterRecovery(null);
       setError("");
       setNotice(t("editor.formatSelectionComplete"));
     } catch (formatError) {
       if (isTexFmtError(formatError)) {
-        setFormatterRecovery({ action: "selection", kind: formatError.kind, detail: formatError.message });
+        setFormatterRecovery({ target: { path: filePath, text: sharedText, selection: trackedSelection }, kind: formatError.kind, detail: formatError.message });
         setError("");
       } else setError(t("editor.formatFailed", { message: errorMessage(formatError) }));
     } finally {
@@ -1013,6 +1017,12 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
     getDrawioLockToken: () => drawioEditor.current?.getLockToken(),
     onDrawioOpen: () => setWorkspaceLayout("editor-only")
   });
+  const formattingContext = useRef({ drawioPath, permission: project?.permission, synced: collaborationSynced });
+  formattingContext.current = { drawioPath, permission: project?.permission, synced: collaborationSynced };
+  const showFormatterRecovery = formatterRecovery && !drawioPath && matchesFormattingTarget(formatterRecovery.target, activeFile, selection);
+  useEffect(() => {
+    if (formatterRecovery && !showFormatterRecovery) setFormatterRecovery(null);
+  }, [formatterRecovery, showFormatterRecovery]);
   const navigateFromDrawio = (action: () => void) => {
     if (!drawioEditor.current) { setDrawioPath(null); action(); return; }
     void drawioEditor.current.confirmClose().then((confirmed) => {
@@ -1255,22 +1265,43 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
   const updateEditorPreferences = (next: EditorPreferences) => {
     saveEditorPreferences(user.id, projectId, next); setEditorPreferences(next);
   };
-  const retryFormatter = (resetOptions = false): void => {
+  const retryFormatter = async (resetOptions = false): Promise<void> => {
     const recovery = formatterRecovery;
-    if (!recovery) return;
-    setFormatterRecovery(null);
-    setError("");
-    if (resetOptions && project?.permission === "owner") {
-      void api<{ project: Project }>(`/api/projects/${projectId}`, {
-        method: "PATCH",
-        body: JSON.stringify({ texFmtConfig: "", expectedSettings: { texFmtConfig: projectTexFmtConfig } })
-      }).then(({ project: updated }) => applyProjectSettings(updated)).catch((saveError) => {
-        if (!isAbortError(saveError)) setError(errorMessage(saveError));
-      });
+    if (!recovery || formattingRef.current || (resetOptions && formattingContext.current.permission !== "owner")) return;
+    const target = recovery.target;
+    const isCurrent = () => {
+      if (formatterRecoveryRef.current !== recovery || currentProjectId.current !== projectId) return false;
+      if (!sameFormattingFile(target.path) || !matchesFormattingTarget(target, activeFileRef.current, selectionRef.current)) {
+        setFormatterRecovery(null);
+        return false;
+      }
+      const { permission, synced } = formattingContext.current;
+      return !!permission && permission !== "read" && synced;
+    };
+    try {
+      await resumeFormatting(isCurrent, (config) => {
+        setFormatterRecovery(null);
+        setError("");
+        if (target.selection) void formatSelectedSource(config, target);
+        else void formatCurrentFile(config, target);
+      }, resetOptions ? async () => {
+        formattingRef.current = true;
+        setFormatting(true);
+        try {
+          const { project: updated } = await api<{ project: Project }>(`/api/projects/${projectId}`, {
+            method: "PATCH",
+            body: JSON.stringify({ texFmtConfig: "", expectedSettings: { texFmtConfig: projectTexFmtConfig } })
+          });
+          applyProjectSettings(updated);
+          return updated.texFmtConfig ?? DEFAULT_TEX_FMT_CONFIG;
+        } finally {
+          formattingRef.current = false;
+          setFormatting(false);
+        }
+      } : undefined);
+    } catch (saveError) {
+      if (!isAbortError(saveError) && currentProjectId.current === projectId) setError(errorMessage(saveError));
     }
-    const configOverride = resetOptions ? "" : undefined;
-    if (recovery.action === "selection") void formatSelectedSource(configOverride);
-    else void formatCurrentFile(configOverride);
   };
   const dismissPermissionDowngrade = () => {
     setPermissionDowngradeError("");
@@ -1660,7 +1691,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
     {(spellCheck.error || chktex.error || formatterRecovery || remoteFormatLease) && <div className="client-tool-recoveries">
       {spellCheck.error && <div className="client-tool-recovery" role="alert" title={spellCheck.error}><AlertTriangle size={15} /><span><strong>{t("editor.harperRecoveryTitle")}</strong>{t("editor.harperFallbackHint")}</span><div className="client-tool-recovery-actions"><button type="button" onClick={spellCheck.retry}>{t("common.retry")}</button></div><button type="button" className="formatter-diagnostics-dismiss" title={t("common.close")} aria-label={t("common.close")} onClick={spellCheck.dismissError}><X size={13} /></button></div>}
       {chktex.error && <div className="client-tool-recovery" role="alert" title={chktex.error}><AlertTriangle size={15} /><span><strong>{t("chktex.recoveryTitle")}</strong>{t("chktex.recoveryHint")}</span><div className="client-tool-recovery-actions"><button type="button" onClick={chktex.retry}>{t("common.retry")}</button></div><button type="button" className="formatter-diagnostics-dismiss" title={t("common.close")} aria-label={t("common.close")} onClick={chktex.dismissError}><X size={13} /></button></div>}
-      {formatterRecovery && <div className="client-tool-recovery" role="alert" title={formatterRecovery.detail}><AlertTriangle size={15} /><span><strong>{t(formatterRecovery.kind === "format" ? "editor.texFmtOptionsRecoveryTitle" : formatterRecovery.kind === "load" ? "editor.texFmtRecoveryTitle" : "editor.texFmtRuntimeRecoveryTitle")}</strong>{t("editor.clientToolRecoveryHint")}</span><div className="client-tool-recovery-actions"><button type="button" disabled={formatting || readOnly} onClick={() => retryFormatter()}>{t("common.retry")}</button>{formatterRecovery.kind === "format" && projectTexFmtConfig.trim() && <button type="button" disabled={formatting || readOnly} onClick={() => retryFormatter(true)}>{t("editor.resetFormatterOptions")}</button>}<button type="button" onClick={() => window.location.reload()}>{t("common.reload")}</button></div><button type="button" className="formatter-diagnostics-dismiss" title={t("common.close")} aria-label={t("common.close")} onClick={() => setFormatterRecovery(null)}><X size={13} /></button></div>}
+      {showFormatterRecovery && <div className="client-tool-recovery" role="alert" title={formatterRecovery.detail}><AlertTriangle size={15} /><span><strong>{t(formatterRecovery.kind === "format" ? "editor.texFmtOptionsRecoveryTitle" : formatterRecovery.kind === "load" ? "editor.texFmtRecoveryTitle" : "editor.texFmtRuntimeRecoveryTitle")}</strong>{t("editor.clientToolRecoveryHint")}</span><div className="client-tool-recovery-actions"><button type="button" disabled={formatting || readOnly} onClick={() => void retryFormatter()}>{t("common.retry")}</button>{project.permission === "owner" && formatterRecovery.kind === "format" && projectTexFmtConfig.trim() && <button type="button" disabled={formatting || readOnly} onClick={() => void retryFormatter(true)}>{t("editor.resetFormatterOptions")}</button>}<button type="button" onClick={() => window.location.reload()}>{t("common.reload")}</button></div><button type="button" className="formatter-diagnostics-dismiss" title={t("common.close")} aria-label={t("common.close")} onClick={() => setFormatterRecovery(null)}><X size={13} /></button></div>}
       {remoteFormatLease && <div className="client-tool-recovery format-lease-status" role="status"><LoaderCircle className="spin" size={15} /><span>{t("editor.formattingBy", { name: remoteFormatLease.holderName })}</span></div>}
     </div>}
     {historyWarning && <div className="client-tool-recovery" role="status"><AlertTriangle size={15} /><span>{t("history.saveWarning")}</span></div>}
