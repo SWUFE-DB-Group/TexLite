@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ApiError, api } from "../src/client/api";
 import { HistoryFilesManager } from "../src/client/HistoryFilesManager";
 import { HistoryDialog } from "../src/client/HistoryDialog";
+import { formatCommitTime } from "../src/client/diff";
 import i18n from "../src/client/i18n";
 import type { HistoryTrackedFile } from "../src/shared/historyTracking";
 import type { HistoryVersion, HistoryVersionDetail, Project } from "../src/client/types";
@@ -79,6 +80,38 @@ it.each([".gitignore", "build.bat", "scripts/RUN.CMD", "settings.ini", "notes.cu
   await act(async () => currentMode.click());
   expect(api).toHaveBeenLastCalledWith(`/api/projects/p/history/v/file?path=${encodeURIComponent(filePath)}`, expect.anything());
   expect(host.querySelector(".history-git-diff")?.textContent).toContain("-*.log");
+});
+
+it("separates the snapshot name and time in both comparison modes without altering user labels", async () => {
+  const path = "demo.json";
+  const version: HistoryVersion = {
+    id: "v", snapshotHash: "a".repeat(64), reason: "autosave", label: null,
+    createdAt: "2026-11-25T22:30:00Z", author: null, hasAgent: false, changedPaths: [path], fileCount: 1, totalSize: 3
+  };
+  const previousVersion: HistoryVersion = {
+    ...version, id: "older", reason: "file", label: "Draft (review)", createdAt: "2026-11-25T22:29:00Z"
+  };
+  vi.mocked(api)
+    .mockResolvedValueOnce({ versions: [version, previousVersion], stats: null, nextCursor: null })
+    .mockResolvedValueOnce({ version, files: [{ path, size: 3, textContent: true }] })
+    .mockResolvedValueOnce({ path, historical: "[]", comparison: "[1]", against: "__previous__", previousVersion })
+    .mockResolvedValueOnce({ path, historical: "[]", comparison: "[2]", against: "current", previousVersion: null });
+  await act(async () => root.render(createElement(HistoryDialog, {
+    open: true, project: { id: "p", permission: "read" } as Project, onOpenChange: vi.fn(), onBeforeMutation: async () => true
+  })));
+
+  const time = (snapshot: HistoryVersion) => formatCommitTime(snapshot.createdAt, i18n.resolvedLanguage);
+  const snapshotLabel = `${i18n.t("history.reasons.autosave")} · ${time(version)}`;
+  const headers = () => [...host.querySelectorAll(".history-git-diff .header")].map((line) => line.textContent?.trimEnd());
+  expect(headers()).toEqual([
+    `--- a/${path} (Draft (review) · ${time(previousVersion)})`,
+    `+++ b/${path} (${snapshotLabel})`
+  ]);
+  await act(async () => host.querySelectorAll<HTMLButtonElement>(".history-mode-toggle button")[1].click());
+  expect(headers()).toEqual([
+    `--- a/${path} (${snapshotLabel})`,
+    `+++ b/${path} (${i18n.t("history.currentVersion")})`
+  ]);
 });
 
 it.each([

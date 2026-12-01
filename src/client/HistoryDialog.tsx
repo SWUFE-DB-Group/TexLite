@@ -420,13 +420,12 @@ export function HistoryDialog({ open, project, onOpenChange, onBeforeMutation }:
     const title = formatVersionTitle(version, reasonLabel, i18n.resolvedLanguage);
     const author = snapshotAttribution(version, t);
     return (
-      <button className={`${version.id === selectedId ? "active" : ""}${grouped ? " history-grouped" : ""}`.trim() || undefined} key={version.id} onClick={() => setSelectedId(version.id)}>
-        <FileClock size={15} />
+      <button type="button" className={`${version.id === selectedId ? "active" : ""}${grouped ? " history-grouped" : ""}`.trim() || undefined} key={version.id} onClick={() => setSelectedId(version.id)}>
         <span>
-          <div className="history-item-heading">
+          <span className="history-item-heading">
             <strong title={title}>{title}</strong>
             <span className={`history-reason-badge reason-${version.reason}`}>{reasonLabel}</span>
-          </div>
+          </span>
           <small>{formatDateTime(version.createdAt, i18n.resolvedLanguage)}</small>
           <small><span className="history-author-name" data-tooltip={version.author?.username ? `@${version.author.username}` : undefined} data-texlite-tooltip-always>{author}</span> · {t("history.changedCount", { count: version.changedPaths.length })}</small>
         </span>
@@ -440,20 +439,18 @@ export function HistoryDialog({ open, project, onOpenChange, onBeforeMutation }:
 
   const diffResult = useMemo(() => {
     if (!comparison || !detail) return { diffText: "", additions: 0, deletions: 0, hasChanges: false };
+    const snapshotLabel = `${detail.version.label || t(`history.reasons.${detail.version.reason}`)} · ${commitTime}`;
     if (diffMode === "commit") {
       const oldText = comparison.comparison;
       const newText = comparison.historical;
       const oldLabel = previousVersion
-        ? `${previousVersion.label || t(`history.reasons.${previousVersion.reason}`)} (${formatCommitTime(previousVersion.createdAt, i18n.resolvedLanguage)})`
+        ? `${previousVersion.label || t(`history.reasons.${previousVersion.reason}`)} · ${formatCommitTime(previousVersion.createdAt, i18n.resolvedLanguage)}`
         : "/dev/null";
-      const newLabel = `${detail.version.label || t(`history.reasons.${detail.version.reason}`)} (${commitTime})`;
-      return generateUnifiedDiff(comparison.path, oldText, newText, oldLabel, newLabel);
+      return generateUnifiedDiff(comparison.path, oldText, newText, oldLabel, snapshotLabel);
     } else {
       const oldText = comparison.historical;
       const newText = comparison.comparison;
-      const oldLabel = `${detail.version.label || t(`history.reasons.${detail.version.reason}`)} (${commitTime})`;
-      const newLabel = t("history.currentVersion");
-      return generateUnifiedDiff(comparison.path, oldText, newText, oldLabel, newLabel);
+      return generateUnifiedDiff(comparison.path, oldText, newText, snapshotLabel, t("history.currentVersion"));
     }
   }, [comparison, detail, diffMode, previousVersion, commitTime, t, i18n.resolvedLanguage]);
 
@@ -510,7 +507,7 @@ export function HistoryDialog({ open, project, onOpenChange, onBeforeMutation }:
                     }
                     return next;
                   })}>
-                  {expanded ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+                  {expanded ? <ChevronDown size={15} aria-hidden /> : <ChevronRight size={15} aria-hidden />}
                   <span>
                     <strong>{t("history.autosaveRun", { count: item.versions.length })}</strong>
                     <small>{time(item.versions.at(-1)!)}–{time(item.versions[0])}</small>

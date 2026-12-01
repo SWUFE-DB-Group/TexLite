@@ -2561,17 +2561,16 @@ td button { margin-right: 8px; border: 1px solid var(--ui-border, #cdd2ce); back
 .history-stats progress { width: 100%; height: 6px; border: 0; border-radius: 999px; overflow: hidden; accent-color: var(--ui-accent, #34845a); }
 .history-stats.exceeded progress { accent-color: var(--ui-danger, #bd483e); }
 .history-stats .history-storage-warning { color: var(--ui-danger, #9d332b); }
-.history-timeline > button { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 7px; width: 100%; padding: 11px 12px; border: 0; border-bottom: 1px solid var(--ui-border, #e1e6e2); border-radius: 0; background: transparent; text-align: left; color: var(--ui-text, #34443a); flex-shrink: 0; }
+.history-timeline > button { display: grid; grid-template-columns: minmax(0, 1fr); width: 100%; padding: 10px 12px; border: 0; border-bottom: 1px solid var(--ui-border, #e1e6e2); border-radius: 0; background: transparent; text-align: left; color: var(--ui-text, #34443a); flex-shrink: 0; }
 .history-timeline > button:hover { background: var(--ui-hover, #eaf0ec); }
 .history-timeline > button.active { background: var(--ui-hover, #dfece4); box-shadow: inset 3px 0 #28734b; }
-.history-timeline > button span { min-width: 0; display: grid; gap: 2px; }
+.history-timeline > button > span { min-width: 0; display: grid; gap: 2px; }
 .history-timeline > button strong, .history-timeline > button small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .history-timeline > button small { color: var(--ui-muted, #68736b); font-size: 11px; }
-.history-timeline > button .history-author-name { display: inline; }
 .history-day { flex-shrink: 0; padding: 6px 12px 5px; border-bottom: 1px solid var(--ui-border, #e1e6e2); background: var(--ui-surface, #f5f7f5); color: var(--ui-muted, #68736b); font-size: 11px; font-weight: 650; }
-.history-timeline > button.history-autosave-run { padding-block: 8px; color: var(--ui-muted, #55685c); }
+.history-timeline > button.history-autosave-run { grid-template-columns: 15px minmax(0, 1fr); gap: 6px; padding-block: 8px; color: var(--ui-muted, #55685c); }
 .history-timeline > button.history-autosave-run strong { font-size: 11px; font-weight: 600; color: var(--ui-text, #34443a); }
-.history-timeline > button.history-grouped { padding-left: 24px; }
+.history-timeline > button.history-grouped { padding-inline-start: 33px; }
 .history-item-heading { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; }
 .history-item-heading strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--ui-text, #253329); flex: 1; min-width: 0; }
 .history-reason-badge { display: inline-flex; align-items: center; flex: none; padding: 1px 5px; border-radius: 4px; font-size: 11px; font-weight: 500; line-height: 1.4; white-space: nowrap; background: var(--ui-subtle, #edf2ee); color: var(--ui-muted, #55685c); }
