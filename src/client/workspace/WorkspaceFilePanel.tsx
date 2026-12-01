@@ -9,7 +9,7 @@ import type { WordCountMode, ProjectOutlineItem } from "./types";
 import type { SourceCursorStore } from "./sourceCursorStore";
 import { buildOutlineTree, visibleOutlineTreeItems } from "./outlineTree";
 import { FileTypeIcon } from "../fileIcons";
-import type { UploadFeedback } from "./useProjectFiles";
+import type { NewFileKind, UploadFeedback } from "./useProjectFiles";
 import { appPath } from "../basePath";
 import { WorkspaceMobileDrawer } from "./WorkspaceMobileDrawer";
 import { WorkspaceSidebarLayout } from "./WorkspaceSidebarLayout";
@@ -62,8 +62,7 @@ export interface WorkspaceFilePanelProps {
   setFileDialogError: (message: string) => void;
   setNewFolderName: (name: string) => void;
   setNewFolderOpen: (open: boolean) => void;
-  setNewFilePath: (path: string) => void;
-  setNewFileOpen: (open: boolean) => void;
+  openNewFile: (kind: NewFileKind) => void;
   tikzGalleryEnabled: boolean;
   setTikzGalleryOpen: (open: boolean) => void;
   setQuickOpen: (open: boolean) => void;
@@ -90,7 +89,7 @@ export function WorkspaceFilePanel({
   expandedFolders, fileDragActive, uploadingFiles, uploadFeedback, readOnly,
   editorFontSize, outline, sourceCursorStore, wordCountBusy, plainWordCount, canCountFull, hasSelection, uploadInput,
   setSelectedFolder, setExpandedFolders, setMoveEntry, setMoveName, setMoveDestination,
-  setDeleteEntry, setFileDialogError, setNewFolderName, setNewFolderOpen, setNewFilePath, setNewFileOpen, tikzGalleryEnabled, setTikzGalleryOpen,
+  setDeleteEntry, setFileDialogError, setNewFolderName, setNewFolderOpen, openNewFile, tikzGalleryEnabled, setTikzGalleryOpen,
   setQuickOpen, setFileDragActive, dismissUploadFeedback, setFilesCollapsed, uploadFiles, refreshFiles, upload, openFile, movePathToFolder, copyPath,
   onError, jumpToSource, syncSourceToPdf, onWordCount, onProjectSearch
 }: WorkspaceFilePanelProps) {
@@ -118,12 +117,12 @@ export function WorkspaceFilePanel({
           <span className="file-tools">
             {!readOnly && <>
               <button type="button" disabled={uploadingFiles} aria-label={t("editor.uploadAttachment")} title={t("editor.uploadTo", { folder: selectedFolder || t("editor.projectRoot") })} onClick={() => uploadInput.current?.click()}><Upload size={15} aria-hidden /></button>
-              <button type="button" aria-label={t("editor.newFile")} title={t("editor.newFile")} onClick={() => { setNewFilePath(selectedFolder ? `${selectedFolder}/` : ""); setNewFileOpen(true); }}><FilePlus2 size={15} aria-hidden /></button>
+              <button type="button" aria-label={t("editor.newFile")} title={t("editor.newFile")} onClick={() => openNewFile("text")}><FilePlus2 size={15} aria-hidden /></button>
               <input ref={uploadInput} type="file" multiple hidden onChange={(event) => void upload(event)} />
             </>}
             <button type="button" aria-label={t("viewLinks.refresh")} title={t("viewLinks.refresh")} onClick={refreshFiles}><RefreshCw size={14} aria-hidden /></button>
             <FileTreeActionsMenu onQuickOpen={() => setQuickOpen(true)} onProjectSearch={onProjectSearch} onNewFolder={readOnly ? undefined : () => { setNewFolderName(""); setNewFolderOpen(true); }} onTikzGallery={readOnly || !tikzGalleryEnabled ? undefined : () => setTikzGalleryOpen(true)}
-              onPrepareDrawio={prepareDiagram} onNewDrawio={readOnly ? undefined : () => { setFileDialogError(""); setNewFilePath(`${selectedFolder ?? "figures"}/diagram.drawio`); setNewFileOpen(true); }}
+              onPrepareDrawio={prepareDiagram} onNewDrawio={readOnly ? undefined : () => openNewFile("drawio")}
               showFileSizes={showFileSizes} onToggleFileSizes={() => setShowFileSizes((current) => !current)} />
           </span>
         </div>

@@ -38,7 +38,7 @@ function panelProps(readOnly: boolean): WorkspaceFilePanelProps {
     hasSelection: false, uploadInput: { current: null },
     setSelectedFolder: noop, setExpandedFolders: noop, setMoveEntry: noop, setMoveName: noop,
     setMoveDestination: noop, setDeleteEntry, setFileDialogError: noop, setNewFolderName: noop,
-    setNewFolderOpen: noop, setNewFilePath: noop, setNewFileOpen: noop, tikzGalleryEnabled: true, setTikzGalleryOpen: noop, setQuickOpen: noop,
+    setNewFolderOpen: noop, openNewFile: noop, tikzGalleryEnabled: true, setTikzGalleryOpen: noop, setQuickOpen: noop,
     setFileDragActive: noop, dismissUploadFeedback: noop, setFilesCollapsed: noop, onError: noop,
     uploadFiles: asyncNoop, refreshFiles: noop, upload: asyncNoop, openFile: noop, movePathToFolder: asyncNoop, copyPath,
     jumpToSource: noop, syncSourceToPdf: asyncNoop, onWordCount: noop
@@ -103,20 +103,20 @@ describe("file tree row actions", () => {
     expect(refresh).not.toHaveBeenCalled();
   });
 
-  it.each([null, "assets/diagrams"])("creates diagrams in the selected folder (%s), defaulting to figures/", async (selectedFolder) => {
+  it("opens the corresponding creation dialog from the text and diagram actions", async () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     await i18n.changeLanguage("en");
     const host = document.createElement("div"); document.body.append(host);
     const root = createRoot(host), props = panelProps(false);
-    props.selectedFolder = selectedFolder;
-    props.setNewFilePath = vi.fn(); props.setNewFileOpen = vi.fn();
+    props.openNewFile = vi.fn();
     cleanups.push(async () => { await act(async () => root.unmount()); host.remove(); });
     await act(async () => root.render(createElement(WorkspaceFilePanel, props)));
+    await act(async () => host.querySelector<HTMLButtonElement>(`[aria-label="${i18n.t("editor.newFile")}"]`)!.click());
+    expect(props.openNewFile).toHaveBeenLastCalledWith("text");
     await act(async () => host.querySelector<HTMLButtonElement>(".file-tools-more")!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })));
     const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent === i18n.t("drawio.new"))!;
     await act(async () => item.click());
-    expect(props.setNewFilePath).toHaveBeenCalledWith(`${selectedFolder ?? "figures"}/diagram.drawio`);
-    expect(props.setNewFileOpen).toHaveBeenCalledWith(true);
+    expect(props.openNewFile).toHaveBeenLastCalledWith("drawio");
   });
 
   it("prepares diagrams on pointer, keyboard or touch intent, but not when merely listing files", async () => {

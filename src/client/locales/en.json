@@ -419,6 +419,7 @@
     "previewEmptyTitle": "No PDF yet", "previewCompilingHint": "Your PDF will appear here when compilation finishes.",
     "orphaned": "Source deleted", "line": "Line {{line}}", "reopen": "Reopen", "resolve": "Resolve", "resolvedBy": "Resolved by <user>{{user}}</user>", "noComments": "No comments yet",
     "newFileDescription": "Directories are allowed, for example chapters/introduction.tex.", "filePath": "File path",
+    "newFileTypes": "Common file types", "newFileUseExtension": "Use {{extension}}",
     "commentDescription_one": "Selected {{count}} character", "commentDescription_other": "Selected {{count}} characters", "pointComment": "No text selected; the comment will be anchored at the cursor.",
     "commentContent": "Comment", "backToProjects": "Back to projects", "outputTabs": "Compile output",
     "log": "Log", "warnings": "Warnings", "errors": "Errors", "artifacts": "Artifacts", "clean": "Recovery", "noLog": "Compile to see the log.",

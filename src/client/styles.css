@@ -879,12 +879,12 @@ td button { margin-right: 8px; border: 1px solid var(--ui-border, #cdd2ce); back
 .file-entry-main span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .file-entry-main .file-type-icon { flex: none; box-sizing: border-box; width: 15px; height: 15px; padding: 1px; }
 .file-entry-main .file-type-icon-tex { padding: 0; }
-:is(.file-entry-main, .quick-open-results, .project-search-results, .editor-tab-icon) .file-type-icon { flex: none; color: var(--ui-accent, #28724e); }
+:is(.file-entry-main, .quick-open-results, .project-search-results, .editor-tab-icon, .new-file-types) .file-type-icon { flex: none; color: var(--ui-accent, #28724e); }
 :is(.file-entry-main, .quick-open-results, .project-search-results, .editor-tab-icon) .file-type-icon-image { color: var(--ui-purple, #7b55a5); }
-:is(.file-entry-main, .quick-open-results, .project-search-results, .editor-tab-icon) .file-type-icon-bib { color: var(--ui-info, #176b8f); }
+:is(.file-entry-main, .quick-open-results, .project-search-results, .editor-tab-icon, .new-file-types) .file-type-icon-bib { color: var(--ui-info, #176b8f); }
 :is(.file-entry-main, .quick-open-results, .project-search-results, .editor-tab-icon) .file-type-icon-latexmkrc { color: var(--ui-info, #656c8d); }
-:is(.file-entry-main, .quick-open-results, .project-search-results, .editor-tab-icon) .file-type-icon-markdown { color: var(--ui-info, #3d6da8); }
-:is(.file-entry-main, .quick-open-results, .project-search-results, .editor-tab-icon) .file-type-icon-text { color: var(--ui-muted, #69766f); }
+:is(.file-entry-main, .quick-open-results, .project-search-results, .editor-tab-icon, .new-file-types) .file-type-icon-markdown { color: var(--ui-info, #3d6da8); }
+:is(.file-entry-main, .quick-open-results, .project-search-results, .editor-tab-icon, .new-file-types) .file-type-icon-text { color: var(--ui-muted, #69766f); }
 :is(.file-entry-main, .quick-open-results, .project-search-results, .editor-tab-icon) .file-type-icon-code { color: var(--ui-accent, #28724e); }
 :is(.file-entry-main, .quick-open-results, .project-search-results, .editor-tab-icon) .file-type-icon-spreadsheet { color: var(--ui-accent, #3c815b); }
 :is(.file-entry-main, .quick-open-results, .project-search-results, .editor-tab-icon) .file-type-icon-archive { color: var(--ui-warning, #a8732c); }
@@ -1847,6 +1847,17 @@ td button { margin-right: 8px; border: 1px solid var(--ui-border, #cdd2ce); back
 .dialog-close:hover { background: var(--ui-hover, #e5ece7); color: var(--ui-text, #1f2b24); }
 .dialog-close:focus-visible { outline: 2px solid var(--ui-accent, #176b44); outline-offset: 2px; }
 .dialog-body { padding: 20px 22px; }
+.new-file-fields { display: grid; gap: 10px; }
+.new-file-types { display: flex; flex-wrap: wrap; gap: 6px; }
+.new-file-types button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: 44px; min-height: var(--ui-control-height); padding: 4px 8px; border: 1px solid var(--ui-border); border-radius: var(--ui-control-radius); background: var(--ui-surface); color: var(--ui-text); font-size: var(--ui-control-font-size); }
+.new-file-types button:hover { background: var(--ui-hover); }
+.new-file-types button[aria-pressed="true"] { background: var(--ui-accent-bg); border-color: var(--ui-accent-border); color: var(--ui-accent); }
+.new-file-types button:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 2px; }
+@media (pointer: coarse) { .new-file-types button { min-height: var(--ui-touch-target); } }
+@media (max-width: 420px) {
+  .new-file-types { gap: 5px; }
+  .new-file-types button { flex-direction: column; gap: 2px; padding-inline: 6px; }
+}
 .dialog-body .warning { display: flex; align-items: flex-start; gap: 8px; margin: 0; padding: 10px 11px; border: 1px solid var(--ui-warning-border, #e4cf91); border-radius: 7px; background: var(--ui-warning-bg, #fff8df); color: var(--ui-warning, #735a18); font-size: 11px; line-height: 1.5; }
 .dialog-body .warning svg { flex: none; margin-top: 1px; }
 .word-count-source { margin: 0 0 15px; color: var(--ui-muted, #68766d); font-size: 11px; }

@@ -1006,7 +1006,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
   const {
     files, setFiles, loadFiles,
     drawioPath, setDrawioPath,
-    newFileOpen, setNewFileOpen, newFilePath, setNewFilePath,
+    newFileKind, openNewFile, closeNewFile, newFilePath, setNewFilePath,
     resourcePreview, setResourcePreview, resourcePreviewLoading, setResourcePreviewLoading,
     newFolderOpen, setNewFolderOpen, newFolderName, setNewFolderName,
     fileDialogError, setFileDialogError,
@@ -1730,7 +1730,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
         setMoveEntry={setMoveEntry} setMoveName={setMoveName} setMoveDestination={setMoveDestination}
         setDeleteEntry={setDeleteEntry} setFileDialogError={setFileDialogError}
         setNewFolderName={setNewFolderName} setNewFolderOpen={setNewFolderOpen}
-        setNewFilePath={setNewFilePath} setNewFileOpen={setNewFileOpen}
+        openNewFile={openNewFile}
         setQuickOpen={(open) => { if (open) openQuickOpenInMode("files"); else setQuickOpen(false); }}
         onProjectSearch={() => setProjectSearchOpen(true)}
         setFileDragActive={setFileDragActive} dismissUploadFeedback={dismissUploadFeedback} setFilesCollapsed={setFilesCollapsed}
@@ -1838,7 +1838,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
       setResourcePreview={setResourcePreview} setResourcePreviewLoading={setResourcePreviewLoading}
       uploadConflict={uploadConflict} setUploadConflict={setUploadConflict} dismissUploadFeedback={dismissUploadFeedback} uploadFiles={uploadFiles}
       cleanMode={cleanMode} setCleanMode={setCleanMode} cleanCompile={cleanCompile}
-      newFileOpen={newFileOpen} setNewFileOpen={setNewFileOpen} newFilePath={newFilePath}
+      newFileKind={newFileKind} closeNewFile={closeNewFile} newFilePath={newFilePath}
       setNewFilePath={setNewFilePath} newFolderOpen={newFolderOpen} setNewFolderOpen={setNewFolderOpen}
       newFolderName={newFolderName} setNewFolderName={setNewFolderName} selectedFolder={selectedFolder}
       fileDialogError={fileDialogError} setFileDialogError={setFileDialogError}

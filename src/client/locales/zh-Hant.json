@@ -974,6 +974,8 @@
     "resolvedBy": "由 <user>{{user}}</user> 標示為已解決",
     "noComments": "尚無批註",
     "newFileDescription": "可以包含目錄，例如 chapters/introduction.tex。",
+    "newFileTypes": "常用檔案類型",
+    "newFileUseExtension": "使用 {{extension}} 副檔名",
     "filePath": "檔案路徑",
     "commentDescription_one": "已選擇 {{count}} 個字元",
     "commentDescription_other": "已選擇 {{count}} 個字元",

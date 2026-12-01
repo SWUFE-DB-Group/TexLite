@@ -79,13 +79,15 @@ interface UseProjectFilesOptions {
   onActiveMainFile: (updater: string | ((current: string) => string)) => void;
 }
 
+export type NewFileKind = "text" | "drawio";
+
 export function useProjectFiles({
   projectId, site, activeFile, dirty, save, onError, onProject, onActiveFile, onActiveMainFile, beforeOpenFile, getDrawioLockToken, onDrawioOpen,
   onPathMoved, onPathDeleted
 }: UseProjectFilesOptions) {
   const { t } = useTranslation();
   const [files, setFiles] = useState<FileEntry[]>([]);
-  const [newFileOpen, setNewFileOpen] = useState(false);
+  const [newFileKind, setNewFileKind] = useState<NewFileKind | null>(null);
   const [newFilePath, setNewFilePath] = useState("");
   const [drawioPath, setDrawioPath] = useState<string | null>(null);
   const [resourcePreview, setResourcePreview] = useState<ResourcePreview | null>(null);
@@ -143,12 +145,23 @@ export function useProjectFiles({
     setExpandedFolders((current) => new Set([...current, ...parentFolders(path)]));
   };
 
+  const openNewFile = (kind: NewFileKind) => {
+    setFileDialogError("");
+    setNewFilePath(kind === "drawio" ? `${selectedFolder ?? "figures"}/diagram.drawio` : selectedFolder ? `${selectedFolder}/` : "");
+    setNewFileKind(kind);
+  };
+
+  const closeNewFile = () => {
+    setNewFileKind(null);
+    setFileDialogError("");
+  };
+
   const createFile = async () => {
     if (!newFilePath.trim() || newFilePath.trim().endsWith("/")) return;
     setFileDialogError("");
     try {
       await addFile(newFilePath, isDrawioFile(newFilePath) ? EMPTY_DRAWIO : "");
-      setNewFileOpen(false);
+      closeNewFile();
       setNewFilePath("");
     } catch (error) { setFileDialogError(errorMessage(error)); }
   };
@@ -492,7 +505,7 @@ export function useProjectFiles({
   return {
     files, setFiles, loadFiles,
     drawioPath, setDrawioPath,
-    newFileOpen, setNewFileOpen, newFilePath, setNewFilePath,
+    newFileKind, openNewFile, closeNewFile, newFilePath, setNewFilePath,
     resourcePreview, setResourcePreview, resourcePreviewLoading, setResourcePreviewLoading,
     newFolderOpen, setNewFolderOpen, newFolderName, setNewFolderName,
     fileDialogError, setFileDialogError,

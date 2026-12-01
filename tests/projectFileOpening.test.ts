@@ -5,10 +5,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, ApiError } from "../src/client/api";
 import type { FileEntry, SiteConfig } from "../src/client/types";
 import { useProjectFiles } from "../src/client/workspace/useProjectFiles";
+import { NewFileDialog } from "../src/client/workspace/NewFileDialog";
 import { createSourceCursorMemory, type SourceCursorMemory } from "../src/client/workspace/sourceCursorMemory";
 import { prepareDrawioEditor } from "../src/client/workspace/drawioLoader";
-import { DRAWIO_LOCK_HEADER } from "../src/shared/drawio";
-import "../src/client/i18n";
+import { DRAWIO_LOCK_HEADER, EMPTY_DRAWIO } from "../src/shared/drawio";
+import i18n from "../src/client/i18n";
 
 vi.mock("../src/client/api", async (original) => ({ ...await original<typeof import("../src/client/api")>(), api: vi.fn() }));
 vi.mock("../src/client/workspace/drawioLoader", () => ({ prepareDrawioEditor: vi.fn() }));
@@ -31,7 +32,10 @@ function Harness() {
   files = useProjectFiles({ projectId: "project", site, activeFile, dirty: false, save: async () => true,
     onPathMoved: cursorMemory.move, onPathDeleted: cursorMemory.remove,
     onError, onProject: vi.fn(), beforeOpenFile, getDrawioLockToken, onDrawioOpen, onActiveFile: (value) => { onActiveFile(value); setActiveFile(value); }, onActiveMainFile: vi.fn() });
-  return null;
+  return files.newFileKind ? createElement(NewFileDialog, {
+    kind: files.newFileKind, path: files.newFilePath, error: files.fileDialogError,
+    onPathChange: files.setNewFilePath, onClose: files.closeNewFile, onCreate: files.createFile
+  }) : null;
 }
 
 beforeEach(async () => {
@@ -48,6 +52,59 @@ afterEach(async () => {
   if (!unmounted) await act(async () => root.unmount());
   cursorMemory.flush();
   host.remove(); vi.unstubAllGlobals();
+});
+
+describe("creating project files", () => {
+  it("applies a suggested suffix to the current name and submits a manually edited path", async () => {
+    await i18n.changeLanguage("en");
+    await act(async () => files.setSelectedFolder("chapters.v2"));
+    await act(async () => files.openNewFile("text"));
+    const input = document.querySelector<HTMLInputElement>(".new-file-fields input")!;
+    const buttons = [...document.querySelectorAll<HTMLButtonElement>(".new-file-types button")];
+    expect(buttons.map((button) => button.textContent)).toEqual([".tex", ".md", ".bib", ".json", ".txt"]);
+    expect(input.value).toBe("chapters.v2/");
+    await act(async () => buttons[0].click());
+    expect(input.value).toBe("chapters.v2/file.tex");
+    expect(document.activeElement).toBe(input);
+    expect(input.value.slice(input.selectionStart!, input.selectionEnd!)).toBe("file");
+    expect(buttons[0].getAttribute("aria-pressed")).toBe("true");
+    await act(async () => buttons[3].click());
+    expect(input.value).toBe("chapters.v2/file.json");
+    expect(input.value.slice(input.selectionStart!, input.selectionEnd!)).toBe("file");
+
+    async function edit(path: string) {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, path);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    }
+    await edit("chapters.v2/methods.final.tex");
+    await act(async () => buttons[2].click());
+    expect(input.value).toBe("chapters.v2/methods.final.bib");
+    expect(buttons[2].getAttribute("aria-pressed")).toBe("true");
+    await edit("chapters.v2/methods.final.sty");
+    expect(document.querySelector('.new-file-types [aria-pressed="true"]')).toBeNull();
+
+    vi.mocked(api).mockResolvedValueOnce({}).mockResolvedValueOnce({ files: [] });
+    await act(async () => document.querySelector<HTMLButtonElement>(".dialog-footer .primary")!.click());
+    expect(api).toHaveBeenCalledWith("/api/projects/project/file", {
+      method: "POST", body: JSON.stringify({ path: "chapters.v2/methods.final.sty", content: "" })
+    });
+    expect(files.newFileKind).toBeNull();
+  });
+
+  it.each([null, "assets/diagrams"])("creates a diagram in %s (defaulting to figures/) without text presets", async (folder) => {
+    await act(async () => files.setSelectedFolder(folder));
+    await act(async () => files.openNewFile("drawio"));
+    const path = `${folder ?? "figures"}/diagram.drawio`;
+    expect(document.querySelector<HTMLInputElement>(".new-file-fields input")?.value).toBe(path);
+    expect(document.querySelector(".new-file-types")).toBeNull();
+    vi.mocked(api).mockResolvedValueOnce({}).mockResolvedValueOnce({ files: [] });
+    await act(async () => document.querySelector<HTMLButtonElement>(".dialog-footer .primary")!.click());
+    expect(api).toHaveBeenCalledWith("/api/projects/project/file", {
+      method: "POST", body: JSON.stringify({ path, content: EMPTY_DRAWIO })
+    });
+  });
 });
 
 describe("opening suffix-classified project files", () => {

@@ -8,7 +8,7 @@ import type { CitationLibraryEntry } from "../types";
 import type { FileEntry, Project, User } from "../types";
 import type { SourceSelection } from "./useProjectComments";
 import type { PermissionDowngradeNotice } from "./useProjectCollaboration";
-import { MAX_DIRECT_RESOURCE_PREVIEW_BYTES, type PendingUpload, type ResourcePreview } from "./useProjectFiles";
+import { MAX_DIRECT_RESOURCE_PREVIEW_BYTES, type NewFileKind, type PendingUpload, type ResourcePreview } from "./useProjectFiles";
 import type { CompileCleanMode } from "./useProjectCompilation";
 import { ShareDialog } from "./Comments";
 import { CommentComposerDialog } from "./CommentComposerDialog";
@@ -16,6 +16,7 @@ import type { SuggestionDraft } from "../../shared/comments";
 import { LazyModal } from "../LazyLoadBoundary";
 import type { SelectionHistoryTarget } from "../SelectionHistoryDialog";
 import type { QuickOpenCommand, QuickOpenMode } from "../QuickOpenDialog";
+import { NewFileDialog } from "./NewFileDialog";
 
 const CitationLibraryDialog = lazy(() => import("../CitationLibraryDialog").then((module) => ({ default: module.CitationLibraryDialog })));
 const GitDialog = lazy(() => import("../GitDialog").then((module) => ({ default: module.GitDialog })));
@@ -55,8 +56,8 @@ export interface WorkspaceDialogsProps {
   cleanMode: CompileCleanMode | null;
   setCleanMode: (mode: CompileCleanMode | null) => void;
   cleanCompile: (mode: CompileCleanMode) => Promise<void>;
-  newFileOpen: boolean;
-  setNewFileOpen: (open: boolean) => void;
+  newFileKind: NewFileKind | null;
+  closeNewFile: () => void;
   newFilePath: string;
   setNewFilePath: (path: string) => void;
   newFolderOpen: boolean;
@@ -125,8 +126,8 @@ export function WorkspaceDialogs({
   commentSuggestion, setCommentSuggestion,
   user, project, projectId, activeFile, content, maxCitationBibtexBytes, files, directoryEntries, readOnly,
   resourcePreview, resourcePreviewLoading, setResourcePreview, setResourcePreviewLoading,
-  uploadConflict, setUploadConflict, dismissUploadFeedback, uploadFiles, cleanMode, setCleanMode, cleanCompile, tikzGalleryOpen, setTikzGalleryOpen, tikzGalleryFolder, addFile, newFileOpen,
-  setNewFileOpen, newFilePath, setNewFilePath, newFolderOpen, setNewFolderOpen, newFolderName,
+  uploadConflict, setUploadConflict, dismissUploadFeedback, uploadFiles, cleanMode, setCleanMode, cleanCompile, tikzGalleryOpen, setTikzGalleryOpen, tikzGalleryFolder, addFile, newFileKind,
+  closeNewFile, newFilePath, setNewFilePath, newFolderOpen, setNewFolderOpen, newFolderName,
   setNewFolderName, selectedFolder, fileDialogError, setFileDialogError, createFile, createFolder, moveEntry,
   setMoveEntry, moveName, setMoveName, moveDestination, setMoveDestination, movePath, deleteEntry,
   setDeleteEntry, deleteActiveSessions, deletingPath, deletingOpenDrawio, removePath, commentOpen, closeComment, commentSelection, commentText,
@@ -155,7 +156,8 @@ export function WorkspaceDialogs({
     </Modal>
     <ConfirmDialog open={Boolean(uploadConflict)} title={t("editor.uploadOverwriteTitle")} description={t("editor.uploadOverwriteDescription", { count: uploadConflict?.collisions.length ?? 0, files: uploadConflict?.collisions.join(", ") ?? "" })} confirmLabel={t("editor.uploadOverwrite")} danger onCancel={() => { setUploadConflict(null); dismissUploadFeedback(); }} onConfirm={() => { const pending = uploadConflict; setUploadConflict(null); if (pending) void uploadFiles(pending.files, new Set(pending.collisions), pending.directory); }} />
     <ConfirmDialog open={Boolean(cleanMode)} title={cleanMode === "cache" ? t("editor.cleanCacheConfirmTitle") : t("editor.cleanArtifactsConfirmTitle")} description={cleanMode === "cache" ? t("editor.cleanCacheConfirmDescription") : t("editor.cleanArtifactsConfirmDescription")} confirmLabel={t("editor.cleanConfirm")} danger={cleanMode === "artifacts"} onCancel={() => setCleanMode(null)} onConfirm={() => { const mode = cleanMode; setCleanMode(null); if (mode) void cleanCompile(mode); }} />
-    <Modal open={newFileOpen} title={t("editor.newFile")} description={t("editor.newFileDescription")} onOpenChange={(open) => { setNewFileOpen(open); if (!open) setFileDialogError(""); }} footer={<><button onClick={() => setNewFileOpen(false)}>{t("common.cancel")}</button><button className="primary" onClick={() => void createFile()}>{t("common.create")}</button></>}><>{fileDialogError && <p className="error dialog-error">{fileDialogError}</p>}<label className="form-field">{t("editor.filePath")}<input autoFocus value={newFilePath} onChange={(event) => setNewFilePath(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); void createFile(); } }} /></label></></Modal>
+    {newFileKind && <NewFileDialog kind={newFileKind} path={newFilePath} error={fileDialogError} onPathChange={setNewFilePath}
+      onClose={closeNewFile} onCreate={createFile} />}
     <Modal open={newFolderOpen} title={t("editor.newFolder")} description={<Trans i18nKey="editor.folderDestination" values={{ folder: selectedFolder || t("editor.projectRoot") }} components={{ path: <strong className="folder-destination-path" /> }} />} onOpenChange={(open) => { setNewFolderOpen(open); if (!open) setFileDialogError(""); }} footer={<><button onClick={() => setNewFolderOpen(false)}>{t("common.cancel")}</button><button className="primary" onClick={() => void createFolder()}>{t("common.create")}</button></>}><>{fileDialogError && <p className="error dialog-error">{fileDialogError}</p>}<label className="form-field">{t("editor.folderName")}<input autoFocus value={newFolderName} onChange={(event) => setNewFolderName(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") void createFolder(); }} /></label></></Modal>
     <Modal open={Boolean(moveEntry)} title={t("editor.moveTitle", { name: moveEntry?.path.split("/").at(-1) ?? "" })} description={t("editor.moveDescription")} onOpenChange={(open) => { if (!open) { setMoveEntry(null); setMoveName(""); setFileDialogError(""); } }} footer={<><button onClick={() => setMoveEntry(null)}>{t("common.cancel")}</button><button className="primary" disabled={!moveName.trim()} onClick={() => void movePath()}>{t("editor.moveApply")}</button></>}><>{fileDialogError && <p className="error dialog-error">{fileDialogError}</p>}<label className="form-field">{t("editor.pathName")}<input autoFocus value={moveName} onChange={(event) => setMoveName(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") void movePath(); }} /></label><label className="form-field">{t("editor.destinationFolder")}<select value={moveDestination} onChange={(event) => setMoveDestination(event.target.value)}><option value="">{t("editor.projectRoot")}</option>{directoryEntries.filter((directory) => moveEntry?.type !== "directory" || (directory.path !== moveEntry.path && !directory.path.startsWith(`${moveEntry.path}/`))).map((directory) => <option value={directory.path} key={directory.path}>{directory.path}</option>)}</select></label></></Modal>
     <ConfirmDialog open={Boolean(deleteEntry)} title={t("editor.deletePathTitle", { name: deleteEntry?.path.split("/").at(-1) ?? "" })}
