@@ -1832,8 +1832,7 @@ td button { margin-right: 8px; border: 1px solid var(--ui-border, #cdd2ce); back
 
 .dialog-overlay { position: fixed; z-index: 100; inset: 0; background: rgb(16 27 21 / .22); animation: fade-in var(--motion-base, 160ms) ease-out; }
 .dialog-content { position: fixed; z-index: 101; top: 50%; left: 50%; width: min(460px, calc(100vw - 32px)); max-height: min(760px, calc(100vh - 40px)); overflow: auto; transform: translate(-50%, -50%); background: var(--ui-raised, white); border: 1px solid var(--ui-border-subtle, #e5eae6); border-radius: 12px; box-shadow: var(--ui-shadow-lg, 0 25px 80px #0004); animation: dialog-in 180ms var(--motion-ease-out, ease-out); }
-.dialog-content.dialog-draggable { transform: translate(calc(-50% + var(--dialog-drag-x, 0px)), calc(-50% + var(--dialog-drag-y, 0px))); }
-.dialog-content.dialog-draggable[data-dragging="true"] { animation: none; }
+.dialog-content.dialog-draggable { transform: translate(calc(-50% + var(--dialog-drag-x, 0px)), calc(-50% + var(--dialog-drag-y, 0px))); animation-name: fade-in; }
 .dialog-wide { width: min(660px, calc(100vw - 32px)); }
 .dialog-extra-wide { width: min(900px, calc(100vw - 32px)); }
 .dialog-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 20px 22px 14px; border-bottom: 1px solid var(--ui-border, #e5e8e5); }
