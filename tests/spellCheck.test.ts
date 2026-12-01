@@ -60,6 +60,18 @@ class DelayedHarperService extends HarperService {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("Harper writing checks", () => {
+  it("keeps different messages on the same range and merges suggestions for the same diagnostic", async () => {
+    const source = "That short phrase needs revising.";
+    const first = { ...rawLint(source, "short phrase", "Grammar", ["phrase"]), message: "Simplify the phrase." };
+    const second = { ...first, kind: "Usage", message: "Clarify the intended word.", suggestions: ["word"] };
+    const duplicate = { ...first, kind: "Usage", suggestions: ["phrase", "expression"] };
+    const issues = await mapLatexLints(source, [], [first, second, duplicate]);
+    expect(issues.map(({ kind, message, suggestions }) => ({ kind, message, suggestions }))).toEqual([
+      { kind: "grammar", message: first.message, suggestions: ["phrase", "expression"] },
+      { kind: "grammar", message: second.message, suggestions: ["word"] }
+    ]);
+  });
+
   it("reports command availability using the cached probe without running a writing check", async () => {
     const harper = new DelayedHarperService();
     try {

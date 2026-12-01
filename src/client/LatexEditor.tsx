@@ -89,7 +89,7 @@ interface Props {
 }
 
 interface SpellSuggestionMenu {
-  issue: SpellCheckIssue;
+  issues: SpellCheckIssue[];
   anchor: WritingSuggestionAnchor;
 }
 
@@ -283,7 +283,8 @@ export function LatexEditor({
         ...(isBibtexFile ? [] : [bracketMatching(), ...(isLatexFile ? [Prec.high(EditorView.inputHandler.of(latexAutoPairInput)), latexSkippedBracePair] : [])]),
         closeBrackets(), indentOnInput(), sourceCommentDecorations({
           label: t("editor.openSourceComment"), onOpen: (id, toggle) => onCommentClickRef.current(id, toggle)
-        }), spellCheckIssueMarks, activeSpellCheckIssueMarks, agentChangeMarks,
+        }), spellCheckIssueMarks.init((state) => buildSpellCheckIssueDecorations(spellCheckIssuesRef.current, state.doc.length)),
+        activeSpellCheckIssueMarks, agentChangeMarks,
         referenceNavigation.current.of(isLatexFile ? referenceNavigationSettings.of(referenceNavigationOptions(t, preferences.citationHover)) : []),
         ...(isLatexFile ? [latexReferenceMarks, latexReferenceHover] : []),
         citationHover.current.of(preferences.citationHover && isLatexFile ? latexCitationHover({
@@ -322,15 +323,15 @@ export function LatexEditor({
             if (!element) return false;
             const from = Number(element.dataset.spellFrom);
             const to = Number(element.dataset.spellTo);
-            const issue = spellCheckIssuesRef.current.find((candidate) => candidate.from === from && candidate.to === to);
-            if (!issue) return false;
+            const issues = spellCheckIssuesRef.current.filter((candidate) => candidate.from === from && candidate.to === to);
+            if (!issues.length) return false;
             event.preventDefault();
             // Use the clicked visual line, including wrapped diagnostic spans,
             // rather than a guessed menu size or the mouse's vertical position.
             const clicked = editor.posAtCoords({ x: event.clientX, y: event.clientY });
-            const position = Math.max(issue.from, Math.min(clicked ?? issue.from, issue.to));
+            const position = Math.max(from, Math.min(clicked ?? from, to));
             const rect = editor.coordsAtPos(position) ?? element.getBoundingClientRect();
-            setSpellSuggestionMenu({ issue, anchor: { left: rect.left, top: rect.top, bottom: rect.bottom } });
+            setSpellSuggestionMenu({ issues, anchor: { left: rect.left, top: rect.top, bottom: rect.bottom } });
             return true;
           },
           blur(_event, editor) {
@@ -478,9 +479,7 @@ export function LatexEditor({
   useEffect(() => {
     const editor = view.current;
     if (!editor) return;
-    const currentSource = editor.state.doc.toString();
-    const validIssues = spellCheckIssues.filter((issue) => issue.from >= 0 && issue.to <= currentSource.length && issue.to > issue.from);
-    editor.dispatch({ effects: [setSpellCheckIssues.of(validIssues), setActiveSpellCheckIssue.of(null)] });
+    editor.dispatch({ effects: setSpellCheckIssues.of(spellCheckIssues) });
   }, [spellCheckIssues]);
 
   useEffect(() => {
@@ -637,7 +636,12 @@ export function LatexEditor({
 
   useEffect(() => {
     const editor = view.current;
-    if (!editor || !spellCheckJump || !cursorSourceReady) return;
+    if (!editor) return;
+    if (!spellCheckJump) {
+      editor.dispatch({ effects: setActiveSpellCheckIssue.of(null) });
+      return;
+    }
+    if (!cursorSourceReady) return;
     pendingViewportRestore.current = null;
     const from = Math.max(0, Math.min(spellCheckJump.from, editor.state.doc.length));
     const to = Math.max(from, Math.min(spellCheckJump.to, editor.state.doc.length));
@@ -680,8 +684,8 @@ export function LatexEditor({
     {languageLoadFailed && <div className="editor-language-notice" role="status">
       <span>{t("editor.languageLoadFailed")}</span><button type="button" onClick={() => setLanguageRetry((attempt) => attempt + 1)}>{t("common.retry")}</button>
     </div>}
-    {spellSuggestionMenu && <SpellSuggestionsMenu issue={spellSuggestionMenu.issue} anchor={spellSuggestionMenu.anchor} readOnly={readOnly}
-      onReplace={(replacement) => { onSpellCheckReplaceRef.current(spellSuggestionMenu.issue, replacement); setSpellSuggestionMenu(null); }} />}
+    {spellSuggestionMenu && <SpellSuggestionsMenu issues={spellSuggestionMenu.issues} anchor={spellSuggestionMenu.anchor} readOnly={readOnly}
+      onReplace={(issue, replacement) => { onSpellCheckReplaceRef.current(issue, replacement); setSpellSuggestionMenu(null); }} />}
     {preferences.vimMode && <div className="vim-editor-status" role="status" aria-live="polite">
       <span>{vimLoadState === "working" ? `--${vimStatus || "NORMAL"}--` : t(vimLoadState === "error" ? "editor.vimLoadFailed" : "editor.vimLoading")}</span>
       {vimLoadState === "error" && <button type="button" onClick={() => setVimRetry((attempt) => attempt + 1)}>{t("common.retry")}</button>}
@@ -759,10 +763,7 @@ function referenceNavigationOptions(t: TFunction, citationHover = false): Refere
 }
 
 function buildSpellCheckIssueDecorations(issues: SpellCheckIssue[], documentLength: number): DecorationSet {
-  const ranges = issues
-    .map((issue) => ({ from: Math.max(0, Math.min(documentLength, issue.from)), to: Math.max(0, Math.min(documentLength, issue.to)), word: issue.word, kind: issue.kind, message: issue.message }))
-    .filter((issue) => issue.to > issue.from)
-    .sort((left, right) => left.from - right.from || left.to - right.to);
+  const ranges = issues.filter((issue) => issue.from >= 0 && issue.to <= documentLength && issue.to > issue.from);
   return Decoration.set(ranges.map((issue) => Decoration.mark({
     class: issue.kind === "spelling" ? "cm-spell-error" : issue.kind === "latex" ? "cm-latex-writing-issue" : "cm-grammar-warning",
     attributes: {

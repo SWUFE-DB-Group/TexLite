@@ -1085,6 +1085,8 @@ td button { margin-right: 8px; border: 1px solid var(--ui-border, #cdd2ce); back
 .spell-suggestions-menu { position: fixed; z-index: 1200; display: flex; width: max-content; min-width: min(190px, calc(100vw - 16px)); max-width: min(250px, calc(100vw - 16px)); max-height: calc(100vh - 16px); overflow-y: auto; overflow-wrap: anywhere; flex-direction: column; gap: 3px; padding: 7px; border: 1px solid var(--tl-tooltip-border); border-radius: 7px; background: var(--tl-tooltip-bg); box-shadow: 0 10px 28px var(--tl-tooltip-shadow); color: var(--tl-tooltip-fg); font-size: 12px; }
 .spell-suggestions-menu > * { flex-shrink: 0; }
 .spell-suggestions-title { padding: 3px 6px 5px; color: var(--tl-tooltip-muted); font-size: 11px; font-weight: 700; letter-spacing: .02em; text-transform: uppercase; }
+.spell-suggestions-group { display: flex; flex-direction: column; gap: 3px; }
+.spell-suggestions-group + .spell-suggestions-group { margin-top: 3px; padding-top: 3px; border-top: 1px solid var(--tl-tooltip-separator); }
 .spell-suggestions-message { padding: 3px 6px 6px; border-bottom: 1px solid var(--tl-tooltip-separator); color: var(--tl-tooltip-detail); font-size: 11px; line-height: 1.4; }
 .spell-suggestions-menu button { min-height: 29px; border: 1px solid transparent; border-radius: 5px; padding: 4px 8px; background: transparent; color: var(--tl-tooltip-action); font: inherit; text-align: left; cursor: pointer; }
 .spell-suggestions-menu button:hover:not(:disabled), .spell-suggestions-menu button:focus-visible:not(:disabled) { border-color: var(--tl-tooltip-hover-border); background: var(--tl-tooltip-hover-bg); outline: none; }
@@ -1712,12 +1714,16 @@ td button { margin-right: 8px; border: 1px solid var(--ui-border, #cdd2ce); back
 }
 .spell-check-result { display: inline-flex; align-items: center; gap: 6px; color: var(--ui-muted, #66716a); font-size: 11px; }
 .spell-check-result.has-issues { color: var(--ui-danger, #a3342c); font-weight: 650; }
-.settings .editor-preference .spell-check-result { margin: 4px 9px 0; flex-wrap: wrap; }
+.writing-check-overview { display: flex; flex-direction: column; gap: 4px; margin: 4px 9px 0; }
+.writing-check-overview .spell-check-result { flex-wrap: wrap; }
+.writing-check-detail { color: var(--ui-muted, #66716a); font-size: 11px; overflow-wrap: anywhere; }
+.writing-check-detail.failed { color: var(--ui-warning, #805a24); }
 .spell-check-controls { display: inline-flex; align-items: center; gap: 2px; margin-left: 3px; color: var(--ui-danger, #6f4a45); font-weight: 500; }
 .spell-check-controls button { width: 24px; height: 24px; display: inline-grid; place-items: center; border: 1px solid var(--ui-danger-border, #d7b8b4); border-radius: 4px; padding: 0; background: var(--ui-surface, #fff8f7); color: var(--ui-danger, #8e4a42); }
 .spell-check-controls button:hover:not(:disabled) { border-color: var(--ui-danger-border, #b98279); background: var(--ui-hover, #fce9e6); }
 .spell-check-controls button:disabled { cursor: not-allowed; opacity: .35; }
 .spell-check-position { min-width: 34px; text-align: center; color: var(--ui-danger, #825850); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.spell-check-controls button.spell-check-position { width: auto; padding-inline: 4px; }
 .password-generator { display: flex; align-items: stretch; gap: 7px; }
 .password-generator input { min-width: 0; flex: 1; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
 .password-generator button { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 5px; padding: 0 10px; border: 1px solid var(--ui-border, #c9d0ca); border-radius: 6px; background: var(--ui-surface, #f6f8f6); color: var(--ui-accent, #31523e); font-size: 11px; white-space: nowrap; }

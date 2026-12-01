@@ -69,6 +69,50 @@ const pressUndoKey = (redo = false) => act(async () => {
   }));
 });
 
+describe("workspace writing diagnostics", () => {
+  it("preserves existing marks and right-click suggestions when changing the editor language", async () => {
+    const language = i18n.language;
+    const issue = { from: 9, to: 15, word: "source", kind: "grammar" as const, message: "Use a clearer word.", suggestions: ["text"] };
+    const onSpellCheckReplace = vi.fn();
+    const options = { spellCheckIssues: [issue], onSpellCheckReplace };
+    try {
+      await act(async () => { await i18n.changeLanguage("en"); });
+      await render(false, options);
+      await act(async () => vi.dynamicImportSettled());
+      const original = view();
+      expect(original.contentDOM.querySelector("[data-spell-error]")?.textContent).toBe(issue.word);
+
+      await act(async () => { await i18n.changeLanguage("zh"); });
+      const rebuilt = view();
+      expect(rebuilt).not.toBe(original);
+      const mark = rebuilt.contentDOM.querySelector<HTMLElement>("[data-spell-error]")!;
+      expect(mark?.textContent).toBe(issue.word);
+      vi.spyOn(rebuilt, "posAtCoords").mockReturnValue(issue.from);
+      const click = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+      await act(async () => { mark.dispatchEvent(click); });
+      expect(click.defaultPrevented).toBe(true);
+      const menu = document.querySelector(".spell-suggestions-menu")!;
+      expect(menu.textContent).toContain(issue.message);
+      await act(async () => menu.querySelector<HTMLButtonElement>("button")!.click());
+      expect(onSpellCheckReplace).toHaveBeenCalledWith(issue, "text");
+    } finally {
+      await act(async () => { await i18n.changeLanguage(language); });
+    }
+  });
+
+  it("jumps back to the same issue after the caret moves elsewhere", async () => {
+    const range = { from: 9, to: 15 };
+    await render(false, { spellCheckJump: { ...range, nonce: 1 } });
+    await act(async () => vi.dynamicImportSettled());
+    const editor = view();
+    expect(editor.state.selection.main.head).toBe(range.from);
+    await act(async () => editor.dispatch({ selection: { anchor: 2 } }));
+    expect(editor.state.selection.main.head).toBe(2);
+    await render(false, { spellCheckJump: { ...range, nonce: 2 } });
+    expect(editor.state.selection.main.head).toBe(range.from);
+  });
+});
+
 describe("workspace collaboration undo", () => {
   it("undoes and redoes local edits after the initial sync without undoing another author's changes", async () => {
     await render(true);

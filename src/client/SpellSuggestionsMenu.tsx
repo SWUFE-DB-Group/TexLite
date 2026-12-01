@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import type { SpellCheckIssue } from "./spellCheck";
+import { writingIssueKey } from "./writingIssues";
 
 export interface WritingSuggestionAnchor {
   left: number;
@@ -28,11 +29,11 @@ export function writingSuggestionPosition(
   };
 }
 
-export function SpellSuggestionsMenu({ issue, anchor, readOnly, onReplace }: {
-  issue: SpellCheckIssue;
+export function SpellSuggestionsMenu({ issues, anchor, readOnly, onReplace }: {
+  issues: SpellCheckIssue[];
   anchor: WritingSuggestionAnchor;
   readOnly: boolean;
-  onReplace: (replacement: string) => void;
+  onReplace: (issue: SpellCheckIssue, replacement: string) => void;
 }) {
   const { t } = useTranslation();
   const element = useRef<HTMLDivElement>(null);
@@ -41,7 +42,7 @@ export function SpellSuggestionsMenu({ issue, anchor, readOnly, onReplace }: {
     if (!element.current) return;
     const measured = element.current.getBoundingClientRect();
     setPosition(writingSuggestionPosition(anchor, measured, { width: window.innerWidth, height: window.innerHeight }));
-  }, [anchor, issue, readOnly, t]);
+  }, [anchor, issues, readOnly, t]);
 
   // Keep viewport coordinates independent of editor panel clipping/transforms.
   return createPortal(<div ref={element} className="spell-suggestions-menu" role="menu"
@@ -49,11 +50,13 @@ export function SpellSuggestionsMenu({ issue, anchor, readOnly, onReplace }: {
     style={position ? { ...position, visibility: "visible" } : { left: anchor.left, top: anchor.top, visibility: "hidden" }}
     onMouseDown={(event) => event.stopPropagation()}>
     <div className="spell-suggestions-title">{t("editor.writingSuggestions")}</div>
-    {issue.message && <div className="spell-suggestions-message">{issue.message}</div>}
-    {issue.suggestions.map((suggestion, index) => <button key={`${suggestion}-${index}`} type="button" role="menuitem" disabled={readOnly}
-      title={readOnly ? t("editor.spellCheckReadOnly") : t("editor.replaceWith", { word: suggestion || t("editor.removeText") })}
-      onClick={() => onReplace(suggestion)}>{suggestion || t("editor.removeText")}</button>)}
-    {issue.suggestions.length === 0 && <span className="spell-suggestions-empty">{t("editor.noWritingSuggestions")}</span>}
-    {readOnly && issue.suggestions.length > 0 && <span className="spell-suggestions-readonly">{t("editor.spellCheckReadOnly")}</span>}
+    {issues.map((issue) => <div className="spell-suggestions-group" key={writingIssueKey(issue)} role="group" aria-label={issue.message || undefined}>
+      {issue.message && <div className="spell-suggestions-message">{issue.message}</div>}
+      {issue.suggestions.map((suggestion) => <button key={suggestion} type="button" role="menuitem" disabled={readOnly}
+        title={readOnly ? t("editor.spellCheckReadOnly") : t("editor.replaceWith", { word: suggestion || t("editor.removeText") })}
+        onClick={() => onReplace(issue, suggestion)}>{suggestion || t("editor.removeText")}</button>)}
+      {issue.suggestions.length === 0 && <span className="spell-suggestions-empty">{t("editor.noWritingSuggestions")}</span>}
+    </div>)}
+    {readOnly && issues.some((issue) => issue.suggestions.length > 0) && <span className="spell-suggestions-readonly">{t("editor.spellCheckReadOnly")}</span>}
   </div>, document.body);
 }

@@ -57,8 +57,7 @@ beforeEach(async () => {
     onMarkAllMentionsRead: async () => true, onFocusComment: vi.fn(), onToggleComment: async () => {},
     onReplyComment: async () => true, onEditComment: async () => true, onDeleteComment: async () => true,
     onEditCommentReply: async () => true, onDeleteCommentReply: async () => true, dictionaryWords: [], onDictionaryChange: vi.fn(),
-    editorPreferences: defaultEditorPreferences, onEditorPreferences: vi.fn(), spellCheckCount: null, spellCheckUniqueCount: null,
-    spellCheckIndex: -1, onSpellCheckNavigate: vi.fn(), onProject: vi.fn()
+    editorPreferences: defaultEditorPreferences, onEditorPreferences: vi.fn(), onProject: vi.fn()
   };
 });
 afterEach(async () => { await act(async () => root.unmount()); client.clear(); host.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });

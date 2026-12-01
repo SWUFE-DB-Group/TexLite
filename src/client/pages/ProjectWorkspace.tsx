@@ -376,7 +376,9 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
     }
   });
 
-  const chktexActive = Boolean(project && project.chktexEnabled && activeFile && collaborationSynced && supportsChktexChecks(activeFile));
+  const writingSourceReady = Boolean(project && activeFile && loadedFile === activeFile && collaborationSynced);
+  const chktexActive = writingSourceReady && Boolean(project?.chktexEnabled) && supportsChktexChecks(activeFile);
+  const harperActive = writingSourceReady && editorPreferences.spellCheck && supportsWritingChecks(activeFile);
   const chktex = useChktex({
     active: chktexActive,
     projectId,
@@ -384,17 +386,14 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
     content
   });
 
-  const writingChecksActive = Boolean(project && activeFile && collaborationSynced && supportsWritingChecks(activeFile)
-    && (editorPreferences.spellCheck || (project.chktexEnabled && supportsChktexChecks(activeFile))));
   const spellCheck = useSpellCheck({
-    active: writingChecksActive,
-    harperEnabled: editorPreferences.spellCheck,
+    active: harperActive || chktexActive,
+    harperEnabled: harperActive,
     projectId,
     activeFile,
     content,
     dictionaryWords,
-    additionalIssues: chktex.issues,
-    additionalIssuesReady: !chktexActive || chktex.checked
+    chktex
   });
 
   useEffect(() => {
@@ -1818,8 +1817,10 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
         onAskAgentAboutComment={agentAccess.enabled && project.permission !== "read" && !phone ? askAgentAboutComment : undefined}
         dictionaryWords={dictionaryWords} onDictionaryChange={setDictionaryWords}
         editorPreferences={editorPreferences} onEditorPreferences={updateEditorPreferences}
-        spellCheckCount={spellCheck.summary?.total ?? null} spellCheckUniqueCount={spellCheck.summary?.unique ?? null}
-        spellCheckIndex={spellCheck.summary ? spellCheck.index : -1} onSpellCheckNavigate={spellCheck.jumpToIssue}
+        writingChecks={{ ...spellCheck.overview, jumpToIssue: (index) => navigateFromDrawio(() => {
+          if (workspaceLayoutRef.current === "pdf-only") setWorkspaceLayout("editor-pdf");
+          spellCheck.overview.jumpToIssue(index);
+        }) }}
         onProject={applyProjectSettings}
       />
     </Group>

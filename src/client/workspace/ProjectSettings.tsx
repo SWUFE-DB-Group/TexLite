@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import type { ReactNode } from "react";
-import { AlertCircle, AlertTriangle, AlignLeft, BookMarked, BookOpen, CheckCircle2, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Eye, FileCheck2, FileCog, Keyboard, LoaderCircle, MessageCircleQuestion, Palette, PanelsTopLeft, PencilLine, RefreshCw, Settings, Sigma, SpellCheck, SpellCheck2, Terminal, Type, WrapText, X } from "lucide-react";
+import { AlertCircle, AlertTriangle, AlignLeft, BookMarked, BookOpen, CheckCircle2, Eye, FileCheck2, FileCog, Keyboard, LoaderCircle, MessageCircleQuestion, Palette, PanelsTopLeft, PencilLine, RefreshCw, Settings, Sigma, SpellCheck, SpellCheck2, Terminal, Type, WrapText, X } from "lucide-react";
 import { api, isAbortError } from "../api";
 import { texFmtToolStatus, type ClientToolRuntimeState } from "../clientToolStatus";
 import { editorFonts, type EditorPreferences } from "../editorPreferences";
@@ -15,6 +15,8 @@ import { saveTerminalPreferences, useTerminalPreferences } from "../terminalPref
 import { TerminalAppearanceSettings } from "./TerminalAppearanceSettings";
 import { useSuccessNotice } from "../SuccessNotice";
 import { SaveButton } from "../SaveButton";
+import type { WritingCheckOverview } from "../writingIssues";
+import { WritingCheckResults } from "./WritingCheckResults";
 
 function BrowserToolStatus({ name, state, label, reloadLabel, onReload, compact = false }: {
   name: string; state: ClientToolRuntimeState; label: string; reloadLabel: string; onReload: () => void; compact?: boolean;
@@ -37,13 +39,12 @@ function BrowserToolStatus({ name, state, label, reloadLabel, onReload, compact 
   return <div className={`browser-tool-status ${state.status}`} title={state.error || undefined}>{contents}</div>;
 }
 
-export function ProjectSettings({ onClose, project, projectId, site, files, dictionaryWords, onDictionaryChange, editorPreferences, onEditorPreferences, spellCheckCount, spellCheckUniqueCount, spellCheckIndex, onSpellCheckNavigate, onProject }: {
+export function ProjectSettings({ onClose, project, projectId, site, files, dictionaryWords, onDictionaryChange, editorPreferences, onEditorPreferences, writingChecks, onProject }: {
   onClose: () => void;
   project: Project; projectId: string; site: SiteConfig; files: FileEntry[]; dictionaryWords: string[];
   onDictionaryChange: (words: string[]) => void;
   editorPreferences: EditorPreferences; onEditorPreferences: (preferences: EditorPreferences) => void;
-  spellCheckCount: number | null; spellCheckUniqueCount: number | null; spellCheckIndex: number;
-  onSpellCheckNavigate: (index: number) => void;
+  writingChecks?: WritingCheckOverview;
   onProject: (project: Project) => void;
 }) {
   const { t } = useTranslation();
@@ -284,7 +285,7 @@ export function ProjectSettings({ onClose, project, projectId, site, files, dict
         <div className="editor-preference">
           <label className="editor-checkbox"><input type="checkbox" checked={appearancePreferences.spellCheck} onChange={(event) => applyAppearancePreferences({ ...appearancePreferences, spellCheck: event.target.checked })} /><SpellCheck size={15} /><span>{t("projectSettings.spellCheck")}</span></label>
           <p className="field-hint">{t("projectSettings.writingCheckDescription")} <a href="https://writewithharper.com/docs/integrations/language-server" target="_blank" rel="noreferrer">Harper</a></p>
-          {spellCheckCount !== null && <div className={`spell-check-result${spellCheckCount ? " has-issues" : ""}`} role="status" aria-live="polite"><SpellCheck2 size={14} /><span>{spellCheckCount ? t("projectSettings.writingIssues", { count: spellCheckCount, uniqueCount: spellCheckUniqueCount ?? 0 }) : t("chktex.noIssues")}</span>{spellCheckCount > 0 && <span className="spell-check-controls"><button type="button" title={t("projectSettings.spellCheckFirst")} aria-label={t("projectSettings.spellCheckFirst")} disabled={spellCheckIndex <= 0} onClick={() => onSpellCheckNavigate(0)}><ChevronsLeft size={14} /></button><button type="button" title={t("projectSettings.spellCheckPrevious")} aria-label={t("projectSettings.spellCheckPrevious")} disabled={spellCheckIndex <= 0} onClick={() => onSpellCheckNavigate(spellCheckIndex - 1)}><ChevronLeft size={14} /></button><span className="spell-check-position">{t("projectSettings.spellCheckPosition", { current: Math.min(spellCheckIndex + 1, spellCheckCount), total: spellCheckCount })}</span><button type="button" title={t("projectSettings.spellCheckNext")} aria-label={t("projectSettings.spellCheckNext")} disabled={spellCheckIndex >= spellCheckCount - 1} onClick={() => onSpellCheckNavigate(spellCheckIndex + 1)}><ChevronRight size={14} /></button><button type="button" title={t("projectSettings.spellCheckLast")} aria-label={t("projectSettings.spellCheckLast")} disabled={spellCheckIndex >= spellCheckCount - 1} onClick={() => onSpellCheckNavigate(spellCheckCount - 1)}><ChevronsRight size={14} /></button></span>}</div>}
+          {writingChecks && <WritingCheckResults checks={writingChecks} />}
         </div>
         <div className="settings-subsection-title dictionary-heading"><BookOpen size={14} /><strong>{t("projectSettings.dictionary")}</strong><span className={`harper-cli-status ${harperCliStatus}`} role="status" aria-live="polite">
           {harperCliStatus === "checking" ? <LoaderCircle className="spin" size={12} aria-hidden="true" /> : harperCliStatus === "available" ? <CheckCircle2 size={12} aria-hidden="true" /> : <AlertCircle size={12} aria-hidden="true" />}

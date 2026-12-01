@@ -1,6 +1,7 @@
 import { ApiError, api } from "./api";
 import { clientUuid } from "./uuid";
 import { supportsWritingChecks } from "../shared/writingChecks";
+import { mergeWritingIssues } from "./writingIssues";
 
 export interface RawHarperLint {
   start: number;
@@ -110,7 +111,7 @@ function mapLint(source: string, lint: RawHarperLint, offsets: number[]): SpellC
   // TexLite promises writing diagnostics, not whitespace/layout suggestions.
   if (lint.kind === "Formatting") return null;
   const kind = lint.kind === "Spelling" || lint.kind === "Typo" ? "spelling" : "grammar";
-  const suggestions = lint.suggestions.filter((text, index, values) => index < maxSuggestions && values.indexOf(text) === index);
+  const suggestions = [...new Set(lint.suggestions)].slice(0, maxSuggestions);
   return { from, to, word, kind, message: lint.message, suggestions };
 }
 
@@ -148,16 +149,8 @@ export async function mapLatexLints(source: string, customWords: string[], lints
   if (cached) return cached;
   const offsets = scalarOffsets(source);
   const projectWords = new Set(customWords.map((word) => word.trim().toLocaleLowerCase("en-US")).filter(Boolean));
-  const seen = new Set<string>();
-  const issues = lints.map((lint) => mapLint(source, lint, offsets)).filter((issue): issue is SpellCheckIssue => Boolean(issue))
-    .filter((issue) => issue.kind !== "spelling" || !projectWords.has(issue.word.trim().toLocaleLowerCase("en-US")))
-    .filter((issue) => {
-      const key = `${issue.from}:${issue.to}:${issue.kind}`;
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    })
-    .sort((left, right) => left.from - right.from || left.to - right.to);
+  const issues = mergeWritingIssues(lints.map((lint) => mapLint(source, lint, offsets)).filter((issue): issue is SpellCheckIssue =>
+    Boolean(issue && (issue.kind !== "spelling" || !projectWords.has(issue.word.trim().toLocaleLowerCase("en-US"))))));
   cacheLintResult(path, source, dictionary, issues);
   return issues;
 }

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { SpellCheckJump } from "../LatexEditor";
 import type { SpellCheckIssue } from "../spellCheck";
+import { mergeWritingIssues, writingIssueKey, type WritingCheckOverview, type WritingCheckResult, type WritingCheckStatus } from "../writingIssues";
 
 interface UseSpellCheckOptions {
   active: boolean;
@@ -10,18 +11,20 @@ interface UseSpellCheckOptions {
   activeFile: string;
   content: string;
   dictionaryWords: string[];
-  additionalIssues?: SpellCheckIssue[];
-  additionalIssuesReady?: boolean;
+  chktex?: WritingCheckResult;
 }
 
-const NO_ADDITIONAL_ISSUES: SpellCheckIssue[] = [];
+interface HarperResult {
+  projectId: string;
+  file: string;
+  source: string;
+  dictionaryWords: string[];
+  issues: SpellCheckIssue[];
+}
 
-export function useSpellCheck({ active, harperEnabled = true, projectId, activeFile, content, dictionaryWords, additionalIssues = NO_ADDITIONAL_ISSUES, additionalIssuesReady = true }: UseSpellCheckOptions) {
-  const [issues, setIssues] = useState<SpellCheckIssue[]>([]);
-  const [checkedSource, setCheckedSource] = useState("");
-  const [checkedFile, setCheckedFile] = useState("");
-  const [index, setIndex] = useState(0);
-  const [jump, setJump] = useState<SpellCheckJump | null>(null);
+export function useSpellCheck({ active, harperEnabled = true, projectId, activeFile, content, dictionaryWords, chktex }: UseSpellCheckOptions) {
+  const [result, setResult] = useState<HarperResult | null>(null);
+  const [navigation, setNavigation] = useState<{ key: string; jump: SpellCheckJump } | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [failureDismissed, setFailureDismissed] = useState(false);
   const [retryToken, setRetryToken] = useState(0);
@@ -36,41 +39,22 @@ export function useSpellCheck({ active, harperEnabled = true, projectId, activeF
   failureDismissedRef.current = failureDismissed;
 
   useEffect(() => {
-    setIssues([]);
-    setCheckedSource("");
-    setCheckedFile("");
-    setJump(null);
+    setResult(null);
     // A failure is scoped to one file/dictionary request. Do not carry a
     // transient Harper/network failure into the next file or dictionary
     // revision, where it would otherwise suppress checking indefinitely.
     setFailure(null);
     setFailureDismissed(false);
-  }, [activeFile, dictionaryWords, harperEnabled]);
+  }, [projectId, activeFile, dictionaryWords, harperEnabled]);
 
   useEffect(() => {
-    setFailure(null);
-    setFailureDismissed(false);
-  }, [projectId]);
+    setNavigation(null);
+  }, [projectId, activeFile, content, active]);
 
   useEffect(() => {
     const currentRequest = ++request.current;
-    if (!active || !activeFile) {
-      setIssues([]);
-      setCheckedSource("");
-      setCheckedFile("");
-      setJump(null);
-      return;
-    }
-    if (!harperEnabled) {
-      setIssues([]);
-      setCheckedSource("");
-      setCheckedFile("");
-      return;
-    }
-    if (failure) {
-      setIssues([]);
-      setCheckedSource("");
-      setCheckedFile("");
+    if (!active || !activeFile || !harperEnabled || failure) {
+      setResult(null);
       return;
     }
     const source = content;
@@ -92,16 +76,10 @@ export function useSpellCheck({ active, harperEnabled = true, projectId, activeF
           if (cancelled || currentRequest !== request.current || contentRef.current !== source || activeFileRef.current !== file) return;
           autoRetryRef.current = false;
           setFailureDismissed(false);
-          setIssues(nextIssues);
-          setCheckedSource(source);
-          setCheckedFile(file);
-          setIndex(0);
-          setJump(null);
+          setResult({ projectId, file, source, dictionaryWords, issues: nextIssues });
         } catch (error) {
           if (cancelled || currentRequest !== request.current || contentRef.current !== source || activeFileRef.current !== file) return;
-          setIssues([]);
-          setCheckedSource("");
-          setCheckedFile("");
+          setResult(null);
           setFailure(error instanceof Error ? error.message : String(error));
           const wasAutoRetry = autoRetryRef.current;
           autoRetryRef.current = false;
@@ -141,41 +119,37 @@ export function useSpellCheck({ active, harperEnabled = true, projectId, activeF
     };
   }, [failure, active, harperEnabled]);
 
-  const harperVisible = harperEnabled && active && checkedFile === activeFile && checkedSource === content;
-  const visibleIssues = useMemo(() => {
-    if (!active) return [];
-    const merged = [...(harperVisible ? issues : []), ...additionalIssues]
-      .sort((left, right) => left.from - right.from || left.to - right.to);
-    const seen = new Set<string>();
-    return merged.filter((issue) => {
-      const key = `${issue.from}:${issue.to}:${issue.kind}:${issue.message}`;
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
-  }, [active, additionalIssues, harperVisible, issues]);
-  const summary = useMemo(() => active && (!harperEnabled || harperVisible) && additionalIssuesReady ? {
+  const harperIssues = active && harperEnabled && result?.projectId === projectId && result.file === activeFile
+    && result.source === content && result.dictionaryWords === dictionaryWords ? result.issues : undefined;
+  const harperStatus: WritingCheckStatus = !active || !harperEnabled ? "disabled" : harperIssues ? "ready" : failure ? "failed" : "checking";
+  const chktexStatus = active ? chktex?.status ?? "disabled" : "disabled";
+  const chktexIssues = chktexStatus === "ready" ? chktex?.issues : undefined;
+  const visibleIssues = useMemo(() => mergeWritingIssues([...(harperIssues ?? []), ...(chktexIssues ?? [])]), [harperIssues, chktexIssues]);
+  const hasResults = harperStatus === "ready" || chktexStatus === "ready";
+  const summary = useMemo(() => hasResults ? {
     total: visibleIssues.length,
-    unique: new Set(visibleIssues.map((issue) => `${issue.kind}:${issue.word.toLocaleLowerCase("en-US")}`)).size
-  } : null, [active, additionalIssuesReady, harperEnabled, harperVisible, visibleIssues]);
+    unique: new Set(visibleIssues.map((issue) => JSON.stringify([issue.kind, issue.word.toLocaleLowerCase("en-US"), issue.message]))).size
+  } : null, [hasResults, visibleIssues]);
+  const index = navigation ? visibleIssues.findIndex((issue) => writingIssueKey(issue) === navigation.key) : -1;
+  const currentIssue = visibleIssues[index];
   useEffect(() => {
-    setIndex((current) => visibleIssues.length ? Math.min(current, visibleIssues.length - 1) : 0);
-  }, [visibleIssues]);
+    if (index === -1 && navigation) setNavigation(null);
+  }, [index, navigation]);
 
   const jumpToIssue = (requestedIndex: number) => {
     if (!visibleIssues.length) return;
     const nextIndex = Math.max(0, Math.min(requestedIndex, visibleIssues.length - 1));
     const issue = visibleIssues[nextIndex];
-    setIndex(nextIndex);
-    setJump({ from: issue.from, to: issue.to, nonce: ++jumpNonce.current });
+    setNavigation({ key: writingIssueKey(issue), jump: { from: issue.from, to: issue.to, nonce: ++jumpNonce.current } });
   };
 
+  const overview: WritingCheckOverview = {
+    statuses: { harper: harperStatus, chktex: chktexStatus }, summary, index, currentIssue, jumpToIssue
+  };
   return {
     issues: visibleIssues,
-    jump: active ? jump : null,
-    index,
-    summary,
-    jumpToIssue,
+    jump: currentIssue ? navigation?.jump ?? null : null,
+    overview,
     error: active && harperEnabled && !failureDismissed ? failure : null,
     nativeFallback: active && harperEnabled && Boolean(failure),
     retry: () => {

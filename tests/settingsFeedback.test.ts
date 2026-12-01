@@ -45,8 +45,7 @@ function changeText(input: HTMLInputElement, value: string) {
 async function settings(onEditorPreferences = vi.fn(), settingsProject = project, settingsSite = site) {
   const onProject = vi.fn();
   await act(async () => root.render(createElement(ProjectSettings, { project: settingsProject, projectId: settingsProject.id, site: settingsSite, files: [], dictionaryWords: [],
-    editorPreferences: defaultEditorPreferences, onEditorPreferences, onDictionaryChange: vi.fn(), onProject, onClose: vi.fn(),
-    spellCheckCount: null, spellCheckUniqueCount: null, spellCheckIndex: 0, onSpellCheckNavigate: vi.fn() })));
+    editorPreferences: defaultEditorPreferences, onEditorPreferences, onDictionaryChange: vi.fn(), onProject, onClose: vi.fn() })));
   return { onProject, onEditorPreferences };
 }
 

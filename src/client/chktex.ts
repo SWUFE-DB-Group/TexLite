@@ -2,6 +2,7 @@ import { ApiError, api } from "./api";
 import { clientUuid } from "./uuid";
 import { supportsChktexChecks } from "../shared/writingChecks";
 import type { SpellCheckIssue } from "./spellCheck";
+import { mergeWritingIssues } from "./writingIssues";
 
 export interface RawChktexLint {
   line: number;
@@ -63,7 +64,6 @@ function lineStarts(source: string): number[] {
 /** Convert ChkTeX's one-based line/column coordinates to CodeMirror offsets. */
 export function mapChktexLints(source: string, lints: RawChktexLint[]): SpellCheckIssue[] {
   const starts = lineStarts(source);
-  const seen = new Set<string>();
   const lineOffsets = new Map<number, { start: number; line: string; offsets: number[] }>();
   const issues: SpellCheckIssue[] = [];
   for (const lint of lints) {
@@ -88,9 +88,6 @@ export function mapChktexLints(source: string, lints: RawChktexLint[]): SpellChe
     const to = start + (offsets[byteEnd] ?? line.length);
     if (from >= source.length || to <= from) continue;
     const word = source.slice(from, Math.min(to, source.length));
-    const key = `${from}:${to}:${lint.number ?? ""}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
     issues.push({
       from,
       to: Math.min(to, source.length),
@@ -100,7 +97,7 @@ export function mapChktexLints(source: string, lints: RawChktexLint[]): SpellChe
       suggestions: []
     });
   }
-  return issues.sort((left, right) => left.from - right.from || left.to - right.to);
+  return mergeWritingIssues(issues);
 }
 
 export async function lintChktex(projectId: string, path: string, source: string): Promise<SpellCheckIssue[]> {

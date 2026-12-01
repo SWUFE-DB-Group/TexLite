@@ -61,7 +61,7 @@ describe("writing suggestion popup", () => {
   it("applies measured viewport coordinates and renders outside panel clipping", async () => {
     const onReplace = vi.fn();
     await act(async () => root.render(createElement(SpellSuggestionsMenu, {
-      issue, anchor: { left: 320, top: 420, bottom: 440 }, readOnly: false, onReplace
+      issues: [issue], anchor: { left: 320, top: 420, bottom: 440 }, readOnly: false, onReplace
     })));
     const menu = document.querySelector<HTMLElement>(".spell-suggestions-menu")!;
     expect(menu.parentElement).toBe(document.body);
@@ -71,13 +71,13 @@ describe("writing suggestion popup", () => {
     expect(menu.style.maxHeight).toBe("406px");
     expect(menu.style.visibility).toBe("visible");
     await act(async () => menu.querySelector<HTMLButtonElement>("button")!.click());
-    expect(onReplace).toHaveBeenCalledWith("apple");
+    expect(onReplace).toHaveBeenCalledWith(issue, "apple");
   });
 
   it("preserves read-only feedback and prevents replacement", async () => {
     const onReplace = vi.fn();
     await act(async () => root.render(createElement(SpellSuggestionsMenu, {
-      issue, anchor: { left: 320, top: 40, bottom: 60 }, readOnly: true, onReplace
+      issues: [issue], anchor: { left: 320, top: 40, bottom: 60 }, readOnly: true, onReplace
     })));
     const menu = document.querySelector<HTMLElement>(".spell-suggestions-menu")!;
     expect(menu.style.top).toBe("66px");
@@ -90,11 +90,23 @@ describe("writing suggestion popup", () => {
 
   it("keeps no-fix grammar or ChkTeX diagnostics readable", async () => {
     await act(async () => root.render(createElement(SpellSuggestionsMenu, {
-      issue: { ...issue, kind: "latex", suggestions: [] }, anchor: { left: 320, top: 420, bottom: 440 }, readOnly: false, onReplace: vi.fn()
+      issues: [{ ...issue, kind: "latex", suggestions: [] }], anchor: { left: 320, top: 420, bottom: 440 }, readOnly: false, onReplace: vi.fn()
     })));
     const menu = document.querySelector<HTMLElement>(".spell-suggestions-menu")!;
     expect(menu.querySelector(".spell-suggestions-message")?.textContent).toBe(issue.message);
     expect(menu.querySelector(".spell-suggestions-empty")?.textContent).toBe(i18n.t("editor.noWritingSuggestions"));
     expect(menu.querySelector("button")).toBeNull();
+  });
+
+  it("keeps each diagnostic and its suggestions available for the same span", async () => {
+    const second = { ...issue, message: "Check the intended meaning.", suggestions: ["application"] };
+    const onReplace = vi.fn();
+    await act(async () => root.render(createElement(SpellSuggestionsMenu, {
+      issues: [issue, second], anchor: { left: 320, top: 420, bottom: 440 }, readOnly: false, onReplace
+    })));
+    const groups = document.querySelectorAll<HTMLElement>(".spell-suggestions-group");
+    expect(Array.from(groups, (group) => group.getAttribute("aria-label"))).toEqual([issue.message, second.message]);
+    await act(async () => groups[1].querySelector<HTMLButtonElement>("button")!.click());
+    expect(onReplace).toHaveBeenCalledWith(second, "application");
   });
 });
