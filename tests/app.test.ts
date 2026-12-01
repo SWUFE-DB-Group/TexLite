@@ -1788,6 +1788,29 @@ Copied source.
     expect(comparison.json()).toMatchObject({ historical: "", comparison: "previous notes" });
   });
 
+  it("distinguishes an empty snapshot file from a missing file on either comparison target", async () => {
+    const created = await app.inject({ method: "POST", url: "/api/projects", headers: { cookie }, payload: { name: "Empty file snapshot" } });
+    expect(created.statusCode).toBe(201);
+    const base = `/api/projects/${created.json().project.id}`;
+    const added = await app.inject({ method: "POST", url: `${base}/file`, headers: { cookie }, payload: { path: "tab3.tex", content: "" } });
+    expect(added.statusCode).toBe(201);
+    const versions = await app.inject({ method: "GET", url: `${base}/history`, headers: { cookie } });
+    const [snapshot, previous] = versions.json().versions;
+    expect(snapshot.changedPaths).toContain("tab3.tex");
+    const url = `${base}/history/${snapshot.id}/file?path=tab3.tex`;
+    const compare = async (against = "") => {
+      const response = await app.inject({ method: "GET", url: url + against, headers: { cookie } });
+      expect(response.statusCode, response.body).toBe(200);
+      return response.json();
+    };
+    expect(await compare("&against=__previous__")).toMatchObject({
+      historical: "", comparison: "", historicalExists: true, comparisonExists: false, previousVersion: { id: previous.id }
+    });
+    expect(await compare()).toMatchObject({ historical: "", comparison: "", historicalExists: true, comparisonExists: true });
+    expect((await app.inject({ method: "DELETE", url: `${base}/file?path=tab3.tex`, headers: { cookie } })).statusCode).toBe(200);
+    expect(await compare()).toMatchObject({ historical: "", comparison: "", historicalExists: true, comparisonExists: false });
+  });
+
   it.each([".gitignore", "chapters/.gitignore", "build.bat", "scripts/RUN.CMD", "settings.ini", ".env.local"])("compares managed text files in snapshots (%s)", async (filePath) => {
     const created = await app.inject({ method: "POST", url: "/api/projects", headers: { cookie }, payload: { name: "Git ignore snapshot" } });
     expect(created.statusCode).toBe(201);

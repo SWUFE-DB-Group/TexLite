@@ -23,6 +23,8 @@ interface HistoryComparison {
   path: string;
   historical: string;
   comparison: string;
+  historicalExists: boolean;
+  comparisonExists: boolean;
   against: string;
   previousVersion: HistoryVersion | null;
 }
@@ -203,6 +205,13 @@ export function HistoryDialog({ open, project, onOpenChange, onBeforeMutation }:
     return detail.files.filter((file) => set.has(file.path));
   }, [detail]);
   const previousVersion = comparison?.previousVersion ?? null;
+  const addedFile = diffMode === "commit" && previousVersion && comparison?.historicalExists && comparison.comparisonExists === false;
+  const emptyComparisonMessage = diffMode === "commit"
+    ? addedFile ? "history.emptyFileAdded"
+      : comparison?.historicalExists === false ? "history.fileDeleted"
+        : !previousVersion ? "history.emptyFileNoPrevious" : "history.noDifferencesInCommit"
+    : comparison?.comparisonExists === false ? "history.fileMissingFromCurrent"
+      : comparison?.historicalExists === false ? "history.fileDeleted" : "history.noDifferences";
   const selectedFile = changedFiles.find((file) => file.path === selectedPath);
   const canCompareSelectedFile = Boolean(selectedFile && historyDiffCandidate(selectedPath) && selectedFile.textContent !== false);
   const selectedFileDeleted = selectedFile?.deleted === true;
@@ -589,7 +598,8 @@ export function HistoryDialog({ open, project, onOpenChange, onBeforeMutation }:
                     <strong>{selectedPath}</strong>
                     <small className="history-commit-summary">
                       {diffMode === "commit"
-                        ? <span>{previousVersion ? t("history.changedAt", { time: commitTime }) : t("history.createdAt", { time: commitTime })}</span>
+                        ? addedFile ? <span>{t("history.fileAdded")} · {t("history.createdAt", { time: commitTime })}</span>
+                          : previousVersion ? <span>{t("history.changedAt", { time: commitTime })}</span> : null
                         : <span>{t("history.comparingCurrent")}</span>}
                       {diffResult.hasChanges && <span className="history-diff-stats"><span className="addition">+{diffResult.additions}</span> <span className="deletion">-{diffResult.deletions}</span></span>}
                     </small>
@@ -633,7 +643,7 @@ export function HistoryDialog({ open, project, onOpenChange, onBeforeMutation }:
                 </header>
                 {busy === "compare" && !comparison ? <div className="history-comparison-empty"><LoaderCircle className="spin" size={24} /><span>{t("common.loading")}</span></div>
                   : !comparison ? <div className="history-comparison-empty"><FileText size={24} /><span>{t("apiErrors.historyPreviewUnsupported")}</span></div>
-                  : !diffResult.hasChanges ? <div className="git-diff-empty history-diff-empty"><CheckCircle2 size={24} /><span>{diffMode === "commit" ? t("history.noDifferencesInCommit") : t("history.noDifferences")}</span></div>
+                  : !diffResult.hasChanges ? <div className="git-diff-empty history-diff-empty"><CheckCircle2 size={24} /><span>{t(emptyComparisonMessage)}</span></div>
                     : <pre className="git-diff history-git-diff" style={{ fontSize: `${diffFontSize}px` }}>{diffResult.diffText.split("\n").map((line, index) => {
                       const tone = line.startsWith("+") && !line.startsWith("+++") ? "addition"
                         : line.startsWith("-") && !line.startsWith("---") ? "deletion"

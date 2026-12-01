@@ -115,6 +115,31 @@ it("separates the snapshot name and time in both comparison modes without alteri
 });
 
 it.each([
+  ["new empty file", "", false, true, "history.emptyFileAdded"],
+  ["new nonempty file", "new contents", false, true, null],
+  ["existing empty file", "", true, true, "history.noDifferencesInCommit"],
+  ["empty file without a retained baseline", "", false, false, "history.emptyFileNoPrevious"]
+] as const)("describes %s according to file presence", async (_case, historical, comparisonExists, hasPrevious, message) => {
+  const path = "tab3.tex";
+  const version: HistoryVersion = {
+    id: "new", snapshotHash: "a".repeat(64), reason: "file", label: null,
+    createdAt: "2026-11-30T16:20:45Z", author: null, hasAgent: false, changedPaths: [path], fileCount: 1, totalSize: historical.length
+  };
+  const previousVersion = hasPrevious ? { ...version, id: "older", createdAt: "2026-11-30T16:20:00Z" } : null;
+  vi.mocked(api)
+    .mockResolvedValueOnce({ versions: [version], stats: null, nextCursor: null })
+    .mockResolvedValueOnce({ version, files: [{ path, size: historical.length, textContent: true }] })
+    .mockResolvedValueOnce({ path, historical, comparison: "", historicalExists: true, comparisonExists, against: previousVersion?.id ?? "__none__", previousVersion });
+  await act(async () => root.render(createElement(HistoryDialog, {
+    open: true, project: { id: "p", permission: "read" } as Project, onOpenChange: vi.fn(), onBeforeMutation: async () => true
+  })));
+  const summary = host.querySelector(".history-commit-summary")?.textContent ?? "";
+  expect(summary.includes(i18n.t("history.fileAdded"))).toBe(hasPrevious && !comparisonExists);
+  if (message) expect(host.querySelector(".history-diff-empty")?.textContent).toBe(i18n.t(message));
+  else expect(host.querySelector(".history-git-diff .addition")?.textContent).toContain("+new contents");
+});
+
+it.each([
   ["file", "owner", true, "history.restoreFileDescription"],
   ["project", "owner", true, "history.restoreTrackedDescription"],
   ["project", "edit", true, "history.restoreTrackedSourcesDescription"],

@@ -231,9 +231,11 @@ export function registerProjectHistoryRoutes(app: FastifyInstance, context: Proj
       if (!manifest || !version) return apiError(reply, 404, "HISTORY_VERSION_NOT_FOUND");
       if (!manifest.files[filePath] && !version.changedPaths.includes(filePath)) return apiError(reply, 404, "HISTORY_FILE_NOT_FOUND");
       if (!historyDiffCandidate(filePath)) return apiError(reply, 415, "HISTORY_FILE_PREVIEW_UNSUPPORTED", { path: filePath });
-      const historical = manifest.files[filePath] ? history.readTextFile(id, versionId, filePath) : "";
+      const historicalExists = Boolean(manifest.files[filePath]);
+      const historical = historicalExists ? history.readTextFile(id, versionId, filePath) : "";
       if (historical === null) return apiError(reply, 415, "HISTORY_FILE_PREVIEW_UNSUPPORTED", { path: filePath });
       let comparison = "";
+      let comparisonExists = false;
       const previousVersion = query.against === "__previous__" ? history.previousVersion(id, versionId) : null;
       const against = query.against === "__previous__" ? previousVersion?.id ?? "__none__" : query.against;
       if (query.against) {
@@ -243,6 +245,7 @@ export function registerProjectHistoryRoutes(app: FastifyInstance, context: Proj
           const text = history.readTextFile(id, against!, filePath);
           if (text === null) return apiError(reply, 415, "HISTORY_FILE_PREVIEW_UNSUPPORTED", { path: filePath });
           comparison = text;
+          comparisonExists = true;
         }
       } else {
         const current = resolveSourcePath(config, id, filePath);
@@ -251,9 +254,10 @@ export function registerProjectHistoryRoutes(app: FastifyInstance, context: Proj
           const bytes = fs.readFileSync(current);
           if (!defaultHistoryTracking(filePath, bytes)) return apiError(reply, 415, "HISTORY_FILE_PREVIEW_UNSUPPORTED", { path: filePath });
           comparison = bytes.toString("utf8");
+          comparisonExists = true;
         }
       }
-      return { path: filePath, historical, comparison, against: against ?? "current", previousVersion };
+      return { path: filePath, historical, comparison, historicalExists, comparisonExists, against: against ?? "current", previousVersion };
     }, { preflight: () => {
       if (!accessibleProject(db, id, user)) throw httpError(404, "PROJECT_NOT_FOUND");
     } });
