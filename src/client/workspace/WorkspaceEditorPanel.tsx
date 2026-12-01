@@ -119,20 +119,20 @@ export function WorkspaceEditorPanel({
       aria-label={t(readOnly ? "editor.search.find" : "editor.search.findReplace")}
       onMouseDown={(event) => event.preventDefault()}
       onClick={() => setPendingSearch({ path: activeFile, nonce: ++searchNonceRef.current })}>
-      <Search size={12} aria-hidden="true" />
-      <span className="editor-context-action-label">{t(readOnly ? "editor.search.find" : "editor.search.findReplace")}</span>
+      <Search size={15} aria-hidden="true" />
     </button>
   ) : null;
   const formatAction = !alternativeEditor && formatControls ? (
     <button type="button" className={`editor-context-action${formatControls.hasSelection ? " is-selection" : ""}`}
-      title={t(formatControls.hasSelection ? "editor.formatSelection" : "editor.formatFileHint")}
+      data-tooltip={t(formatControls.hasSelection ? "editor.formatSelection" : "editor.formatFileHint")}
+      data-tooltip-prefer-above=""
+      data-texlite-tooltip-always
       aria-label={t(formatControls.hasSelection ? "editor.formatSelection" : "editor.formatFileHint")}
       aria-busy={formatControls.busy}
       onMouseDown={(event) => event.preventDefault()}
       onClick={formatControls.hasSelection ? formatControls.onFormatSelection : formatControls.onFormatFile}
       disabled={formatControls.disabled}>
-      {formatControls.busy ? <LoaderCircle className="spin" size={12} aria-hidden="true" /> : <AlignLeft size={12} aria-hidden="true" />}
-      <span className="editor-context-action-label">{t(formatControls.hasSelection ? "editor.formatSelection" : "editor.formatDocument")}</span>
+      {formatControls.busy ? <LoaderCircle className="spin" size={15} aria-hidden="true" /> : <AlignLeft size={15} aria-hidden="true" />}
     </button>
   ) : null;
   const editorContextActions = searchAction || formatAction ? (

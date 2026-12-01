@@ -17,6 +17,14 @@ describe("global tooltip placement", () => {
       .toEqual({ placement: "below", top: 54, left: 120 });
   });
 
+  it("keeps explicitly above tooltips over their trigger when only the default clearance is unavailable", () => {
+    const trigger = { top: 34, bottom: 60, left: 100, width: 40 };
+    expect(globalTooltipPosition(trigger, 1200, 120, 26, 800)).toEqual({ placement: "below", top: 68, left: 120 });
+    expect(globalTooltipPosition(trigger, 1200, 120, 26, 800, true)).toEqual({ placement: "above", top: 30, left: 120 });
+    expect(globalTooltipPosition({ ...trigger, top: 14, bottom: 40 }, 1200, 120, 26, 800, true))
+      .toEqual({ placement: "below", top: 48, left: 120 });
+  });
+
   it("centers a short tooltip above a button near the left edge", () => {
     expect(globalTooltipPosition({ top: 700, bottom: 734, left: 18, width: 92 }, 1200, 100))
       .toEqual({ placement: "above", top: 692, left: 64 });

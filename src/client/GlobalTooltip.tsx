@@ -56,13 +56,18 @@ export function globalTooltipPosition(
   viewportWidth: number,
   tooltipWidth = 0,
   tooltipHeight = 0,
-  viewportHeight = 0
+  viewportHeight = 0,
+  preferAbove = false
 ): Pick<TooltipState, "left" | "top" | "placement"> {
   const halfWidth = Math.min(tooltipWidth, Math.max(0, viewportWidth - 16)) / 2;
   const center = rect.left + rect.width / 2;
   const left = Math.max(halfWidth + 8, Math.min(center, viewportWidth - halfWidth - 8));
   const aboveTop = rect.top - 8;
   if (tooltipHeight > 0 && aboveTop < tooltipHeight + 8) {
+    if (preferAbove && rect.top >= tooltipHeight) {
+      // Share the remaining clearance between the viewport edge and the trigger.
+      return { left, top: (rect.top + tooltipHeight) / 2, placement: "above" };
+    }
     const belowTop = rect.bottom + 8;
     const spaceAbove = rect.top - 8;
     const spaceBelow = viewportHeight > 0 ? viewportHeight - rect.bottom - 8 : tooltipHeight + 8;
@@ -135,15 +140,15 @@ export function GlobalTooltip() {
 
   useLayoutEffect(() => {
     if (!tooltip || !tooltipElement.current || !active.current) return;
-    // Measure wrapped text and flip below controls near the viewport top edge
-    // so topbar tooltips never cover their own trigger.
+    // Measure wrapped text and account for controls near the viewport top edge.
     const measured = tooltipElement.current.getBoundingClientRect();
     const position = globalTooltipPosition(
       active.current.getBoundingClientRect(),
       window.innerWidth,
       measured.width,
       measured.height,
-      window.innerHeight
+      window.innerHeight,
+      active.current.hasAttribute("data-tooltip-prefer-above")
     );
     if (tooltip.left !== position.left || tooltip.top !== position.top || tooltip.placement !== position.placement) {
       setTooltip((current) => current === tooltip ? { ...tooltip, ...position } : current);
