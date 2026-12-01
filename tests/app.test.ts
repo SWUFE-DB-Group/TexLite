@@ -2365,6 +2365,29 @@ Another UniqueTerm appears here.
     // Even a copy staged by an external CLI must stay out of a UI commit.
     await execFileAsync("git", ["add", "--all"], { cwd: sourceRoot(config, projectId) });
 
+    const initialSource = String.raw`\documentclass{article}
+\begin{document}
+First version from the working tree.
+\end{document}
+`;
+    const initialEdit = await app.inject({
+      method: "PUT", url: `/api/projects/${projectId}/file`, headers: { cookie }, payload: { path: "main.tex", content: initialSource }
+    });
+    expect(initialEdit.statusCode).toBe(200);
+    const notesDirectory = path.join(sourceRoot(config, projectId), "notes");
+    fs.mkdirSync(notesDirectory);
+    fs.writeFileSync(path.join(notesDirectory, "outline.md"), "Untracked outline\n");
+    fs.writeFileSync(path.join(notesDirectory, "references.md"), "Untracked references\n");
+    const beforeFirstCommit = await app.inject({ method: "GET", url: `/api/projects/${projectId}/git`, headers: { cookie } });
+    expect(beforeFirstCommit.json().status).toMatchObject({ initialized: true, latestCommit: null, dirty: true, changedFiles: 3, ahead: 0 });
+    const initialDiff = await app.inject({ method: "GET", url: `/api/projects/${projectId}/git/diff`, headers: { cookie } });
+    expect(initialDiff.statusCode, initialDiff.body).toBe(200);
+    expect(initialDiff.json()).toMatchObject({ truncated: false, omittedUntrackedFiles: 0 });
+    expect(initialDiff.json().diff).toContain("+First version from the working tree.");
+    expect(initialDiff.json().diff).toContain("+Untracked outline");
+    expect(initialDiff.json().diff).toContain("+Untracked references");
+    expect(initialDiff.json().diff).not.toContain(".texlite-agent-conflicts");
+
     const firstCommit = await app.inject({
       method: "POST", url: `/api/projects/${projectId}/git/commit`, headers: { cookie }, payload: { message: "Initial backup" }
     });

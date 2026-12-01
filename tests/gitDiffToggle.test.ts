@@ -6,10 +6,12 @@ import { GitDialog } from "../src/client/GitDialog";
 import { ApiError, api } from "../src/client/api";
 import i18n from "../src/client/i18n";
 import type { Project } from "../src/client/types";
+import { deferred } from "./helpers/deferred";
 
 vi.mock("../src/client/api", async (original) => ({ ...await original<typeof import("../src/client/api")>(), api: vi.fn() }));
 vi.mock("../src/client/Dialog", () => ({
-  Modal: ({ open, className, children }: { open: boolean; className?: string; children: ReactNode }) => open ? createElement("section", { className }, children) : null
+  Modal: ({ open, className, description, children }: { open: boolean; className?: string; description?: string; children: ReactNode }) =>
+    open ? createElement("section", { className }, description, children) : null
 }));
 let root: Root, host: HTMLDivElement;
 afterEach(async () => { await act(async () => root?.unmount()); host?.remove(); vi.unstubAllGlobals(); vi.resetAllMocks(); });
@@ -24,7 +26,7 @@ it("toggles the current diff without refetching on close, refreshes on reopen an
     if (url.endsWith("/history")) return { commits: [commit] };
     if (url.includes("revision=")) return { title: "Changes", diff: "+Historical change", truncated: false, omittedUntrackedFiles: 0 };
     if (url.includes("/diff")) return { title: "Changes", diff: content, truncated: omittedUntrackedFiles > 0, omittedUntrackedFiles };
-    return { status: { initialized: true, tokenConfigured: false, latestCommit: commit, branch: "main", dirty: true, ahead: 0, restorable: true,
+    return { status: { initialized: true, tokenConfigured: false, latestCommit: commit, branch: "main", dirty: true, changedFiles: 1, ahead: 0, restorable: true,
       commitIdentity: { name: "admin", email: "admin@texlite.com" } } };
   });
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
@@ -37,11 +39,13 @@ it("toggles the current diff without refetching on close, refreshes on reopen an
   const current = () => [...host.querySelectorAll<HTMLButtonElement>(".git-action-row button")].find(button => button.textContent === i18n.t("git.workingDiff"))!;
   const click = (button: HTMLButtonElement) => act(async () => button.click());
   const requests = () => vi.mocked(api).mock.calls.filter(([url]) => url.includes("/diff")).length;
+  expect(host.querySelector(".git-discard-button")).toBeNull();
   expect(current().querySelector(".lucide-eye")).not.toBeNull();
   await click(current());
   expect(current().getAttribute("aria-pressed")).toBe("true");
   expect(current().querySelector(".lucide-eye-off")).not.toBeNull();
   expect(host.querySelector(".git-diff")?.textContent).toContain("First change");
+  expect(host.querySelector<HTMLButtonElement>(".git-diff-section .git-discard-button")?.disabled).toBe(false);
   const beforeClose = requests(), beforeFlush = flush.mock.calls.length;
   await click(current());
   expect(host.querySelector(".git-diff-section")).toBeNull();
@@ -52,11 +56,13 @@ it("toggles the current diff without refetching on close, refreshes on reopen an
   await click(current());
   expect(host.querySelector(".git-diff")?.textContent).toContain("Updated change");
   expect(host.querySelector(".git-diff-heading small")?.textContent).toContain("1 untracked file omitted");
+  expect(vi.mocked(api).mock.calls.some(([url]) => url.endsWith("/history"))).toBe(false);
   const tabs = host.querySelectorAll<HTMLButtonElement>('[role="tab"]');
   await click(tabs[1]);
   expect(host.querySelector(".git-action-row, .git-diff-section")).toBeNull();
   await click(host.querySelector<HTMLButtonElement>(".git-history button")!);
   expect(host.querySelector(".git-diff")?.textContent).toContain("Historical change");
+  expect(host.querySelector(".git-discard-button")).toBeNull();
   await click(tabs[0]);
   expect(host.querySelector(".git-history, .git-diff-section")).toBeNull();
   expect(current().getAttribute("aria-pressed")).toBe("false");
@@ -66,7 +72,112 @@ it("toggles the current diff without refetching on close, refreshes on reopen an
   expect(host.querySelector(".git-dialog-modal-fullscreen")).not.toBeNull();
   await click(current());
   expect(host.querySelector(".git-diff-section, .git-dialog-modal-fullscreen")).toBeNull();
+  await click(current());
+  await click(host.querySelector<HTMLButtonElement>(".git-discard-button")!);
+  expect(host.textContent).toContain("Restore tracked files to the checked-out commit. Untracked files are kept.");
+  expect(vi.mocked(api).mock.calls.some(([url]) => url.endsWith("/discard"))).toBe(false);
 });
+
+it("previews changes before the first commit and makes the local-only result explicit", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  await i18n.changeLanguage("en");
+  const status = { initialized: true, tokenConfigured: true, branch: "main", dirty: true, changedFiles: 3, ahead: 0, restorable: true,
+    remoteUrl: "https://github.com/owner/paper.git", repositoryName: "owner/paper",
+    latestCommit: null, commitIdentity: { name: "Owner", email: "owner@example.test" } };
+  const commit = { sha: "first", shortSha: "first", message: "First backup", authorName: "Owner", authoredAt: "2026-12-01" };
+  vi.mocked(api).mockImplementation(async (url) => {
+    if (url.endsWith("/diff")) return { title: "Working tree", diff: "+New source", truncated: false, omittedUntrackedFiles: 0 };
+    if (url.endsWith("/commit")) return { commit, status: { ...status, latestCommit: commit, dirty: false, changedFiles: 0, ahead: 1 } };
+    if (url.endsWith("/history")) return { commits: [commit] };
+    return { status };
+  });
+  host = document.createElement("div"); document.body.append(host); root = createRoot(host);
+  await act(async () => root.render(createElement(GitDialog, { open: true, project: { id: "project", name: "Paper" } as Project,
+    onBeforeMutation: async () => true, onOpenChange: vi.fn() })));
+  const summary = host.querySelector(".git-backup-status")!;
+  expect(summary.textContent).toMatch(/main.*3 changed files.*No commits to push/);
+  expect(host.querySelector(".git-repository-card")).toBeNull();
+  const [view, commitButton, push] = host.querySelectorAll<HTMLButtonElement>(".git-action-row button");
+  expect([view.textContent, commitButton.textContent, push.textContent]).toEqual(["View changes", "Commit", "Push"]);
+  expect(view.disabled).toBe(false);
+  await act(async () => view.click());
+  expect(host.querySelector(".git-diff")?.textContent).toContain("New source");
+  expect(host.querySelector(".git-discard-button")).toBeNull();
+  const tabs = host.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+  await act(async () => tabs[1].click());
+  expect(host.textContent).toContain("No commits yet.");
+  await act(async () => tabs[0].click());
+  await fillCommitMessage("First backup");
+  await act(async () => host.querySelectorAll<HTMLButtonElement>(".git-action-row button")[1].click());
+  expect(host.querySelector(".git-message.success")?.textContent).toBe("Committed locally. 1 commit to push.");
+  expect(host.querySelector(".git-backup-status")?.textContent).toMatch(/main.*Working tree clean.*1 commit to push/);
+  expect(vi.mocked(api).mock.calls.some(([url]) => url.endsWith("/history") || url.endsWith("/push"))).toBe(false);
+  await act(async () => tabs[1].click());
+  expect(host.querySelector(".git-history article")?.textContent).toContain("First backup");
+});
+
+it("ignores an obsolete history response without blocking commit and updates a loaded history list", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  await i18n.changeLanguage("en");
+  const previous = { sha: "first", shortSha: "first", message: "Earlier backup", authorName: "Owner", authoredAt: "2026-12-01" };
+  const status = { initialized: true, tokenConfigured: true, branch: "main", dirty: true, changedFiles: 1, ahead: 1,
+    latestCommit: previous, commitIdentity: { name: "Owner", email: "owner@example.test" } };
+  const fresh = (message: string) => ({ ...previous, sha: message, shortSha: message, message });
+  const obsolete = deferred<{ commits: typeof previous[] }>();
+  let historyLoads = 0;
+  let firstSignal: AbortSignal | null | undefined;
+  vi.mocked(api).mockImplementation(async (url, request) => {
+    if (url.endsWith("/history")) {
+      if (++historyLoads === 1) {
+        firstSignal = request?.signal;
+        return obsolete.promise;
+      }
+      if (historyLoads === 2) throw new Error("History unavailable");
+      return { commits: [fresh("Second backup"), previous] };
+    }
+    if (url.endsWith("/commit")) {
+      const commit = fresh(JSON.parse(String(request?.body)).message);
+      return { commit, status: { ...status, ahead: 2, latestCommit: commit } };
+    }
+    return { status };
+  });
+  host = document.createElement("div"); document.body.append(host); root = createRoot(host);
+  await act(async () => root.render(createElement(GitDialog, { open: true, project: { id: "project", name: "Paper" } as Project,
+    onBeforeMutation: async () => true, onOpenChange: vi.fn() })));
+  expect(historyLoads).toBe(0);
+  const tabs = host.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+  await act(async () => tabs[1].click());
+  expect(host.querySelector(".git-loading")).not.toBeNull();
+  await act(async () => tabs[0].click());
+  expect(firstSignal?.aborted).toBe(true);
+  const commitMessage = async (message: string) => {
+    await fillCommitMessage(message);
+    const button = host.querySelectorAll<HTMLButtonElement>(".git-action-row button")[1];
+    expect(button.disabled).toBe(false);
+    await act(async () => button.click());
+  };
+  await commitMessage("Second backup");
+  await act(async () => obsolete.resolve({ commits: [previous] }));
+  await act(async () => tabs[1].click());
+  expect(host.querySelector(".git-history-error [role=alert]")?.textContent).toBe("History unavailable");
+  await act(async () => host.querySelector<HTMLButtonElement>(".git-history-error button")!.click());
+  expect(host.querySelector(".git-history article strong")?.textContent).toBe("Second backup");
+
+  await act(async () => tabs[0].click());
+  await commitMessage("Third backup");
+  await act(async () => tabs[1].click());
+  expect([...host.querySelectorAll(".git-history article strong")].map((item) => item.textContent))
+    .toEqual(["Third backup", "Second backup", "Earlier backup"]);
+  expect(historyLoads).toBe(3);
+});
+
+async function fillCommitMessage(message: string): Promise<void> {
+  const textarea = host.querySelector<HTMLTextAreaElement>("textarea")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(textarea, message);
+    textarea.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
 
 it("keeps private selected on open and requires explicit opt-in to resume a public repository", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);

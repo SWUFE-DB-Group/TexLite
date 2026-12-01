@@ -684,12 +684,14 @@
     "identityInfo": "Author identity for new Git commits. These values are not written to Git configuration.",
     "commandsInfo": "Git commands",
     "commandsLocalOnly": "Creates a local commit only",
+    "commandsEmptyTree": "Before the first commit, compares with an empty tree",
     "commandsUntrackedDiff": "Also shows untracked files using",
     "commandsRestoreHint": "Restores tracked files; keeps untracked files",
     "detachedHead": "Return to the backup branch before committing or pushing.", "backupBranchMissing": "No local backup branch could be identified.", "detachedAt": "detached at {{revision}}", "commitMessage": "Commit message",
-    "commitPlaceholder": "Describe this backup…", "commit": "Commit", "committed": "Changes committed.", "commitFailed": "Commit failed", "noChangesToCommit": "There are no new changes to commit.",
+    "commitPlaceholder": "Describe this backup…", "commit": "Commit", "committed": "Committed locally.", "committedPending_one": "Committed locally. {{count}} commit to push.", "committedPending_other": "Committed locally. {{count}} commits to push.", "commitFailed": "Commit failed", "noChangesToCommit": "There are no new changes to commit.",
     "push": "Push", "pushed": "Push succeeded. The backup is up to date on GitHub.", "pushFailed": "Push failed", "noUnpushedCommits": "There are no commits waiting to be pushed.",
-    "workingDiff": "Working diff", "diffTitle": "Diff", "diffTruncated": "output truncated", "diffFontSize": "Diff font size", "diffFontDecrease": "Decrease diff font size", "diffFontIncrease": "Increase diff font size", "fullscreenDiff": "View diff full screen", "exitFullscreenDiff": "Exit full screen", "noChanges": "No differences to display.",
+    "pendingPush_zero": "No commits to push", "pendingPush_one": "{{count}} commit to push", "pendingPush_other": "{{count}} commits to push",
+    "workingDiff": "View changes", "diffTitle": "Diff", "diffTruncated": "output truncated", "diffFontSize": "Diff font size", "diffFontDecrease": "Decrease diff font size", "diffFontIncrease": "Increase diff font size", "fullscreenDiff": "View diff full screen", "exitFullscreenDiff": "Exit full screen", "noChanges": "No differences to display.",
     "history": "History", "historyHint": "Up to 100 recent commits", "noCommits": "No commits yet.", "viewCommitDiff": "View this commit's diff", "hideCommitDiff": "Hide this commit's diff",
     "checkoutVersion": "Checkout this version", "checkoutTitle": "Checkout version", "checkout": "Checkout",
     "checkoutDescription": "Checkout {{revision}} — {{message}}. By default Git preserves compatible uncommitted changes and refuses conflicts.",
@@ -697,7 +699,7 @@
     "returnToBranch": "Return to {{branch}}", "returnTitle": "Return to backup branch",
     "returnDescription": "Checkout {{branch}}. By default Git preserves compatible uncommitted changes and refuses conflicts.",
     "discardChanges": "Discard changes", "noChangesToDiscard": "There are no changes to discard.", "discardTitle": "Discard uncommitted changes",
-    "discardDescription": "Restore all tracked files to the current HEAD commit. Untracked files are unaffected.", "discardConfirm": "Discard changes"
+    "discardDescription": "Restore tracked files to the checked-out commit. Untracked files are kept.", "discardConfirm": "Discard changes"
   },
   "metrics": {
     "title": "System status", "description": "Live server health and recent operation latency. Values refresh every five seconds.", "refresh": "Refresh",

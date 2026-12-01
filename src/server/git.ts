@@ -106,7 +106,7 @@ export class ProjectGitService {
       latestCommit: null,
       commitIdentity
     };
-    const porcelain = (await this.git(root, ["status", "--porcelain=v1", "--", ...backupPaths])).stdout.trim();
+    const porcelain = (await this.git(root, ["status", "--porcelain=v1", "--untracked-files=all", "--", ...backupPaths])).stdout.trim();
     const branch = await this.currentBranch(root);
     const latestResult = await this.git(root, ["log", "-1", "--format=%H%x1f%h%x1f%an%x1f%ae%x1f%aI%x1f%s"], [128]);
     const upstreamResult = branch
@@ -339,7 +339,10 @@ export class ProjectGitService {
       output = (await this.git(root, ["show", "--no-ext-diff", "--format=fuller", "--unified=3", sha, "--"])).stdout;
     } else {
       const hasHead = (await this.git(root, ["rev-parse", "--verify", "HEAD"], [128])).code === 0;
-      if (hasHead) output = (await this.git(root, ["diff", "--no-ext-diff", "--unified=3", "HEAD", "--", ...backupPaths])).stdout;
+      // The empty tree is valid even in an unborn repository. Comparing to
+      // the working tree (rather than --cached) matches what Commit backs up.
+      const base = hasHead ? "HEAD" : (await this.git(root, ["hash-object", "-t", "tree", "--stdin"])).stdout.trim();
+      output = (await this.git(root, ["diff", "--no-ext-diff", "--unified=3", base, "--", ...backupPaths])).stdout;
       const untracked = (await this.git(root, ["ls-files", "--others", "--exclude-standard", "-z", "--", ...backupPaths])).stdout
         .split("\0").filter(Boolean);
       let previewed = 0;

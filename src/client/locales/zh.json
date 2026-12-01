@@ -672,12 +672,14 @@
     "identityInfo": "新建 Git 提交的作者身份，不会写入 Git 配置。",
     "commandsInfo": "Git 命令说明",
     "commandsLocalOnly": "仅创建本地提交",
+    "commandsEmptyTree": "首次提交前与空目录树比较",
     "commandsUntrackedDiff": "未跟踪文件另用以下命令展示",
     "commandsRestoreHint": "恢复已跟踪文件，保留未跟踪文件",
     "detachedHead": "请先返回备份分支，再提交或推送。", "backupBranchMissing": "无法确定本地备份分支。", "detachedAt": "detached 于 {{revision}}", "commitMessage": "提交说明",
-    "commitPlaceholder": "说明本次备份的内容…", "commit": "提交", "committed": "修改已提交。", "commitFailed": "提交失败", "noChangesToCommit": "当前没有新的修改可以提交。",
+    "commitPlaceholder": "说明本次备份的内容…", "commit": "提交", "committed": "已提交到本地。", "committedPending_one": "已提交到本地，{{count}} 个提交待推送。", "committedPending_other": "已提交到本地，{{count}} 个提交待推送。", "commitFailed": "提交失败", "noChangesToCommit": "当前没有新的修改可以提交。",
     "push": "推送", "pushed": "推送成功，GitHub 备份已是最新。", "pushFailed": "推送失败", "noUnpushedCommits": "没有尚未推送的提交。",
-    "workingDiff": "当前差异", "diffTitle": "差异", "diffTruncated": "输出已截断", "diffFontSize": "差异字体大小", "diffFontDecrease": "减小差异字体", "diffFontIncrease": "增大差异字体", "fullscreenDiff": "全屏查看差异", "exitFullscreenDiff": "退出全屏", "noChanges": "没有可显示的差异。",
+    "pendingPush_zero": "没有待推送的提交", "pendingPush_one": "{{count}} 个提交待推送", "pendingPush_other": "{{count}} 个提交待推送",
+    "workingDiff": "查看更改", "diffTitle": "差异", "diffTruncated": "输出已截断", "diffFontSize": "差异字体大小", "diffFontDecrease": "减小差异字体", "diffFontIncrease": "增大差异字体", "fullscreenDiff": "全屏查看差异", "exitFullscreenDiff": "退出全屏", "noChanges": "没有可显示的差异。",
     "history": "提交历史", "historyHint": "最多显示最近 100 次提交", "noCommits": "尚无提交。", "viewCommitDiff": "查看该提交的差异", "hideCommitDiff": "收起该提交的差异",
     "checkoutVersion": "checkout 到该版本", "checkoutTitle": "Checkout 版本", "checkout": "Checkout",
     "checkoutDescription": "将 checkout 到 {{revision}} — {{message}}。默认由 Git 保留兼容的未提交修改，发生冲突时拒绝操作。",
@@ -685,7 +687,7 @@
     "returnToBranch": "返回 {{branch}}", "returnTitle": "返回备份分支",
     "returnDescription": "将 checkout 到 {{branch}}。默认由 Git 保留兼容的未提交修改，发生冲突时拒绝操作。",
     "discardChanges": "撤销修改", "noChangesToDiscard": "当前没有可以撤销的修改。", "discardTitle": "撤销未提交修改",
-    "discardDescription": "把所有已跟踪文件恢复到当前 HEAD（上次 commit）。未跟踪文件不受影响。", "discardConfirm": "确认撤销"
+    "discardDescription": "将已跟踪文件恢复到当前检出的提交。未跟踪文件会保留。", "discardConfirm": "确认丢弃"
   },
   "metrics": {
     "title": "系统状态", "description": "服务器实时健康状态和近期操作耗时，每五秒自动刷新。", "refresh": "刷新",

@@ -32,7 +32,9 @@ export function GitDialog({ open, project, onOpenChange, onBeforeMutation }: {
   const { t, i18n } = useTranslation();
   const [status, setStatus] = useState<ProjectGitStatus | null>(null);
   const [tab, setTab] = useState<"project" | "history">("project");
-  const [commits, setCommits] = useState<GitCommit[]>([]);
+  const [commits, setCommits] = useState<GitCommit[] | null>(null);
+  const [historyError, setHistoryError] = useState("");
+  const [historyRetry, setHistoryRetry] = useState(0);
   const [repositoryName, setRepositoryName] = useState(() => suggestedRepositoryName(project.name));
   const [isPrivate, setIsPrivate] = useState(true);
   const [reportedPendingRepository, setReportedPendingRepository] = useState<PendingGitRepository | null>(null);
@@ -50,8 +52,9 @@ export function GitDialog({ open, project, onOpenChange, onBeforeMutation }: {
   const [diffFontSize, setDiffFontSize] = useState(10);
   const diffSectionRef = useRef<HTMLElement>(null);
 
-  const load = async (resetSections = false) => {
-    const result = await api<{ status: ProjectGitStatus }>(`/api/projects/${project.id}/git`);
+  const load = async (resetSections = false, signal?: AbortSignal) => {
+    const result = await api<{ status: ProjectGitStatus }>(`/api/projects/${project.id}/git`, { signal });
+    if (signal?.aborted) return;
     setStatus(result.status);
     if (resetSections) {
       setAuthenticationExpanded(!result.status.tokenConfigured);
@@ -60,10 +63,6 @@ export function GitDialog({ open, project, onOpenChange, onBeforeMutation }: {
         setRepositoryName(result.status.pendingRepository.name);
       }
     }
-    if (result.status.initialized && result.status.latestCommit) {
-      const history = await api<{ commits: GitCommit[] }>(`/api/projects/${project.id}/git/history`);
-      setCommits(history.commits);
-    } else setCommits([]);
   };
 
   useEffect(() => {
@@ -72,14 +71,37 @@ export function GitDialog({ open, project, onOpenChange, onBeforeMutation }: {
       setDiffFullscreen(false);
       return;
     }
+    const controller = new AbortController();
+    setStatus(null); setCommits(null); setHistoryError("");
     setError(""); setNotice(""); setDiff(null); setTab("project");
     setDiffFullscreen(false);
     setRepositoryName(suggestedRepositoryName(project.name));
     setIsPrivate(true);
     setReportedPendingRepository(null);
     setBusy("load");
-    void onBeforeMutation().then(() => load(true)).catch((reason) => setError(reason instanceof Error ? reason.message : t("errors.generic"))).finally(() => setBusy(""));
+    void onBeforeMutation().then(async () => {
+      if (!controller.signal.aborted) await load(true, controller.signal);
+    }).catch((reason) => {
+      if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : t("errors.generic"));
+    }).finally(() => {
+      if (!controller.signal.aborted) setBusy("");
+    });
+    return () => controller.abort();
   }, [open, project.id]);
+
+  const canLoadHistory = Boolean(status?.initialized && status.latestCommit);
+  useEffect(() => {
+    if (!open || tab !== "history" || !canLoadHistory || commits !== null) return;
+    const controller = new AbortController();
+    setHistoryError("");
+    void api<{ commits: GitCommit[] }>(`/api/projects/${project.id}/git/history`, { signal: controller.signal })
+      .then((result) => {
+        if (!controller.signal.aborted) setCommits(result.commits);
+      }).catch((reason) => {
+        if (!controller.signal.aborted) setHistoryError(reason instanceof Error ? reason.message : t("errors.generic"));
+      });
+    return () => controller.abort();
+  }, [open, project.id, tab, canLoadHistory, commits, historyRetry, t]);
 
   useEffect(() => {
     const onFullscreenChange = () => setDiffFullscreen(document.fullscreenElement === diffSectionRef.current);
@@ -139,10 +161,11 @@ export function GitDialog({ open, project, onOpenChange, onBeforeMutation }: {
       method: "POST", body: JSON.stringify({ message: commitMessage })
     });
     setStatus(result.status);
-    setCommits((current) => [result.commit, ...current.filter((item) => item.sha !== result.commit.sha)].slice(0, 100));
+    setCommits((current) => current === null ? null : [result.commit, ...current.filter((item) => item.sha !== result.commit.sha)].slice(0, 100));
     setCommitMessage("");
     setDiff(null);
-  }, t("git.committed"), t("git.commitFailed"));
+    setNotice(result.status.ahead > 0 ? t("git.committedPending", { count: result.status.ahead }) : t("git.committed"));
+  }, undefined, t("git.commitFailed"));
 
   const push = () => run("push", async () => {
     if (!(await onBeforeMutation())) throw new Error(t("errors.collaborationUnavailable"));
@@ -226,7 +249,7 @@ export function GitDialog({ open, project, onOpenChange, onBeforeMutation }: {
 
         <section className="git-section">
           <button className="git-section-toggle" type="button" aria-expanded={repositoryExpanded} onClick={() => setRepositoryExpanded((current) => !current)}><span className="git-section-heading"><FolderGit2 size={16} /><span><strong>{t("git.repository")}</strong><small>{status.remoteUrl ? status.repositoryName ?? status.remoteUrl : status.initialized ? t("git.localReady") : t("git.localPending")}</small></span></span>{repositoryExpanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}</button>
-          {repositoryExpanded && <div className="git-section-content">{status.remoteUrl ? <div className="git-repository-card"><div><strong>{status.repositoryName ?? t("git.origin")}</strong><small>{status.branch ?? t("git.detachedAt", { revision: status.latestCommit?.shortSha ?? "HEAD" })} · {status.dirty ? t("git.changedFiles", { count: status.changedFiles }) : t("git.clean")}</small></div>{status.repositoryHtmlUrl && <a href={status.repositoryHtmlUrl} target="_blank" rel="noreferrer"><ExternalLink size={14} />{t("git.openGitHub")}</a>}</div> : <>
+          {repositoryExpanded && <div className="git-section-content">{status.remoteUrl ? <div className="git-repository-card"><strong>{status.repositoryName ?? t("git.origin")}</strong>{status.repositoryHtmlUrl && <a href={status.repositoryHtmlUrl} target="_blank" rel="noreferrer"><ExternalLink size={14} />{t("git.openGitHub")}</a>}</div> : <>
               <label className="form-field">{t("git.repositoryName")}<input value={repositoryName} onChange={(event) => setRepositoryName(event.target.value)} /></label>
               <label className="checkbox-field"><input type="checkbox" checked={isPrivate} onChange={(event) => setIsPrivate(event.target.checked)} />{t("git.privateRepository")}</label>
               {visibilityConflict && <p className="warning" role="alert"><AlertTriangle size={15} aria-hidden="true" />
@@ -237,23 +260,58 @@ export function GitDialog({ open, project, onOpenChange, onBeforeMutation }: {
         </section>
 
         {status.initialized && <section className="git-section">
-          <div className="git-section-heading"><GitCommitHorizontal size={16} /><div><div className="git-section-title"><strong>{t("git.commitAndPush")}</strong><InfoPopover label={t("git.commandsInfo")} content={<GitCommandsHelp />} /></div><small className="git-identity-line">{status.branch
+          <div className="git-section-heading"><GitCommitHorizontal size={16} /><div><div className="git-section-title"><strong>{t("git.commitAndPush")}</strong><InfoPopover label={t("git.commandsInfo")} content={<GitCommandsHelp hasCommit={Boolean(status.latestCommit)} />} /></div><small className="git-identity-line">{status.branch
             ? <>{t("git.identityPrefix")}{" "}<span className="git-identity-name">{status.commitIdentity.name}</span>{" <"}<span className="git-identity-email">{status.commitIdentity.email}</span>{">"}</>
             : t(status.defaultBranch ? "git.detachedHead" : "git.backupBranchMissing")}</small></div></div>
+          <p className="git-backup-status">
+            <strong><GitBranch size={14} aria-hidden="true" />{status.branch ?? t("git.detachedAt", { revision: status.latestCommit?.shortSha ?? "HEAD" })}</strong>
+            <span><span aria-hidden="true">·</span>{status.dirty ? t("git.changedFiles", { count: status.changedFiles }) : t("git.clean")}</span>
+            {status.branch && <span><span aria-hidden="true">·</span>{t("git.pendingPush", { count: status.ahead })}</span>}
+          </p>
           <label className="form-field">{t("git.commitMessage")}<textarea rows={3} value={commitMessage} placeholder={t("git.commitPlaceholder")} onChange={(event) => setCommitMessage(event.target.value)} /></label>
-          <div className="git-action-row"><button title={!status.dirty ? t("git.noChangesToCommit") : undefined} disabled={Boolean(busy) || !status.branch || !status.dirty || !commitMessage.trim()} onClick={commit}>{busy === "commit" ? <LoaderCircle className="spin" size={14} /> : <GitCommitHorizontal size={14} />}{t("git.commit")}</button><button title={status.ahead === 0 && status.branch && status.remoteUrl && status.tokenConfigured && status.latestCommit ? t("git.noUnpushedCommits") : undefined} disabled={Boolean(busy) || !status.branch || !status.tokenConfigured || !status.remoteUrl || !status.latestCommit || status.ahead === 0} onClick={push}>{busy === "push" ? <LoaderCircle className="spin" size={14} /> : <CloudUpload size={14} />}{t("git.push")}{status.ahead > 0 && <span className="git-count">{status.ahead}</span>}</button><button aria-pressed={workingDiffOpen} className={workingDiffOpen ? "is-active" : undefined} disabled={Boolean(busy) || !status.latestCommit} onClick={() => toggleDiff()}>{busy === "diff" ? <LoaderCircle className="spin" size={14} /> : workingDiffOpen ? <EyeOff size={14} /> : <Eye size={14} />}{t("git.workingDiff")}</button><button className="git-discard-button" title={!status.restorable ? t("git.noChangesToDiscard") : t("git.discardChanges")} disabled={Boolean(busy) || !status.latestCommit || !status.restorable} onClick={() => setDiscardOpen(true)}><RotateCcw size={14} />{t("git.discardChanges")}</button>{!status.branch && status.defaultBranch && <button disabled={Boolean(busy)} onClick={() => { setForceCheckout(false); setCheckoutTarget("branch"); }}><GitBranch size={14} />{t("git.returnToBranch", { branch: status.defaultBranch })}</button>}</div>
+          <div className="git-action-row">
+            <button type="button" aria-pressed={workingDiffOpen} className={workingDiffOpen ? "is-active" : undefined} disabled={Boolean(busy) || (!status.dirty && !workingDiffOpen)} onClick={() => toggleDiff()}>
+              {busy === "diff" ? <LoaderCircle className="spin" size={14} /> : workingDiffOpen ? <EyeOff size={14} /> : <Eye size={14} />}{t("git.workingDiff")}
+            </button>
+            <button type="button" title={!status.dirty ? t("git.noChangesToCommit") : undefined} disabled={Boolean(busy) || !status.branch || !status.dirty || !commitMessage.trim()} onClick={commit}>
+              {busy === "commit" ? <LoaderCircle className="spin" size={14} /> : <GitCommitHorizontal size={14} />}{t("git.commit")}
+            </button>
+            <button type="button" title={status.ahead === 0 && status.branch && status.remoteUrl && status.tokenConfigured && status.latestCommit ? t("git.noUnpushedCommits") : undefined} disabled={Boolean(busy) || !status.branch || !status.tokenConfigured || !status.remoteUrl || !status.latestCommit || status.ahead === 0} onClick={push}>
+              {busy === "push" ? <LoaderCircle className="spin" size={14} /> : <CloudUpload size={14} />}{t("git.push")}
+            </button>
+            {!status.branch && status.defaultBranch && <button type="button" disabled={Boolean(busy)} onClick={() => { setForceCheckout(false); setCheckoutTarget("branch"); }}><GitBranch size={14} />{t("git.returnToBranch", { branch: status.defaultBranch })}</button>}
+          </div>
         </section>}
 
         </>}
 
-        {diff && <section ref={diffSectionRef} className={`git-section git-diff-section${diffFullscreen ? " is-fullscreen" : ""}`}><div className="git-diff-heading"><div className="git-section-heading"><GitCompareArrows size={16} /><div><strong>{t("git.diffTitle")}</strong><small>{diff.title}{diff.truncated ? ` · ${t("git.diffTruncated")}` : ""}{diff.omittedUntrackedFiles > 0 ? ` · ${t("git.diffOmittedUntrackedFiles", { count: diff.omittedUntrackedFiles })}` : ""}</small></div></div><div className="git-diff-controls"><div className="git-diff-font-controls" role="group" aria-label={t("git.diffFontSize")}><button type="button" className="git-diff-font-button" disabled={diffFontSize <= 8} title={t("git.diffFontDecrease")} aria-label={t("git.diffFontDecrease")} onClick={() => setDiffFontSize((current) => Math.max(8, current - 1))}><Minus size={14} /></button><span className="git-diff-font-value" aria-live="polite">{diffFontSize}px</span><button type="button" className="git-diff-font-button" disabled={diffFontSize >= 24} title={t("git.diffFontIncrease")} aria-label={t("git.diffFontIncrease")} onClick={() => setDiffFontSize((current) => Math.min(24, current + 1))}><Plus size={14} /></button></div><button type="button" className="git-diff-fullscreen" title={diffFullscreen ? t("git.exitFullscreenDiff") : t("git.fullscreenDiff")} aria-label={diffFullscreen ? t("git.exitFullscreenDiff") : t("git.fullscreenDiff")} onClick={() => void toggleDiffFullscreen()}>{diffFullscreen ? <Minimize2 size={15} /> : <Maximize2 size={15} />}</button></div></div><GitDiffView content={diff.diff} empty={t("git.noChanges")} fontSize={diffFontSize} /></section>}
+        {diff && <section ref={diffSectionRef} className={`git-section git-diff-section${diffFullscreen ? " is-fullscreen" : ""}`}>
+          <div className="git-diff-heading">
+            <div className="git-section-heading"><GitCompareArrows size={16} /><div><strong>{t("git.diffTitle")}</strong><small>{diff.title}{diff.truncated ? ` · ${t("git.diffTruncated")}` : ""}{diff.omittedUntrackedFiles > 0 ? ` · ${t("git.diffOmittedUntrackedFiles", { count: diff.omittedUntrackedFiles })}` : ""}</small></div></div>
+            <div className="git-diff-controls">
+              <div className="git-diff-font-controls" role="group" aria-label={t("git.diffFontSize")}><button type="button" className="git-diff-font-button" disabled={diffFontSize <= 8} title={t("git.diffFontDecrease")} aria-label={t("git.diffFontDecrease")} onClick={() => setDiffFontSize((current) => Math.max(8, current - 1))}><Minus size={14} /></button><span className="git-diff-font-value" aria-live="polite">{diffFontSize}px</span><button type="button" className="git-diff-font-button" disabled={diffFontSize >= 24} title={t("git.diffFontIncrease")} aria-label={t("git.diffFontIncrease")} onClick={() => setDiffFontSize((current) => Math.min(24, current + 1))}><Plus size={14} /></button></div>
+              <button type="button" className="git-diff-fullscreen" title={diffFullscreen ? t("git.exitFullscreenDiff") : t("git.fullscreenDiff")} aria-label={diffFullscreen ? t("git.exitFullscreenDiff") : t("git.fullscreenDiff")} onClick={() => void toggleDiffFullscreen()}>{diffFullscreen ? <Minimize2 size={15} /> : <Maximize2 size={15} />}</button>
+            </div>
+          </div>
+          <GitDiffView content={diff.diff} empty={t("git.noChanges")} fontSize={diffFontSize} />
+          {workingDiffOpen && status.latestCommit && !diffFullscreen && <div className="git-diff-actions">
+            <button type="button" className="git-discard-button" title={!status.restorable ? t("git.noChangesToDiscard") : undefined} disabled={Boolean(busy) || !status.restorable} onClick={() => setDiscardOpen(true)}>
+              <RotateCcw size={14} />{t("git.discardChanges")}
+            </button>
+          </div>}
+        </section>}
 
         {tab === "history" && <section className="git-section">
           <div className="git-section-heading"><GitBranch size={16} /><div><strong>{t("git.history")}</strong><small>{t("git.historyHint")}</small></div></div>
-          <div className="git-history">{commits.map((commitItem) => {
+          {!canLoadHistory || commits?.length === 0 ? <p className="muted git-history-empty">{t("git.noCommits")}</p>
+            : historyError ? <div className="git-history-error">
+              <p className="git-message error" role="alert">{historyError}</p>
+              <button type="button" onClick={() => { setHistoryError(""); setHistoryRetry((current) => current + 1); }}>{t("common.retry")}</button>
+            </div> : commits === null ? <div className="git-loading" role="status"><LoaderCircle className="spin" size={18} aria-hidden="true" />{t("common.loading")}</div>
+            : <div className="git-history">{commits.map((commitItem) => {
             const diffOpen = diff?.revision === commitItem.sha;
             return <article key={commitItem.sha}><code>{commitItem.shortSha}</code><div><strong>{commitItem.message}</strong><small>{commitItem.authorName} · {formatDateTime(commitItem.authoredAt, i18n.resolvedLanguage)}</small></div><span data-texlite-tooltip-always><button type="button" className={diffOpen ? "is-active" : undefined} title={t(diffOpen ? "git.hideCommitDiff" : "git.viewCommitDiff")} aria-label={t(diffOpen ? "git.hideCommitDiff" : "git.viewCommitDiff")} aria-pressed={diffOpen} disabled={Boolean(busy)} onClick={() => toggleDiff(commitItem.sha)}>{diffOpen ? <EyeOff size={14} /> : <Eye size={14} />}</button><button type="button" title={t("git.checkoutVersion")} disabled={Boolean(busy)} onClick={() => { setForceCheckout(false); setCheckoutTarget(commitItem); }}><Undo2 size={14} /></button></span></article>;
-          })}{commits.length === 0 && <p className="muted git-history-empty">{t("git.noCommits")}</p>}</div>
+          })}</div>}
         </section>}
       </>}
     </div>
@@ -266,7 +324,7 @@ export function GitDialog({ open, project, onOpenChange, onBeforeMutation }: {
   </>;
 }
 
-function GitCommandsHelp() {
+function GitCommandsHelp({ hasCommit }: { hasCommit: boolean }) {
   const { t } = useTranslation();
   return <ul className="git-command-help">
     <li><strong>{t("git.commit")}</strong>
@@ -277,7 +335,8 @@ function GitCommandsHelp() {
       <code><b>git push</b> --set-upstream origin HEAD:refs/heads/&lt;branch&gt;</code>
     </li>
     <li><strong>{t("git.workingDiff")}</strong>
-      <code><b>git diff</b> --no-ext-diff --unified=3 HEAD --</code>
+      <code><b>git diff</b> --no-ext-diff --unified=3 {hasCommit ? "HEAD" : "<empty-tree>"} --</code>
+      {!hasCommit && <p>{t("git.commandsEmptyTree")}</p>}
       <p>{t("git.commandsUntrackedDiff")}</p>
       <code><b>git diff</b> --no-index -- /dev/null &lt;file&gt;</code>
     </li>
