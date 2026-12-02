@@ -27,18 +27,18 @@ const zh: Record<keyof typeof en, string> = {
   SUGGESTION_RECOVERY_FAILED: "无法恢复已保存的修改建议，请先检查服务器日志，再修改此项目。"
 };
 const zhHant: Record<keyof typeof en, string> = {
-  SUGGESTION_INVALID: "請選取一段原始碼，並提供不同的替換內容（最多 50,000 個字元）。",
+  SUGGESTION_INVALID: "請選取一段原始碼，並提供與原文不同的取代文字（最多 50,000 個字元）。",
   SUGGESTION_REVIEWER_INVALID: "請選擇對本專案有寫入權限的審核人。",
   SUGGESTION_SELF_REVIEW: "批註作者不能審核自己的修改建議。",
   SUGGESTION_REVIEW_FORBIDDEN: "只有仍有寫入權限的指定審核人可以審核此建議。",
   SUGGESTION_SOURCE_CHANGED: "原文已修改或無法定位，請根據目前原始碼重新提出建議。",
   SUGGESTION_EXISTS: "此討論已有修改建議。",
-  SUGGESTION_PENDING: "請先審核待處理的修改建議，再解決此討論。",
+  SUGGESTION_PENDING: "請先審核待處理的修改建議，再將討論標示為已解決。",
   SUGGESTION_THREAD_RESOLVED: "請重新開啟此討論，再編輯或審核修改建議。",
   SUGGESTION_DECIDED: "此建議已完成審核。",
   SUGGESTION_UPDATED: "修改建議已更新，請查看最新內容後再試。",
-  SUGGESTION_APPLYING: "修改正在儲存，請重試接受以完成操作，不要手動重複套用。",
-  SUGGESTION_RECOVERY_FAILED: "無法復原已儲存的修改建議，請先檢查伺服器日誌，再修改此專案。"
+  SUGGESTION_APPLYING: "修改正在儲存。請再次點選「接受修改」以完成操作，不要手動套用同一項修改。",
+  SUGGESTION_RECOVERY_FAILED: "無法完成先前的修改建議。請先檢查伺服器記錄，再編輯專案。"
 };
 export const suggestionMessages = { en, zh, "zh-Hant": zhHant };
 export const defaultSuggestionComments = { en: "Suggested change", zh: "修改意见", "zh-Hant": "修改意見" };

@@ -14,9 +14,9 @@ export const tikzGalleryMessages = {
     selectHint: "选择一个图以查看详情。", requires: "依赖", brandNotice: "品牌标识归其所有者所有。"
   } satisfies typeof en,
   "zh-Hant": {
-    title: "TikZ 圖庫", description: "將可編輯的圖加入此專案。", search: "搜尋圖",
-    typeLabel: "圖的類型", categoryLabel: "圖示分類", types: { template: "範本", example: "範例", icon: "圖示", plot: "資料圖" },
+    title: "TikZ 圖庫", description: "將可編輯的圖表加入專案。", search: "搜尋圖表",
+    typeLabel: "圖表類型", categoryLabel: "圖示分類", types: { template: "範本", example: "範例", icon: "圖示", plot: "資料圖表" },
     destination: "儲存為", import: "匯入", empty: "沒有符合搜尋條件的圖。",
-    selectHint: "選擇一個圖以檢視詳情。", requires: "相依套件", brandNotice: "品牌標識歸其所有者所有。"
+    selectHint: "選取圖表即可檢視詳細資料。", requires: "所需套件", brandNotice: "品牌標誌的權利歸各品牌所有。"
   } satisfies typeof en
 };
