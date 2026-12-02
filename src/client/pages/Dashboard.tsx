@@ -6,7 +6,7 @@ import { ConfirmDialog, Modal } from "../Dialog";
 import type { DashboardData, Project, ProjectCatalogCounts, ProjectListPagination, ProjectOwnershipScope, ProjectTag, SiteConfig, TagColor, User } from "../types";
 import i18n from "../i18n";
 import { errorMessage } from "../errors";
-import { Activity, AlertTriangle, Archive, ArrowDownUp, ArrowLeft, ArrowRightLeft, BookMarked, ChevronLeft, ChevronRight, FileArchive, FolderKanban, FolderOpen, FolderPlus, LayoutGrid, List, LoaderCircle, Sparkles, Tags, TerminalSquare, Upload, Users, X } from "lucide-react";
+import { Activity, AlertTriangle, Archive, ArrowDownUp, ArrowLeft, ArrowRightLeft, BookMarked, ChevronLeft, ChevronRight, FileArchive, FolderKanban, FolderOpen, FolderPlus, LayoutGrid, List, LoaderCircle, SearchX, Sparkles, Tags, TerminalSquare, Upload, Users, X } from "lucide-react";
 import { UserMenu } from "../UserMenu";
 import { SiteFooter, SiteLogo } from "./SiteChrome";
 import { UpdateNotification } from "../UpdateNotification";
@@ -84,6 +84,7 @@ export function Dashboard({ site, user, initialData, onDataChange, onUser, onOpe
   const [importPhase, setImportPhase] = useState<"uploading" | "processing" | null>(null);
   const [importProgress, setImportProgress] = useState<number | null>(null);
   const importInput = useRef<HTMLInputElement>(null);
+  const projectSearchInput = useRef<HTMLInputElement>(null);
   const tagFilterControl = useRef<HTMLDivElement>(null);
   const [importing, setImporting] = useState(false);
   const [query, setQuery] = useState(() => initialData?.filters.search ?? "");
@@ -413,7 +414,7 @@ export function Dashboard({ site, user, initialData, onDataChange, onUser, onOpe
       {error && <p className="error">{error}</p>}
       <div className="project-catalog-content">
         <section id="project-catalog-panel" role="tabpanel" aria-labelledby={`project-tab-${ownership}`} aria-busy={!resultsCurrent && !error}>
-          <div className="project-toolbar"><input type="search" placeholder={t("projects.search")} value={query} onChange={(event) => { setQuery(event.target.value); setPage(1); }} />
+          <div className="project-toolbar"><input ref={projectSearchInput} type="search" placeholder={t("projects.search")} value={query} onChange={(event) => { setQuery(event.target.value); setPage(1); }} />
             <div ref={tagFilterControl} className={`project-tag-filter${tagFilter ? " has-active-filter" : ""}`}>
               <button
                 type="button"
@@ -536,7 +537,14 @@ export function Dashboard({ site, user, initialData, onDataChange, onUser, onOpe
             onDelete={() => { setDeleteProject(project); setDeleteError(""); }}
           />)}
         {resultsCurrent && displayedProjects.length === 0 && (query.trim() || tagFilter
-          ? <div className="empty">{t("projects.noMatches")}</div>
+          ? <div className="project-empty project-empty-no-matches">
+              <span className="project-empty-icon"><SearchX size={22} strokeWidth={1.5} aria-hidden="true" /></span>
+              <div role="status"><h2>{t("projects.noMatches")}</h2><p>{t("projects.noMatchesDescription")}</p></div>
+              <button type="button" className="project-empty-action" onClick={(event) => {
+                setQuery(""); changeTagFilter(""); setTagFiltersOpen(false);
+                if (event.detail === 0) projectSearchInput.current?.focus();
+              }}><X size={14} aria-hidden="true" />{t("projects.clearFilters")}</button>
+            </div>
           : showArchived ? <div className="project-empty project-empty-archived">
               <span className="project-empty-icon"><Archive aria-hidden="true" size={25} strokeWidth={1.5} /></span>
               <h2>{t("projects.noArchived")}</h2>

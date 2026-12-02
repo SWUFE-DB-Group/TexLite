@@ -189,6 +189,28 @@ describe("project ownership tabs", () => {
     expect(host.querySelector('.project-empty-archived')).toBeNull();
   });
 
+  it.each(["grid", "list"])("clears search and tag filters from the empty %s without leaving the current scope", async (view) => {
+    localStorage.setItem(scopedStorageKey("texlite-project-view"), view);
+    archived.add("shared-0");
+    await render();
+    await click("#project-tab-shared");
+    await click(".project-scope button:last-child");
+    await click(".project-tag-toggle");
+    await click(".project-tag-filters button:last-child");
+    await changeSearch("Not found");
+
+    expect(host.querySelector(".project-empty-no-matches h2")?.textContent).toBe(i18n.t("projects.noMatches"));
+    expect(lastParams().get("tag")).toBe(tag.id);
+    await click(".project-empty-no-matches .project-empty-action");
+    expect(lastParams().has("search")).toBe(false);
+    expect(lastParams().has("tag")).toBe(false);
+    expect(lastParams().get("archived")).toBe("1");
+    expect(lastParams().get("scope")).toBe("shared");
+    expect(document.activeElement).toBe(host.querySelector('.project-toolbar input[type="search"]'));
+    expect(host.querySelector(".project-empty-no-matches")).toBeNull();
+    expect(names()).toEqual(["Shared Paper 0"]);
+  });
+
   it("counts archived projects across pages and filters within each ownership category, including cached data", async () => {
     projects = [...Array.from({ length: 70 }, (_, index) => makeProject(true, index)), makeProject(false, 0)];
     projects.slice(0, 35).forEach((project) => archived.add(project.id));
