@@ -27,7 +27,7 @@ beforeEach(async () => {
   vi.mocked(apiUpload).mockReset();
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
   await act(async () => root.render(createElement(Dashboard, { site, user,
-    initialData: { projects: [], tags: [], pagination, counts, archivedCounts: counts, filters: { ownership: "all", archived: false, search: "", tag: "", sort: "updated" } },
+    initialData: { projects: [], tags: [], pagination, counts, archivedCounts: counts, filters: { ownership: "all", activity: "active", browseActivity: "active", search: "", tag: "", sort: "updated" } },
     onDataChange: () => {}, onUser: () => {}, onOpenProject: opened })));
   await act(async () => host.querySelector<HTMLButtonElement>(`button[aria-label="${i18n.t("projects.upload")}"]`)!.click());
   const input = dialog().querySelector<HTMLInputElement>('input[type="file"]')!;

@@ -1,4 +1,4 @@
-import type { ProjectCatalogCounts, ProjectOwnershipScope, ProjectSourcePreview } from "../shared/projectCatalog";
+import type { ProjectActivityScope, ProjectCatalogCounts, ProjectOwnershipScope, ProjectSourcePreview } from "../shared/projectCatalog";
 import type { HistoryVersion } from "../shared/historyProtocol";
 
 export type {
@@ -89,7 +89,8 @@ export type { ProjectOwnershipScope, ProjectCatalogCounts } from "../shared/proj
 
 export interface ProjectCatalogFilters {
   ownership: ProjectOwnershipScope;
-  archived: boolean;
+  activity: ProjectActivityScope;
+  browseActivity: ProjectActivityScope;
   search: string;
   tag: string;
   sort: "updated" | "created";

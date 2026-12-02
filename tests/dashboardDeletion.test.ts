@@ -16,7 +16,7 @@ const site: SiteConfig = { siteName: "TexLite", adminEmail: "", basePath: "", mi
 const project = (id: string): Project => ({ id, ownerId: "owner", ownerDisplayName: "Alice", name: id,
   mainFile: "main.tex", lastModifiedBy: "owner", latexmkrc: null, engine: "pdflatex", icon: null,
   chktexEnabled: false, permission: "owner", tags: [], createdAt: "2026-01-01", updatedAt: "2026-01-01" });
-const filters = { ownership: "all", archived: false, search: "", tag: "", sort: "updated" } as const;
+const filters = { ownership: "all", activity: "active", browseActivity: "active", search: "", tag: "", sort: "updated" } as const;
 const archivedCounts = { all: 0, owned: 0, shared: 0 };
 
 let host: HTMLDivElement;

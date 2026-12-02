@@ -1639,11 +1639,30 @@ fs.writeFileSync(args.find((arg) => arg.startsWith("-outdir=")).slice(8) + "/arc
           expect(result.projects).toHaveLength(total - (lastPage - 1) * pageSize);
         }
       }
+      const mixed = await list("&scope=shared");
+      expect(mixed.pagination).toMatchObject({ total: 2, page: 1 });
+      expect(mixed.projects).toEqual([
+        expect.objectContaining({ id: shared[0], archived: true }),
+        expect.objectContaining({ id: shared[1], archived: false })
+      ]);
+      expect(await list("&scope=owned&activity=all&page=99")).toMatchObject({
+        pagination: { total: 31, page: 7, totalPages: 7 }, archivedCounts: expectedArchived
+      });
+      expect(await list("&scope=shared&activity=active")).toMatchObject({
+        projects: [expect.objectContaining({ id: shared[1], archived: false })], pagination: { total: 1 }
+      });
+      expect(await list("&scope=shared&activity=archived")).toMatchObject({
+        projects: [expect.objectContaining({ id: shared[0], archived: true })], pagination: { total: 1 }
+      });
       db.prepare("INSERT INTO user_tags (id, user_id, name, color, created_at, updated_at) VALUES (?, ?, ?, 'blue', ?, ?)")
         .run(tagId, ownerId, suffix, timestamp, timestamp);
       const tagLink = db.prepare("INSERT INTO user_project_tag_links (project_id, tag_id, created_at) VALUES (?, ?, ?)");
       for (const id of [owned[0], shared[1], hidden]) tagLink.run(id, tagId, timestamp);
-      expect((await list(`&tag=${tagId}&scope=owned`))).toMatchObject({ counts: { all: 2, owned: 1, shared: 1 }, projects: [], pagination: { total: 0 } });
+      expect((await list(`&tag=${tagId}&scope=owned&activity=active`))).toMatchObject({ counts: { all: 2, owned: 1, shared: 1 }, projects: [], pagination: { total: 0 } });
+      expect(await list(`&tag=${tagId}`)).toMatchObject({
+        projects: expect.arrayContaining([expect.objectContaining({ id: owned[0], archived: true }),
+          expect.objectContaining({ id: shared[1], archived: false })]), pagination: { total: 2 }
+      });
       expect((await list(`&tag=${tagId}&archived=1`))).toMatchObject({ counts: { all: 2, owned: 1, shared: 1 }, pagination: { total: 1 } });
       expect((await list(`&tag=${tagId}&search=no-such-project&page=99`))).toMatchObject({
         archivedCounts: expectedArchived, projects: [], pagination: { total: 0 }

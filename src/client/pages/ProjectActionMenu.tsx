@@ -17,7 +17,6 @@ type ProjectMenuItem = {
 export interface ProjectActionMenuProps {
   project: Project;
   currentUser: User;
-  showArchived: boolean;
   archiveBusy: boolean;
   menuOpen: boolean;
   t: TFunction;
@@ -36,7 +35,6 @@ export interface ProjectActionMenuProps {
 export function ProjectActionMenu({
   project,
   currentUser,
-  showArchived,
   archiveBusy,
   menuOpen,
   t,
@@ -77,7 +75,7 @@ export function ProjectActionMenu({
     ...(canRename ? [{ id: "rename", label: t("projects.rename"), icon: <Pencil aria-hidden size={15} />, section: "main" as const, onSelect: onRename }] : []),
     ...(canDuplicate ? [{ id: "duplicate", label: t("projects.duplicate"), icon: <Copy aria-hidden size={15} />, section: "main" as const, onSelect: onDuplicate }] : []),
     { id: "download", label: t("projects.download"), icon: <Download aria-hidden size={15} />, section: "main", href: appPath(`/api/projects/${project.id}/download`) },
-    { id: "archive", label: showArchived ? t("projects.unarchive") : t("projects.archive"), icon: showArchived ? <ArchiveRestore aria-hidden size={15} /> : <Archive aria-hidden size={15} />, section: "main", disabled: archiveBusy, onSelect: onArchive },
+    { id: "archive", label: project.archived ? t("projects.unarchive") : t("projects.archive"), icon: project.archived ? <ArchiveRestore aria-hidden size={15} /> : <Archive aria-hidden size={15} />, section: "main", disabled: archiveBusy, onSelect: onArchive },
     ...(canTransfer ? [{ id: "transfer", label: t("projects.transfer"), icon: <ArrowRightLeft aria-hidden size={15} />, section: "main" as const, onSelect: onTransfer }] : []),
     ...(canDelete ? [{ id: "delete", label: t("common.delete"), icon: <Trash2 aria-hidden size={15} />, section: "danger" as const, onSelect: onDelete }] : [])
   ];

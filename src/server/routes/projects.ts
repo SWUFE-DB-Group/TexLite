@@ -32,7 +32,7 @@ import { HarperLintSupersededError, HarperUnavailableError, type HarperService }
 import { ChktexLintSupersededError, ChktexUnavailableError, type ChktexService } from "../chktex.js";
 import { supportsChktexChecks, supportsWritingChecks } from "../../shared/writingChecks.js";
 import { unreadMentionCountsForProjects } from "../commentMentions.js";
-import { DEFAULT_PROJECT_PAGE_SIZE, type ProjectCatalogCounts, type ProjectOwnershipScope, type ProjectSourcePreview } from "../../shared/projectCatalog.js";
+import { DEFAULT_PROJECT_PAGE_SIZE, type ProjectActivityScope, type ProjectCatalogCounts, type ProjectOwnershipScope, type ProjectSourcePreview } from "../../shared/projectCatalog.js";
 import {
   commentsSummaryForProject,
   commentsSummaryForProjects,
@@ -204,18 +204,21 @@ export function registerProjectCatalogRoutes(app: FastifyInstance, context: Proj
   app.get("/api/projects", async (request, reply) => {
     const user = requireUser(request, reply, db);
     if (!user) return;
-    const query = request.query as { archived?: string; page?: string; pageSize?: string; search?: string; tag?: string; sort?: string; scope?: string; previews?: string };
+    const query = request.query as { activity?: string; archived?: string; page?: string; pageSize?: string; search?: string; tag?: string; sort?: string; scope?: string; previews?: string };
     const scope: ProjectOwnershipScope = query.scope === "owned" || query.scope === "shared" ? query.scope : "all";
-    const archivedOnly = query.archived === "1" || query.archived === "true";
     const requestedPage = Number.parseInt(query.page ?? "1", 10);
     const page = Number.isFinite(requestedPage) && requestedPage > 0 ? requestedPage : 1;
     const requestedPageSize = Number.parseInt(query.pageSize ?? String(DEFAULT_PROJECT_PAGE_SIZE), 10);
     const pageSize = Math.min(100, Math.max(1, Number.isFinite(requestedPageSize) && requestedPageSize > 0 ? requestedPageSize : DEFAULT_PROJECT_PAGE_SIZE));
     const search = typeof query.search === "string" ? query.search.trim() : "";
+    const activity: ProjectActivityScope = query.activity === "all" || query.activity === "active" || query.activity === "archived"
+      ? query.activity
+      : query.archived === "1" || query.archived === "true" ? "archived"
+        : query.archived === "0" || query.archived === "false" || !search ? "active" : "all";
     const tagId = typeof query.tag === "string" ? query.tag.trim() : "";
     const sortColumn = query.sort === "created" ? "p.created_at" : "p.updated_at";
     const isArchived = "EXISTS (SELECT 1 FROM user_project_archives archive WHERE archive.project_id = p.id AND archive.user_id = :userId)";
-    const archiveCondition = archivedOnly ? isArchived : `NOT ${isArchived}`;
+    const archiveCondition = activity === "all" ? "1" : activity === "archived" ? isArchived : `NOT ${isArchived}`;
     const from = `FROM projects p JOIN users owner ON owner.id = p.owner_id
       LEFT JOIN users modifier ON modifier.id = p.last_modified_by
       LEFT JOIN project_members pm ON pm.project_id = p.id AND pm.user_id = :userId`;
@@ -251,6 +254,7 @@ export function registerProjectCatalogRoutes(app: FastifyInstance, context: Proj
     const currentPage = totalPages === 0 ? 1 : Math.min(page, totalPages);
     const rowsParams = { ...params, limit: pageSize, offset: (currentPage - 1) * pageSize };
     const select = `SELECT DISTINCT p.*,
+      ${isArchived} AS archived,
       CASE WHEN p.owner_id = :userId THEN 'owner' ELSE pm.permission END AS permission,
       owner.username AS owner_username, owner.display_name AS owner_display_name,
       modifier.username AS last_modified_username, modifier.display_name AS last_modified_display_name,
@@ -258,7 +262,7 @@ export function registerProjectCatalogRoutes(app: FastifyInstance, context: Proj
     const rows = db.prepare(`${select} ${from} ${scopedWhere}
       ORDER BY ${sortColumn} DESC, p.name COLLATE NOCASE ASC
       LIMIT :limit OFFSET :offset`).all(rowsParams);
-    const projects = rows as unknown as Array<ProjectRow & { permission: string }>;
+    const projects = rows as unknown as Array<ProjectRow & { permission: string; archived: number }>;
     const projectIds = projects.map((project) => project.id);
     const projectTags = tagsForProjects(db, projectIds, user.id);
     const commentsSummaries = commentsSummaryForProjects(db, projectIds);
@@ -269,7 +273,7 @@ export function registerProjectCatalogRoutes(app: FastifyInstance, context: Proj
     }));
     return {
       projects: projects.map((project) => ({ ...projectJson(
-        { ...project, archived: archivedOnly },
+        project,
         projectTags.get(project.id) ?? [],
         commentsSummaries.get(project.id),
         unreadMentionCounts.get(project.id) ?? 0

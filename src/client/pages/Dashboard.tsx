@@ -6,7 +6,7 @@ import { ConfirmDialog, Modal } from "../Dialog";
 import type { DashboardData, Project, ProjectCatalogCounts, ProjectListPagination, ProjectOwnershipScope, ProjectTag, SiteConfig, TagColor, User } from "../types";
 import i18n from "../i18n";
 import { errorMessage } from "../errors";
-import { Activity, AlertTriangle, Archive, ArrowDownUp, ArrowLeft, ArrowRightLeft, BookMarked, ChevronLeft, ChevronRight, FileArchive, FolderKanban, FolderOpen, FolderPlus, LayoutGrid, List, LoaderCircle, SearchX, Sparkles, Tags, TerminalSquare, Upload, Users, X } from "lucide-react";
+import { Activity, AlertTriangle, Archive, ArrowDownUp, ArrowLeft, ArrowRightLeft, BookMarked, ChevronLeft, ChevronRight, FileArchive, FolderKanban, FolderOpen, FolderPlus, Folders, LayoutGrid, List, LoaderCircle, SearchX, Sparkles, Tags, TerminalSquare, Upload, Users, X } from "lucide-react";
 import { UserMenu } from "../UserMenu";
 import { SiteFooter, SiteLogo } from "./SiteChrome";
 import { UpdateNotification } from "../UpdateNotification";
@@ -21,7 +21,7 @@ import { formatRelativeTime, useRelativeTimeNow } from "../relativeTime";
 import { formatDateTime } from "../dateTime";
 import { PROJECT_DELETION_DURATION_MS, useDeletionTransitions } from "../useDeletionTransitions";
 import { useAgentAccess } from "../agents/useAgentAccess";
-import { DEFAULT_PROJECT_PAGE_SIZE } from "../../shared/projectCatalog";
+import { DEFAULT_PROJECT_PAGE_SIZE, type ProjectActivityScope } from "../../shared/projectCatalog";
 import { readStorage, writeStorage } from "../browserStorage";
 
 const projectKey = (project: Project) => project.id;
@@ -34,8 +34,8 @@ const subscribeCompactActions = (notify: () => void) => {
   query?.addEventListener("change", notify);
   return () => query?.removeEventListener("change", notify);
 };
-const requestKey = (ownership: ProjectOwnershipScope, archived: boolean, page: number, search: string, tag: string, sort: "updated" | "created") =>
-  JSON.stringify([ownership, archived, page, search, tag, sort]);
+const requestKey = (ownership: ProjectOwnershipScope, activity: ProjectActivityScope, page: number, search: string, tag: string, sort: "updated" | "created") =>
+  JSON.stringify([ownership, activity, page, search, tag, sort]);
 
 const SystemMetricsDialog = lazy(() => import("../SystemMetricsDialog").then((module) => ({ default: module.SystemMetricsDialog })));
 const CitationLibraryDialog = lazy(() => import("../CitationLibraryDialog").then((module) => ({ default: module.CitationLibraryDialog })));
@@ -109,28 +109,30 @@ export function Dashboard({ site, user, initialData, onDataChange, onUser, onOpe
   const [transferError, setTransferError] = useState("");
   const [view, setView] = useState<"grid" | "list">(() => readStorage(scopedStorageKey("texlite-project-view")) === "list" ? "list" : "grid");
   const [sort, setSort] = useState<"updated" | "created">(() => initialData?.filters.sort ?? (readStorage(scopedStorageKey("texlite-project-sort")) === "created" ? "created" : "updated"));
-  const [showArchived, setShowArchived] = useState(() => initialData?.filters.archived ?? false);
+  const [browseActivity, setBrowseActivity] = useState<ProjectActivityScope>(() => initialData?.filters.browseActivity ?? "active");
+  const [searchActivity, setSearchActivity] = useState<ProjectActivityScope>(() => initialData?.filters.search.trim() ? initialData.filters.activity : "all");
+  const search = query.trim();
+  const activity = search ? searchActivity : browseActivity;
   const [archiveBusy, setArchiveBusy] = useState("");
   const [projectMenuId, setProjectMenuId] = useState<string | null>(null);
   const [page, setPage] = useState(() => initialData?.pagination.page ?? 1);
   const relativeTimeNow = useRelativeTimeNow();
-  const [loadedKey, setLoadedKey] = useState(() => initialData ? requestKey(initialData.filters.ownership, initialData.filters.archived,
-    initialData.pagination.page, initialData.filters.search, initialData.filters.tag, initialData.filters.sort) : "");
+  const [loadedKey, setLoadedKey] = useState(() => initialData ? requestKey(initialData.filters.ownership, initialData.filters.activity,
+    initialData.pagination.page, initialData.filters.search.trim(), initialData.filters.tag, initialData.filters.sort) : "");
   const [refreshVersion, setRefreshVersion] = useState(0);
   const refresh = () => setRefreshVersion((current) => current + 1);
   const requestSequence = useRef(0);
   const loadController = useRef<AbortController | null>(null);
-  const currentRequestKey = requestKey(ownership, showArchived, page, query, tagFilter, sort);
+  const currentRequestKey = requestKey(ownership, activity, page, search, tagFilter, sort);
   const resultsCurrent = loadedKey === currentRequestKey;
   const { entries: displayedProjects, finishExit } = useDeletionTransitions(resultsCurrent ? projects : emptyProjects, {
     scopeKey: `${currentRequestKey}|${view}|${adminOpen}|${citationLibraryOpen}`,
     deletedKey: deletedProjectId, keyOf: projectKey, duration: PROJECT_DELETION_DURATION_MS
   });
-  const load = (scope: ProjectOwnershipScope, archived: boolean, pageNumber: number, search: string, tag: string, order: "updated" | "created") => {
-    const params = new URLSearchParams({ page: String(pageNumber), pageSize: String(DEFAULT_PROJECT_PAGE_SIZE), sort: order, scope });
+  const load = (scope: ProjectOwnershipScope, activity: ProjectActivityScope, pageNumber: number, search: string, tag: string, order: "updated" | "created") => {
+    const params = new URLSearchParams({ page: String(pageNumber), pageSize: String(DEFAULT_PROJECT_PAGE_SIZE), sort: order, scope, activity });
     if (view === "grid") params.set("previews", "1");
-    if (archived) params.set("archived", "1");
-    if (search.trim()) params.set("search", search.trim());
+    if (search) params.set("search", search);
     if (tag) params.set("tag", tag);
     setError("");
     const sequence = ++requestSequence.current;
@@ -145,18 +147,18 @@ export function Dashboard({ site, user, initialData, onDataChange, onUser, onOpe
       setProjects(projectResult.projects); setTags(tagResult.tags); setPagination(projectResult.pagination); setPage(projectResult.pagination.page);
       setCounts(projectResult.counts);
       setArchivedCounts(projectResult.archivedCounts);
-      setLoadedKey(requestKey(scope, archived, projectResult.pagination.page, search, tag, order));
+      setLoadedKey(requestKey(scope, activity, projectResult.pagination.page, search, tag, order));
     }).catch((e) => { if (!isAbortError(e) && sequence === requestSequence.current) setError(errorMessage(e)); })
       .finally(() => { if (loadController.current === controller) loadController.current = null; });
   };
   useEffect(() => {
-    void load(ownership, showArchived, page, query, tagFilter, sort);
+    void load(ownership, activity, page, search, tagFilter, sort);
     return () => loadController.current?.abort();
-  }, [ownership, showArchived, page, query, tagFilter, sort, refreshVersion, view]);
+  }, [ownership, activity, page, search, tagFilter, sort, refreshVersion, view]);
   useEffect(() => {
     if (resultsCurrent) onDataChange({ projects, tags, pagination, counts, archivedCounts,
-      filters: { ownership, archived: showArchived, search: query, tag: tagFilter, sort } });
-  }, [projects, tags, pagination, counts, archivedCounts, loadedKey, currentRequestKey]);
+      filters: { ownership, activity, browseActivity, search: query, tag: tagFilter, sort } });
+  }, [projects, tags, pagination, counts, archivedCounts, loadedKey, currentRequestKey, browseActivity, query]);
   useEffect(() => {
     if (!tagFiltersOpen) return;
     const closeWhenOutside = (event: PointerEvent) => {
@@ -178,7 +180,16 @@ export function Dashboard({ site, user, initialData, onDataChange, onUser, onOpe
     if (next === ownership) return;
     setOwnership(next); setPage(1); setProjectMenuId(null);
   };
-  const changeScope = (archived: boolean) => { setShowArchived(archived); setPage(1); };
+  const changeActivity = (next: ProjectActivityScope) => {
+    if (next === activity) return;
+    if (search) setSearchActivity(next); else setBrowseActivity(next);
+    setPage(1); setProjectMenuId(null);
+  };
+  const changeSearch = (next: string) => {
+    if (!search && next.trim()) setSearchActivity("all");
+    setQuery(next);
+    if (next.trim() !== search) { setPage(1); setProjectMenuId(null); }
+  };
   const changeTagFilter = (next: string) => { setTagFilter(next); setPage(1); };
   const importProject = async () => {
     if (!importFile) return;
@@ -342,16 +353,19 @@ export function Dashboard({ site, user, initialData, onDataChange, onUser, onOpe
     finally { setTransferBusy(false); }
   };
 
+  const changeArchivedCount = (project: Project, delta: number) => {
+    const scope = project.ownerId === user.id ? "owned" : "shared";
+    setArchivedCounts((current) => ({ ...current, all: Math.max(0, current.all + delta),
+      [scope]: Math.max(0, current[scope] + delta) }));
+  };
+
   const removeFromCatalog = (project: Project, action: "delete" | "archive") => {
     setProjects((current) => current.filter((item) => item.id !== project.id));
-    if (action === "archive" || showArchived) {
-      const delta = showArchived ? -1 : 1;
+    if (action === "delete") {
       const scope = project.ownerId === user.id ? "owned" : "shared";
-      setArchivedCounts((current) => ({ ...current, all: Math.max(0, current.all + delta),
-        [scope]: Math.max(0, current[scope] + delta) }));
+      if (project.archived) changeArchivedCount(project, -1);
+      setCounts((current) => ({ ...current, all: Math.max(0, current.all - 1), [scope]: Math.max(0, current[scope] - 1) }));
     }
-    if (action === "delete") setCounts((current) => ({ ...current, all: Math.max(0, current.all - 1),
-      [project.ownerId === user.id ? "owned" : "shared"]: Math.max(0, current[project.ownerId === user.id ? "owned" : "shared"] - 1) }));
     const nextTotal = Math.max(0, pagination.total - 1);
     const totalPages = Math.ceil(nextTotal / pagination.pageSize);
     const nextPage = totalPages === 0 ? 1 : Math.min(page, totalPages);
@@ -360,12 +374,16 @@ export function Dashboard({ site, user, initialData, onDataChange, onUser, onOpe
   };
 
   const toggleArchive = async (project: Project) => {
-    const archive = !showArchived;
+    const archive = !project.archived;
     setArchiveBusy(project.id); setError("");
     const sequence = requestSequence.current;
     try {
       await api(`/api/projects/${project.id}/archive`, { method: archive ? "PUT" : "DELETE" });
-      if (sequence === requestSequence.current) removeFromCatalog(project, "archive");
+      if (sequence === requestSequence.current) {
+        changeArchivedCount(project, archive ? 1 : -1);
+        if (activity === "all") setProjects((current) => current.map((item) => item.id === project.id ? { ...item, archived: archive } : item));
+        else removeFromCatalog(project, "archive");
+      }
       refresh();
     } catch (e) { setError(errorMessage(e)); }
     finally { setArchiveBusy(""); }
@@ -414,7 +432,7 @@ export function Dashboard({ site, user, initialData, onDataChange, onUser, onOpe
       {error && <p className="error">{error}</p>}
       <div className="project-catalog-content">
         <section id="project-catalog-panel" role="tabpanel" aria-labelledby={`project-tab-${ownership}`} aria-busy={!resultsCurrent && !error}>
-          <div className="project-toolbar"><input ref={projectSearchInput} type="search" placeholder={t("projects.search")} value={query} onChange={(event) => { setQuery(event.target.value); setPage(1); }} />
+          <div className="project-toolbar"><input ref={projectSearchInput} type="search" placeholder={t("projects.search")} value={query} onChange={(event) => changeSearch(event.target.value)} />
             <div ref={tagFilterControl} className={`project-tag-filter${tagFilter ? " has-active-filter" : ""}`}>
               <button
                 type="button"
@@ -442,9 +460,10 @@ export function Dashboard({ site, user, initialData, onDataChange, onUser, onOpe
               </div>}
             </div>
             <div className="project-scope" role="group" aria-label={t("projects.scope")}>
-              <button className={!showArchived ? "active" : ""} onClick={() => changeScope(false)} aria-pressed={!showArchived}><FolderOpen size={14} />{t("projects.active")}</button>
-              <button className={showArchived ? "active" : ""} onClick={() => changeScope(true)} aria-pressed={showArchived}>
-                <Archive size={14} />{t("projects.archived")}{archivedCounts[ownership] > 0 && <sup>{archivedCounts[ownership]}</sup>}
+              <button type="button" className={activity === "all" ? "active" : ""} onClick={() => changeActivity("all")} aria-pressed={activity === "all"}><Folders aria-hidden size={14} />{t("projects.allActivity")}</button>
+              <button type="button" className={activity === "active" ? "active" : ""} onClick={() => changeActivity("active")} aria-pressed={activity === "active"}><FolderOpen aria-hidden size={14} />{t("projects.active")}</button>
+              <button type="button" className={activity === "archived" ? "active" : ""} onClick={() => changeActivity("archived")} aria-pressed={activity === "archived"}>
+                <Archive aria-hidden size={14} />{t("projects.archived")}{archivedCounts[ownership] > 0 && <sup>{archivedCounts[ownership]}</sup>}
               </button>
             </div>
             <label className="project-sort"><ArrowDownUp size={14} /><span>{t("projects.sortBy")}</span><select value={sort} onChange={(event) => changeSort(event.target.value as "updated" | "created")}><option value="updated">{t("projects.sortModified")}</option><option value="created">{t("projects.sortCreated")}</option></select></label><div className="view-toggle" role="group"><button type="button" className={view === "grid" ? "active" : ""} aria-pressed={view === "grid"} aria-label={t("projects.grid")} onClick={() => changeView("grid")} title={t("projects.grid")}><LayoutGrid size={15} aria-hidden="true" /></button><button type="button" className={view === "list" ? "active" : ""} aria-pressed={view === "list"} aria-label={t("projects.list")} onClick={() => changeView("list")} title={t("projects.list")}><List size={15} aria-hidden="true" /></button></div></div>
@@ -494,7 +513,6 @@ export function Dashboard({ site, user, initialData, onDataChange, onUser, onOpe
             removing={removeAt !== null}
             onRemovalEnd={() => finishExit(project.id)}
             currentUser={user}
-            showArchived={showArchived}
             archiveBusy={archiveBusy === project.id}
             menuOpen={projectMenuId === project.id}
             t={t}
@@ -519,7 +537,6 @@ export function Dashboard({ site, user, initialData, onDataChange, onUser, onOpe
             currentUser={user}
             removing={removeAt !== null}
             onRemovalEnd={() => finishExit(project.id)}
-            showArchived={showArchived}
             archiveBusy={archiveBusy === project.id}
             menuOpen={projectMenuId === project.id}
             t={t}
@@ -536,20 +553,20 @@ export function Dashboard({ site, user, initialData, onDataChange, onUser, onOpe
             onTransfer={() => void openTransfer(project)}
             onDelete={() => { setDeleteProject(project); setDeleteError(""); }}
           />)}
-        {resultsCurrent && displayedProjects.length === 0 && (query.trim() || tagFilter
+        {resultsCurrent && displayedProjects.length === 0 && (search || tagFilter
           ? <div className="project-empty project-empty-no-matches">
               <span className="project-empty-icon"><SearchX size={22} strokeWidth={1.5} aria-hidden="true" /></span>
               <div role="status"><h2>{t("projects.noMatches")}</h2><p>{t("projects.noMatchesDescription")}</p></div>
               <button type="button" className="project-empty-action" onClick={(event) => {
-                setQuery(""); changeTagFilter(""); setTagFiltersOpen(false);
+                changeSearch(""); changeTagFilter(""); setTagFiltersOpen(false);
                 if (event.detail === 0) projectSearchInput.current?.focus();
               }}><X size={14} aria-hidden="true" />{t("projects.clearFilters")}</button>
             </div>
-          : showArchived ? <div className="project-empty project-empty-archived">
+          : activity === "archived" ? <div className="project-empty project-empty-archived">
               <span className="project-empty-icon"><Archive aria-hidden="true" size={25} strokeWidth={1.5} /></span>
               <h2>{t("projects.noArchived")}</h2>
               <p>{t("projects.noArchivedDescription")}</p>
-              <button type="button" className="project-empty-action" onClick={() => changeScope(false)}><ArrowLeft aria-hidden="true" size={14} />{t("projects.backToActive")}</button>
+              <button type="button" className="project-empty-action" onClick={() => changeActivity("active")}><ArrowLeft aria-hidden="true" size={14} />{t("projects.backToActive")}</button>
             </div> : ownership === "shared" ? <div className="project-empty"><span className="project-empty-icon"><Users size={28} aria-hidden /></span><h2>{t("projects.noShared")}</h2><p>{t("projects.emptyRestricted")}</p></div>
             : ownership === "owned" && !user.canCreateProjects ? <div className="project-empty">
                 <span className="project-empty-icon"><FolderOpen size={28} aria-hidden /></span>

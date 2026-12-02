@@ -38,13 +38,14 @@ function response(url: string) {
   const archivedProjects = projects.filter((project) => archived.has(project.id));
   const archivedCounts = { all: archivedProjects.length, owned: archivedProjects.filter((project) => project.ownerId === user.id).length,
     shared: archivedProjects.filter((project) => project.ownerId !== user.id).length };
-  const scoped = matching.filter((project) => archived.has(project.id) === (params.get("archived") === "1"))
+  const activity = params.get("activity");
+  const scoped = matching.filter((project) => activity === "all" || archived.has(project.id) === (activity === "archived"))
     .filter((project) => params.get("scope") === "owned" ? project.ownerId === user.id
       : params.get("scope") === "shared" ? project.ownerId !== user.id : true);
   const pageSize = Number(params.get("pageSize") ?? 32);
   const totalPages = Math.ceil(scoped.length / pageSize);
   const page = Math.max(1, Math.min(Number(params.get("page") ?? 1), totalPages));
-  return { projects: scoped.slice((page - 1) * pageSize, page * pageSize), counts, archivedCounts,
+  return { projects: scoped.slice((page - 1) * pageSize, page * pageSize).map((project) => ({ ...project, archived: archived.has(project.id) })), counts, archivedCounts,
     pagination: { page, pageSize, total: scoped.length, totalPages } };
 }
 const projectCalls = () => apiMock.mock.calls.filter(([url]) => String(url).startsWith("/api/projects?"));
@@ -176,13 +177,13 @@ describe("project ownership tabs", () => {
     await changeSearch("Shared");
     await click('.project-tag-toggle'); await click('.project-tag-filters button:last-child');
     expect(lastParams().get("tag")).toBe(tag.id); expect(lastParams().get("scope")).toBe("shared");
-    expect(names()).toHaveLength(11); expect(tab("owned").querySelector("sup")).toBeNull();
+    expect(names()).toHaveLength(12); expect(tab("owned").querySelector("sup")).toBeNull();
     expect(tab("all").querySelector("sup")?.textContent).toBe("12");
     await click('#project-tab-owned');
     expect(lastParams().get("search")).toBe("Shared"); expect(lastParams().get("tag")).toBe(tag.id);
     expect(names()).toEqual([]); expect(host.textContent).toContain(i18n.t("projects.noMatches"));
     await click('#project-tab-shared'); await click('.project-scope button:last-child');
-    expect(lastParams().get("archived")).toBe("1"); expect(names()).toEqual(["Shared Paper 0"]);
+    expect(lastParams().get("activity")).toBe("archived"); expect(names()).toEqual(["Shared Paper 0"]);
     expect(tab("all").querySelector("sup")?.textContent).toBe("12");
     await changeSearch("Not found");
     expect(host.querySelectorAll('.project-ownership-tabs sup')).toHaveLength(0);
@@ -204,11 +205,60 @@ describe("project ownership tabs", () => {
     await click(".project-empty-no-matches .project-empty-action");
     expect(lastParams().has("search")).toBe(false);
     expect(lastParams().has("tag")).toBe(false);
-    expect(lastParams().get("archived")).toBe("1");
+    expect(lastParams().get("activity")).toBe("archived");
     expect(lastParams().get("scope")).toBe("shared");
     expect(document.activeElement).toBe(host.querySelector('.project-toolbar input[type="search"]'));
     expect(host.querySelector(".project-empty-no-matches")).toBeNull();
     expect(names()).toEqual(["Shared Paper 0"]);
+  });
+
+  it("searches both states by default and retains a manual search scope until the search is cleared", async () => {
+    projects = [makeProject(true, 0), makeProject(true, 1)];
+    archived.add("owned-1");
+    await render();
+    expect(names()).toEqual(["Owned Paper 0"]);
+    await click(".project-scope button:first-child");
+    expect(names()).toEqual(["Owned Paper 0", "Owned Paper 1"]);
+    await click(".project-scope button:last-child");
+    expect(names()).toEqual(["Owned Paper 1"]);
+    await changeSearch("Owned");
+    expect(names()).toEqual(["Owned Paper 0", "Owned Paper 1"]);
+    expect(host.querySelector(".project-scope button[aria-pressed=true]")?.textContent).toBe("All");
+    await click(".project-scope button:nth-child(2)");
+    await changeSearch("Owned Paper");
+    expect(names()).toEqual(["Owned Paper 0"]);
+    const cached = onDataChange.mock.lastCall![0];
+    await act(async () => root.render(null));
+    await render(cached);
+    expect(lastParams().get("activity")).toBe("active");
+    await changeSearch("");
+    expect(names()).toEqual(["Owned Paper 1"]);
+    await changeSearch("Owned");
+    expect(names()).toEqual(["Owned Paper 0", "Owned Paper 1"]);
+  });
+
+  it("uses the individual project's archive state and keeps it in All after restoring", async () => {
+    projects = [makeProject(true, 0), makeProject(true, 1)];
+    archived.add("owned-1");
+    const normal = apiMock.getMockImplementation()!;
+    apiMock.mockImplementation(async (url: string, options?: RequestInit) => {
+      if (options?.method === "DELETE" && url.endsWith("/archive")) {
+        archived.delete(url.split("/")[3]);
+        return { ok: true };
+      }
+      return normal(url, options);
+    });
+    await render();
+    await changeSearch("Owned");
+    await click('.project-action-menu-trigger[aria-controls="project-actions-owned-1"]');
+    const restore = [...host.querySelectorAll<HTMLButtonElement>(".project-action-menu button")]
+      .find((button) => button.textContent === i18n.t("projects.unarchive"))!;
+    await act(async () => restore.click());
+    expect(apiMock).toHaveBeenCalledWith("/api/projects/owned-1/archive", { method: "DELETE" });
+    expect(names()).toEqual(["Owned Paper 0", "Owned Paper 1"]);
+    expect(host.querySelector(".project-scope sup")).toBeNull();
+    expect(onDataChange.mock.calls.filter(([data]) => data.filters.activity === "all")
+      .every(([data]) => data.pagination.total === 2)).toBe(true);
   });
 
   it("counts archived projects across pages and filters within each ownership category, including cached data", async () => {
@@ -241,7 +291,8 @@ describe("project ownership tabs", () => {
       : new Promise((resolve) => { finish = resolve; }));
     await render(cached);
     expect(badge()).toBe("1");
-    await act(async () => finish(response("/api/projects?scope=shared&archived=1&search=Not+found")));
+    expect(lastParams().get("activity")).toBe("all");
+    await act(async () => finish(response("/api/projects?scope=shared&activity=all&search=Not+found")));
     expect(badge()).toBe("1");
   });
 
@@ -342,7 +393,7 @@ describe("project ownership tabs", () => {
     await click('.project-scope button:last-child');
     expect(names()).toHaveLength(2);
     expect(badges()).toEqual(["2", "1", "1"]);
-    await click('.project-scope button:first-child');
+    await click('.project-scope button:nth-child(2)');
     expect(names()).toEqual([]);
     expect(badges()).toEqual(["2", "1", "1"]);
   });

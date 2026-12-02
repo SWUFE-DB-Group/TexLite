@@ -22,7 +22,7 @@ const project: Project = { id: "paper", ownerId: "writer", ownerDisplayName: "Wr
   chktexEnabled: false, permission: "owner", tags: [], createdAt: "2026-10-26", updatedAt: "2026-10-26" };
 const pagination = { page: 1, pageSize: 30, total: 0, totalPages: 0 };
 const counts = { all: 0, owned: 0, shared: 0 };
-const filters = { ownership: "all", archived: false, search: "", tag: "", sort: "updated" } as const;
+const filters = { ownership: "all", activity: "active", browseActivity: "active", search: "", tag: "", sort: "updated" } as const;
 const noop = () => {};
 const topbarProps: WorkspaceTopbarProps = {
   site, project, activeFile: "main.tex", saveStateLabel: "Saved", vimActive: false,

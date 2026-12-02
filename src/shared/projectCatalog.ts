@@ -1,4 +1,5 @@
 export type ProjectOwnershipScope = "all" | "owned" | "shared";
+export type ProjectActivityScope = "all" | "active" | "archived";
 
 export const DEFAULT_PROJECT_PAGE_SIZE = 32;
 

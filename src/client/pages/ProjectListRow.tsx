@@ -14,7 +14,6 @@ export function ProjectListRow({
   removing = false,
   onRemovalEnd,
   currentUser,
-  showArchived,
   archiveBusy,
   menuOpen,
   t,
@@ -37,7 +36,6 @@ export function ProjectListRow({
   removing?: boolean;
   onRemovalEnd?: () => void;
   currentUser: User;
-  showArchived: boolean;
   archiveBusy: boolean;
   menuOpen: boolean;
   t: TFunction;
@@ -116,7 +114,6 @@ export function ProjectListRow({
       variant="list"
       project={project}
       currentUser={currentUser}
-      showArchived={showArchived}
       archiveBusy={archiveBusy}
       menuOpen={menuOpen}
       t={t}

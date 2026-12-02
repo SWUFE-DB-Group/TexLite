@@ -27,7 +27,7 @@ describe("project list title layout", () => {
     await i18n.changeLanguage(language);
     const open = vi.fn();
     await act(async () => root.render(createElement("div", { className: "project-grid list-view" }, createElement(ProjectListRow, {
-      project, currentUser: user, showArchived: false, archiveBusy: false, menuOpen: false, t: i18n.t.bind(i18n),
+      project, currentUser: user, archiveBusy: false, menuOpen: false, t: i18n.t.bind(i18n),
       formatCreatedDate: () => "2026/10/29", formatUpdatedTime: () => "1 day ago", formatExactTime: () => "2026/10/29 12:00",
       onOpenProject: open, onOpenMention: noop, onToggleMenu: noop, onCloseMenu: noop, onAssignTags: noop,
       onRename: noop, onDuplicate: noop, onArchive: noop, onTransfer: noop, onDelete: noop, onChooseIcon: noop
@@ -53,7 +53,7 @@ describe("project list title layout", () => {
     await act(async () => tags.click()); expect(open).toHaveBeenCalledOnce();
 
     await act(async () => root.render(createElement("div", { className: "project-grid list-view" }, createElement(ProjectListRow, {
-      project: { ...project, permission: "edit" }, currentUser: user, showArchived: false, archiveBusy: false, menuOpen: false, t: i18n.t.bind(i18n),
+      project: { ...project, permission: "edit" }, currentUser: user, archiveBusy: false, menuOpen: false, t: i18n.t.bind(i18n),
       formatCreatedDate: () => "2026/10/29", formatUpdatedTime: () => "1 day ago", formatExactTime: () => "2026/10/29 12:00",
       onOpenProject: open, onOpenMention: noop, onToggleMenu: noop, onCloseMenu: noop, onAssignTags: noop,
       onRename: noop, onDuplicate: noop, onArchive: noop, onTransfer: noop, onDelete: noop, onChooseIcon: noop
@@ -61,7 +61,7 @@ describe("project list title layout", () => {
     expect(host.querySelector(".project-permission-badge")).toBeNull();
 
     await act(async () => root.render(createElement("div", { className: "project-grid list-view" }, createElement(ProjectListRow, {
-      project: { ...project, permission: "read" }, currentUser: user, showArchived: false, archiveBusy: false, menuOpen: false, t: i18n.t.bind(i18n),
+      project: { ...project, permission: "read" }, currentUser: user, archiveBusy: false, menuOpen: false, t: i18n.t.bind(i18n),
       formatCreatedDate: () => "2026/10/29", formatUpdatedTime: () => "1 day ago", formatExactTime: () => "2026/10/29 12:00",
       onOpenProject: open, onOpenMention: noop, onToggleMenu: noop, onCloseMenu: noop, onAssignTags: noop,
       onRename: noop, onDuplicate: noop, onArchive: noop, onTransfer: noop, onDelete: noop, onChooseIcon: noop
