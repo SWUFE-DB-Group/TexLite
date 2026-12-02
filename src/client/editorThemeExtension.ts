@@ -27,7 +27,6 @@ const selectedReference = Decoration.mark({ class: "cm-selected-reference" });
 
 /** Reuse syntax tags to keep selected comments and reference keys readable. */
 export function selectedSyntaxDecorations(state: EditorState, visibleRanges: readonly { from: number; to: number }[]): DecorationSet {
-  const dark = state.facet(EditorView.darkTheme);
   const tree = syntaxTree(state);
   const marks: Range<Decoration>[] = [];
   for (const selection of state.selection.ranges) {
@@ -37,7 +36,7 @@ export function selectedSyntaxDecorations(state: EditorState, visibleRanges: rea
       if (from >= to) continue;
       highlightTree(tree, selectionHighlighter, (start, end, classes) => {
         if (classes === "reference") marks.push(selectedReference.range(start, end));
-        else if (dark) marks.push(selectedComment.range(start, end));
+        else marks.push(selectedComment.range(start, end));
       }, from, to);
     }
   }
@@ -51,8 +50,7 @@ export const selectedSyntaxHighlighting = ViewPlugin.fromClass(class {
   }
   update(update: ViewUpdate) {
     if (update.docChanged || update.selectionSet || update.viewportChanged
-      || syntaxTree(update.startState) !== syntaxTree(update.state)
-      || update.startState.facet(EditorView.darkTheme) !== update.state.facet(EditorView.darkTheme)) {
+      || syntaxTree(update.startState) !== syntaxTree(update.state)) {
       this.decorations = selectedSyntaxDecorations(update.state, update.view.visibleRanges);
     }
   }

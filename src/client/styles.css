@@ -984,7 +984,7 @@ td button { margin-right: 8px; border: 1px solid var(--ui-border, #cdd2ce); back
 .editor-host .cm-content { caret-color: var(--tl-cursor); }
 .editor-host .cm-cursor, .editor-host .cm-dropCursor { border-left-color: var(--tl-cursor); }
 .editor-host .cm-foldPlaceholder { background: var(--tl-literal-bg); border-color: var(--tl-border); color: var(--tl-bracket); }
-.editor-host .cm-selectionMatch { background: var(--tl-active-line); }
+.editor-host .cm-selectionMatch { background: var(--tl-selection-match-bg); }
 :is(.editor-host, .editor-tooltip-layer) .cm-tooltip { color: var(--tl-ink); background: var(--tl-completion-bg); border-color: var(--tl-completion-border); }
 :is(.editor-host, .editor-tooltip-layer) .cm-tooltip-section:not(:first-child) { border-top-color: var(--tl-completion-border); }
 :is(.editor-host, .editor-tooltip-layer) .cm-tooltip .cm-tooltip-arrow::before { border-top-color: var(--tl-completion-border); border-bottom-color: var(--tl-completion-border); }
@@ -998,13 +998,13 @@ td button { margin-right: 8px; border: 1px solid var(--ui-border, #cdd2ce); back
 .editor-host .cm-lintRange-error { background-image: none; text-decoration: underline wavy var(--tl-error); text-underline-offset: 2px; }
 .editor-host .cm-lintRange-warning { background-image: none; text-decoration: underline wavy var(--tl-warning); text-underline-offset: 2px; }
 .editor-host .cm-lineNumbers .cm-activeLineGutter { color: var(--tl-gutter-active); background: transparent; }
-.editor-host .cm-activeLine { background: var(--tl-active-line); }
+.editor-host .cm-activeLine { background: var(--tl-active-line); --tl-comment: var(--tl-active-line-muted); }
 .editor-host .cm-selectionBackground { background: var(--tl-selection-inactive-bg); }
 .editor-host .cm-editor.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground { background: var(--tl-selection-bg); }
 .editor-host .cm-content ::selection, .editor-host .cm-content::selection { background: var(--tl-selection-inactive-bg); }
 .editor-host .cm-focused .cm-content ::selection, .editor-host .cm-focused .cm-content::selection { background: var(--tl-selection-bg); }
-/* CodeMirror draws these rectangles only for nonempty selections. */
-:root[data-theme="dark"] .editor-host .cm-editor:has(.cm-selectionBackground) .cm-activeLine { background: transparent; }
+/* Don't blend the active-line tint into drawn selection rectangles. */
+.editor-host .cm-editor:has(.cm-selectionBackground) .cm-activeLine { background: transparent; }
 .editor-host .cm-matchingBracket, .editor-host .cm-tl-environment-match { background: var(--tl-match-bg); }
 .editor-host .cm-nonmatchingBracket { color: inherit; background: transparent; text-decoration: underline wavy var(--tl-error) 2px; text-underline-offset: 2px; }
 .editor-host .cm-editor { font-variant-ligatures: contextual; font-feature-settings: "liga" 1, "calt" 1; }
@@ -1075,8 +1075,9 @@ td button { margin-right: 8px; border: 1px solid var(--ui-border, #cdd2ce); back
 .editor-host .cm-tl-comment { color: var(--tl-comment); font-style: normal; font-weight: 400; }
 .editor-host .cm-code-comment { color: var(--tl-code-comment); font-style: normal; }
 .editor-host .cm-selected-comment, .editor-host .cm-selected-comment :is(.cm-tl-comment, .cm-code-comment) { color: var(--tl-comment-selected); }
-:root[data-theme="dark"] .editor-host .cm-activeLine { --tl-comment: var(--tl-comment-selected); --tl-code-comment: var(--tl-comment-selected); }
-:root[data-theme="dark"] .editor-host :is(.cm-tl-comment, .cm-code-comment)::selection { color: var(--tl-comment-selected); }
+:root:not([data-theme="dark"]) .editor-host .cm-activeLine { --tl-bracket: var(--tl-active-line-muted); }
+:root[data-theme="dark"] .editor-host .cm-activeLine { --tl-code-comment: var(--tl-active-line-muted); }
+.editor-host :is(.cm-tl-comment, .cm-code-comment)::selection { color: var(--tl-comment-selected); }
 .editor-host .cm-tl-literal { color: inherit; background: var(--tl-literal-bg); font-weight: 400; }
 .editor-host .cm-tl-math-delimiter, .editor-host .cm-tl-math-command, .editor-host .cm-tl-math-command .cm-tl-command { color: var(--tl-math); }
 .editor-host .cm-tl-comment-task, .editor-host .cm-tl-comment-task .cm-tl-comment, .editor-host .cm-tl-comment-task .cm-selected-comment, .editor-host .cm-selected-comment .cm-tl-comment-task { color: var(--tl-task); font-weight: 600; }

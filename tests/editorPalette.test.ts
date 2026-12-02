@@ -56,10 +56,23 @@ describe.each(["light", "dark"] as const)("%s editor palette", (theme) => {
     expect(palette["search-active-bg"]).not.toBe(palette["search-bg"]);
   });
 
-  it("keeps the active-line tint translucent so it cannot obscure drawn selections", () => {
+  it("keeps a translucent current line visually secondary to selected text", () => {
     const activeLine = palette["active-line"];
+    const editorBackground = palette["editor-bg"];
     expect(activeLine).toMatch(/^#[0-9A-F]{8}$/i);
     expect(Number.parseInt(activeLine.slice(-2), 16)).toBeLessThan(255);
+    const lineBackground = composite(activeLine, editorBackground);
+    const inactiveContrast = contrast(palette["selection-inactive-bg"], editorBackground);
+    expect(inactiveContrast).toBeGreaterThan(contrast(lineBackground, editorBackground));
+    expect(contrast(palette["selection-bg"], editorBackground)).toBeGreaterThan(inactiveContrast);
+    for (const foreground of ["ink", "cmd", "active-line-muted", "bib-command", "bib-protected"] as const) {
+      expect(contrast(palette[foreground], lineBackground), foreground).toBeGreaterThanOrEqual(4.5);
+    }
+    for (const background of ["selection-bg", "selection-inactive-bg"] as const) {
+      for (const foreground of ["ink", "cmd", "comment-selected"] as const) {
+        expect(contrast(palette[foreground], palette[background]), `${foreground} on ${background}`).toBeGreaterThanOrEqual(4.5);
+      }
+    }
   });
 
   it("keeps paired text readable over its accent background", () => {
