@@ -2280,12 +2280,12 @@ td button { margin-right: 8px; border: 1px solid var(--ui-border, #cdd2ce); back
 .tag-color-select .tag-dot, .tag-color-option .tag-dot { flex: none; box-shadow: inset 0 0 0 1px #0000000d; }
 .tag-management-create .primary { min-height: 34px; display: inline-flex; align-items: center; justify-content: center; gap: 5px; padding: 7px 10px; font-size: 11px; white-space: nowrap; }
 .tag-management-loading, .tag-management-empty { min-height: 112px; display: flex; align-items: center; justify-content: center; gap: 7px; margin: 0; border: 1px dashed var(--ui-border, #d6dfd8); border-radius: 8px; color: var(--ui-muted, #768279); font-size: 12px; }
-.tag-management-list { display: flex; flex-direction: column; gap: 7px; }
-.tag-management-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 9px 10px; border: 1px solid var(--ui-border, #e0e6e1); border-radius: 8px; background: var(--ui-surface, white); }
+.tag-management-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 182px), 1fr)); align-items: start; gap: 7px; }
+.tag-management-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; min-width: 0; align-items: center; padding: 6px 8px; border: 1px solid var(--ui-border, #e0e6e1); border-radius: 8px; background: var(--ui-surface, white); }
 .tag-management-item.editing { border-color: var(--ui-accent-border, #9abca5); background: var(--ui-surface, #fbfdfb); box-shadow: 0 0 0 2px #176b440c; }
-.tag-management-item-main { min-width: 0; display: flex; align-items: center; gap: 9px; }
-.tag-management-item-main .tag-dot { width: 11px; height: 11px; }
-.tag-management-item-main > div { min-width: 0; display: flex; align-items: baseline; gap: 8px; }
+.tag-management-item-main { min-width: 0; display: flex; align-items: center; gap: 7px; }
+.tag-management-item-main .tag-dot { flex: none; width: 10px; height: 10px; }
+.tag-management-item-main > div { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .tag-management-item-main strong { min-width: 0; overflow: hidden; color: var(--ui-text, #2c4234); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
 .tag-management-item-main small { flex: none; color: var(--ui-muted, #7a857e); font-size: 11px; }
 .tag-management-item-actions { display: flex; align-items: center; gap: 2px; }
@@ -2293,8 +2293,8 @@ td button { margin-right: 8px; border: 1px solid var(--ui-border, #cdd2ce); back
 .tag-management-item-actions button:hover:not(:disabled) { background: var(--ui-hover, #eaf1eb); color: var(--ui-accent, #176b44); }
 .tag-management-item-actions button.danger-text { color: var(--ui-danger, #b3261e); }
 .tag-management-item-actions button.danger-text:hover:not(:disabled) { background: var(--ui-hover, #fff0ef); color: var(--ui-danger, #9f251e); }
-.tag-management-edit { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) 126px auto; align-items: end; gap: 9px; padding-top: 9px; border-top: 1px solid var(--ui-border, #e1e9e2); }
-.tag-management-edit-actions { display: flex; align-items: center; gap: 5px; }
+.tag-management-edit { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding-top: 8px; border-top: 1px solid var(--ui-border, #e1e9e2); }
+.tag-management-edit-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 5px; }
 .tag-management-edit-actions button { min-height: 34px; display: inline-flex; align-items: center; justify-content: center; gap: 4px; border: 1px solid var(--ui-border, #c7d1c9); border-radius: 6px; padding: 7px 9px; background: var(--ui-surface, white); color: var(--ui-text, #516259); font-size: 11px; }
 :is(.management-page, .management-dialog) button.primary, .management-page .citation-add-entry-button { border-color: transparent; background: var(--ui-accent, #176b44); color: var(--ui-surface, #fff); }
 :is(.management-page, .management-dialog) button.primary:hover:not(:disabled), .management-page .citation-add-entry-button:hover:not(:disabled) { background: color-mix(in srgb, var(--ui-accent, #176b44), #000 12%); color: var(--ui-surface, #fff); }
@@ -2840,9 +2840,8 @@ td button { margin-right: 8px; border: 1px solid var(--ui-border, #cdd2ce); back
   .history-timeline { max-height: 200px; border-right: 0; border-bottom: 1px solid var(--ui-border, #d9e0db); }
   .history-files { grid-template-columns: 1fr; }
   .history-comparison > header { flex-wrap: wrap; }
-  .tag-management-create, .tag-management-edit { grid-template-columns: minmax(0, 1fr) 118px; }
-  .tag-management-create > .primary, .tag-management-edit-actions { grid-column: 1 / -1; }
-  .tag-management-edit-actions { justify-content: flex-end; }
+  .tag-management-create { grid-template-columns: minmax(0, 1fr) 118px; }
+  .tag-management-create > .primary { grid-column: 1 / -1; }
 }
 
 @media (max-width: 620px) {
@@ -2860,8 +2859,7 @@ td button { margin-right: 8px; border: 1px solid var(--ui-border, #cdd2ce); back
   .project-list-modified small { display: none; }
   .project-tag-filters { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .project-icon-options { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .tag-management-create, .tag-management-edit { grid-template-columns: 1fr; }
-  .tag-management-item-main > div { flex-direction: column; align-items: flex-start; gap: 2px; }
+  .tag-management-create { grid-template-columns: 1fr; }
 }
 
 /* Phone workspaces use one readable document surface and modal utility drawers. */
@@ -2931,7 +2929,7 @@ td button { margin-right: 8px; border: 1px solid var(--ui-border, #cdd2ce); back
   .info-popover-trigger, .agent-management button.agent-policy-help, .comment-actions-menu-trigger,
   .comments .resolve, .comments .comment-ask-agent, .citation-entry-actions .citation-entry-menu-trigger, .citation-entry-actions .citation-copy-button,
   :root .citation-entry-actions .citation-icon-action, .project-action-menu-trigger,
-  .citation-edit-header button, .dialog-close {
+  .citation-edit-header button, .tag-management-item-actions button, .dialog-close {
     flex-shrink: 0; min-width: var(--ui-touch-target); min-height: var(--ui-touch-target);
   }
   .project-card-caption { padding-right: 56px; }
