@@ -1139,6 +1139,15 @@
     "pdfPageNumber": "頁碼",
     "pdfZoomOptions": "PDF 縮放",
     "pdfFitPage": "顯示整頁",
+    "pdfFind": {
+      "label": "在 PDF 中搜尋",
+      "placeholder": "搜尋文字…",
+      "searching": "搜尋中…",
+      "previous": "上一個相符項目",
+      "next": "下一個相符項目",
+      "close": "關閉 PDF 搜尋",
+      "position": "第 {{current}} 個相符項目，共 {{total}} 個"
+    },
     "downloadPdf": "下載 PDF",
     "downloadResource": "下載檔案",
     "resourceTooLarge": "檔案大小為 {{size}}，超出 {{limit}} 的開啟限制。",

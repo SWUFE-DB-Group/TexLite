@@ -6,6 +6,7 @@ const state = vi.hoisted(() => ({ viewers: [] as any[], failConstructor: false, 
 vi.mock("pdfjs-dist", () => ({ AnnotationMode: { ENABLE: 1 }, AnnotationEditorType: { DISABLE: -1 } }));
 vi.mock("pdfjs-dist/web/pdf_viewer.mjs", () => ({
   RenderingStates: { INITIAL: 0, RUNNING: 1, PAUSED: 2, FINISHED: 3 },
+  FindState: { FOUND: 0, NOT_FOUND: 1, WRAPPED: 2, PENDING: 3 },
   LinkTarget: { BLANK: 2 },
   EventBus: class {
     listeners = new Map<string, Set<Function>>();
@@ -21,6 +22,7 @@ vi.mock("pdfjs-dist/web/pdf_viewer.mjs", () => ({
     setViewer = vi.fn(); setDocument = vi.fn();
     addLinkAttributes(link: HTMLAnchorElement, url: string) { link.href = url; link.target = "_blank"; link.rel = "noopener noreferrer"; }
   },
+  PDFFindController: class { constructor(public options: object) {} },
   PDFViewer: class {
     private pageNumber = 1; pagesCount = 2;
     get currentPageNumber() { return this.pageNumber; }
@@ -100,6 +102,7 @@ let host: HTMLDivElement, session: PdfViewerSession | null;
 const makeCallbacks = () => ({ onReady: vi.fn<() => void>(), onError: vi.fn<() => void>(),
   onZoom: vi.fn<(zoom: number, fitMode?: PdfFitMode) => void>(),
   onPageChange: vi.fn<(page: number, totalPages: number) => void>(),
+  onFindResult: vi.fn(),
   onLocation: vi.fn<(location: { page: number; x: number; y: number }) => void>(),
   onDoubleClick: vi.fn<(location: { page: number; x: number; y: number }) => void>() });
 let callbacks: ReturnType<typeof makeCallbacks>;
@@ -221,6 +224,44 @@ describe("PDFViewer adapter", () => {
     session!.goToPage(2);
     expect(viewer().currentPageNumber).toBe(1);
     expect(callbacks.onPageChange).not.toHaveBeenCalled();
+  });
+
+  it("defers text searches until requested and ignores results for closed or superseded queries", () => {
+    vi.useFakeTimers();
+    try {
+      const query = (text: string) => ({ text, caseSensitive: true, wholeWord: true });
+      create();
+      const find = vi.fn(), close = vi.fn();
+      viewer().options.eventBus.on("find", find);
+      viewer().options.eventBus.on("findbarclose", close);
+      session!.findText(query("not visible")); vi.runAllTimers();
+      expect(find).not.toHaveBeenCalled();
+      emit("pagesinit"); viewer().pages[0].renderingState = 3;
+      emit("pagerendered", { pageNumber: 1 }); session!.show();
+      session!.findText(query("draft")); session!.findText(query("paper"));
+      expect(find).not.toHaveBeenCalled();
+      vi.runAllTimers();
+      expect(find).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ query: "paper", caseSensitive: true, entireWord: true, highlightAll: true, findPrevious: false }));
+      emit("updatefindmatchescount", { matchesCount: { current: 1, total: 4 } });
+      expect(callbacks.onFindResult).toHaveBeenLastCalledWith({ current: 1, total: 4 });
+      session!.findText(query("paper"), "previous");
+      expect(find).toHaveBeenLastCalledWith(expect.objectContaining({ query: "paper", type: "again", caseSensitive: true, entireWord: true, findPrevious: true }));
+      emit("updatefindcontrolstate", { state: 2, rawQuery: "paper", matchesCount: { current: 4, total: 4 } });
+      expect(callbacks.onFindResult).toHaveBeenLastCalledWith({ current: 4, total: 4 });
+      callbacks.onFindResult.mockClear();
+      session!.findText(query("other"));
+      expect(close).toHaveBeenCalledOnce();
+      expect(find).toHaveBeenLastCalledWith(expect.objectContaining({ query: "" }));
+      emit("updatefindmatchescount", { matchesCount: { current: 1, total: 4 } });
+      vi.runAllTimers();
+      emit("updatefindcontrolstate", { state: 0, rawQuery: "paper", matchesCount: { current: 4, total: 4 } });
+      expect(callbacks.onFindResult).not.toHaveBeenCalled();
+      session!.findText(query("unsent"));
+      session!.clearFind();
+      vi.runAllTimers();
+      expect(find.mock.calls.map(([event]) => event.query)).toEqual(["paper", "paper", "", "other", ""]);
+      expect(viewer().scrollPageIntoView).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
   });
 
   it("prevents a delayed SyncTeX destination from overwriting an explicit page jump", async () => {

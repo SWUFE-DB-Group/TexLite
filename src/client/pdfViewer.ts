@@ -1,6 +1,6 @@
 // The viewer distribution reads the core's pdfjsLib global during evaluation.
 import { AnnotationEditorType, AnnotationMode, type PDFDocumentProxy, type PageViewport } from "pdfjs-dist";
-import { EventBus, GenericL10n, LinkTarget, PDFLinkService, PDFViewer, RenderingStates } from "pdfjs-dist/web/pdf_viewer.mjs";
+import { EventBus, FindState, GenericL10n, LinkTarget, PDFFindController, PDFLinkService, PDFViewer, RenderingStates } from "pdfjs-dist/web/pdf_viewer.mjs";
 import type { PDFViewerOptions } from "pdfjs-dist/types/web/pdf_viewer";
 import "pdfjs-dist/web/pdf_viewer.css";
 
@@ -8,6 +8,9 @@ export interface PdfLocation { page: number; x: number; y: number }
 export interface PdfTarget extends PdfLocation { nonce: number }
 export type PdfFitMode = "width" | "page" | null;
 export interface PdfZoomState { zoom: number; fitMode: PdfFitMode }
+export interface PdfFindResult { current: number; total: number }
+export interface PdfFindOptions { caseSensitive: boolean; wholeWord: boolean }
+export interface PdfFindQuery extends PdfFindOptions { text: string }
 export const PDF_MIN_ZOOM = 10;
 export const PDF_MAX_ZOOM = 200;
 
@@ -27,6 +30,7 @@ interface PdfViewerCallbacks {
   onDoubleClick: (location: PdfLocation) => void;
   onZoom: (zoom: number, fitMode?: PdfFitMode) => void;
   onPageChange: (page: number, totalPages: number) => void;
+  onFindResult: (result: PdfFindResult) => void;
 }
 
 // Safari exposes cumulative pinch scale through non-standard gesture events.
@@ -87,6 +91,8 @@ export class PdfViewerSession {
   private zoomFrame: number | null = null;
   private pendingZoom: { zoom: number; origin: [number, number] } | null = null;
   private gestureStartZoom: number | null = null;
+  private findTimer: number | null = null;
+  private activeFind = "";
 
   // PDF.js reserves this amount for horizontal margins in page-width mode.
   private static readonly PAGE_WIDTH_PADDING = 40;
@@ -111,9 +117,12 @@ export class PdfViewerSession {
       eventBus: this.events, externalLinkTarget: LinkTarget.BLANK,
       externalLinkRel: "noopener noreferrer", ignoreDestinationZoom: true
     });
+    const findController = new PDFFindController({
+      linkService: this.linkService, eventBus: this.events, updateMatchesCountOnProgress: false
+    });
     // abortSignal is supported by this distribution but missing from its .d.ts.
     const viewerOptions: PDFViewerOptions & { abortSignal: AbortSignal } = {
-      container: this.container, viewer: pages, eventBus: this.events, linkService: this.linkService,
+      container: this.container, viewer: pages, eventBus: this.events, linkService: this.linkService, findController,
       l10n: this.l10n, abortSignal: this.abort.signal,
       annotationMode: AnnotationMode.ENABLE, annotationEditorMode: AnnotationEditorType.DISABLE,
       enableAutoLinking: false, maxCanvasPixels: 4096 * 4096, enableDetailCanvas: true
@@ -169,6 +178,15 @@ export class PdfViewerSession {
         if (!this.destroyed) this.callbacks.onError();
       });
     });
+    listen("updatefindmatchescount", ({ matchesCount }: { matchesCount: PdfFindResult }) => {
+      if (this.activeFind) this.callbacks.onFindResult(matchesCount);
+    });
+    listen("updatefindcontrolstate", ({ state, rawQuery, matchesCount }: { state: number; rawQuery: string | null; matchesCount: PdfFindResult }) => {
+      if (!this.activeFind || rawQuery !== this.activeFind) return;
+      // The count event provides the final total after indexing. Subsequent
+      // navigation only emits a control event, with the new match position.
+      if (state === FindState.FOUND || state === FindState.WRAPPED || state === FindState.NOT_FOUND) this.callbacks.onFindResult(matchesCount);
+    });
     this.container.addEventListener("dblclick", this.doubleClick, { signal: this.abort.signal });
     this.interactionHost.addEventListener("pointerdown", this.focusPreview, { capture: true, signal: this.abort.signal });
     // Capture cancelable zoom events before nested controls can stop propagation.
@@ -222,6 +240,41 @@ export class PdfViewerSession {
     this.viewer.update();
   }
 
+  findText(query: PdfFindQuery, direction?: "next" | "previous"): void {
+    if (!this.isVisibleViewer()) return;
+    const dispatch = () => {
+      this.findTimer = null;
+      this.navigation += 1; // An explicit PDF search takes priority over a pending SyncTeX jump.
+      this.activeFind = query.text;
+      this.dispatchFind(query, direction);
+    };
+    if (direction && query.text) {
+      if (this.findTimer !== null) window.clearTimeout(this.findTimer);
+      dispatch();
+    } else {
+      this.clearFind();
+      if (query.text) this.findTimer = window.setTimeout(dispatch, 200);
+    }
+  }
+
+  clearFind(): void {
+    if (this.findTimer !== null) { window.clearTimeout(this.findTimer); this.findTimer = null; }
+    if (!this.activeFind) return;
+    this.activeFind = "";
+    if (this.destroyed) return;
+    // Clear the controller's query as well as its highlights. Its close event
+    // alone can leave a match pending when text extraction is on the first page.
+    this.dispatchFind({ text: "", caseSensitive: false, wholeWord: false });
+    this.events.dispatch("findbarclose", { source: this });
+  }
+
+  private dispatchFind({ text, caseSensitive, wholeWord }: PdfFindQuery, direction?: "next" | "previous"): void {
+    // A nonempty type runs immediately in PDF.js. Only "again" reuses
+    // the previous selection; a fresh query starts at the current page.
+    this.events.dispatch("find", { source: this, type: direction ? "again" : "query", query: text,
+      caseSensitive, entireWord: wholeWord, matchDiacritics: false, highlightAll: true, findPrevious: direction === "previous" });
+  }
+
   showTarget(target: PdfTarget | null): void {
     this.target = target;
     if (!target) { this.navigation += 1; this.marker?.remove(); this.marker = null; return; }
@@ -251,6 +304,7 @@ export class PdfViewerSession {
     if (this.destroyed) return;
     this.destroyed = true;
     this.navigation += 1;
+    this.clearFind();
     this.abort.abort();
     this.resize?.disconnect();
     if (this.frame !== null) window.cancelAnimationFrame(this.frame);
@@ -397,12 +451,12 @@ export class PdfViewerSession {
     this.scheduleUpdate();
   };
 
-  private canGestureZoom(): boolean {
+  private isVisibleViewer(): boolean {
     return this.ready && !this.destroyed && !this.container.classList.contains("pdf-viewer-pending");
   }
 
   private ownsZoomEvent(event: Event): boolean {
-    if (!this.canGestureZoom()) return false;
+    if (!this.isVisibleViewer()) return false;
     if (event.target instanceof Node && this.interactionHost.contains(event.target)) return true;
     // Some browser gesture events target the page instead of the focused viewer.
     const document = window.document;
@@ -411,7 +465,7 @@ export class PdfViewerSession {
   }
 
   private focusPreview = (event: PointerEvent): void => {
-    if (!this.canGestureZoom() || event.button !== 0 || !(event.target instanceof Element)
+    if (!this.isVisibleViewer() || event.button !== 0 || !(event.target instanceof Element)
       || event.target.closest("a, button, input, textarea, select, [contenteditable]")) return;
     this.container.focus({ preventScroll: true });
   };
@@ -451,7 +505,7 @@ export class PdfViewerSession {
       const pending = this.pendingZoom;
       this.pendingZoom = null;
       const page = this.pageView(this.viewer.currentPageNumber);
-      if (!pending || !page || !this.canGestureZoom()) return;
+      if (!pending || !page || !this.isVisibleViewer()) return;
       const fitScale = (this.container.clientWidth - PdfViewerSession.PAGE_WIDTH_PADDING) / page.width * page.scale;
       if (fitScale <= 0 || pending.zoom === this.zoom) return;
       // PDF.js subtracts the container's offset-parent coordinates, not its

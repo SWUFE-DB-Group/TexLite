@@ -2,11 +2,11 @@
 import { act, createElement, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { PdfFitMode, PdfZoomState } from "../src/client/pdfViewer";
+import type { PdfFindOptions, PdfFitMode, PdfZoomState } from "../src/client/pdfViewer";
 
 const state = vi.hoisted(() => ({
   leases: [] as { url: string; release: ReturnType<typeof vi.fn>; resolve: (value: object) => void; reject: (error: Error) => void }[],
-  sessions: [] as { callbacks: Record<string, Function>; options: Record<string, unknown>; show: ReturnType<typeof vi.fn>; destroy: ReturnType<typeof vi.fn>; setZoom: ReturnType<typeof vi.fn>; showTarget: ReturnType<typeof vi.fn>; location: ReturnType<typeof vi.fn>; zoomState: ReturnType<typeof vi.fn>; pageState: ReturnType<typeof vi.fn>; goToPage: ReturnType<typeof vi.fn> }[],
+  sessions: [] as { callbacks: Record<string, Function>; options: Record<string, unknown>; show: ReturnType<typeof vi.fn>; destroy: ReturnType<typeof vi.fn>; setZoom: ReturnType<typeof vi.fn>; showTarget: ReturnType<typeof vi.fn>; location: ReturnType<typeof vi.fn>; zoomState: ReturnType<typeof vi.fn>; pageState: ReturnType<typeof vi.fn>; goToPage: ReturnType<typeof vi.fn>; findText: ReturnType<typeof vi.fn>; clearFind: ReturnType<typeof vi.fn> }[],
   evict: vi.fn()
 }));
 vi.mock("../src/client/pdfDocuments", () => ({
@@ -22,7 +22,7 @@ vi.mock("../src/client/pdfDocuments", () => ({
 vi.mock("../src/client/pdfViewer", () => ({
   PDF_MIN_ZOOM: 10, PDF_MAX_ZOOM: 200,
   PdfViewerSession: class {
-    show = vi.fn(); destroy = vi.fn(); showTarget = vi.fn();
+    show = vi.fn(); destroy = vi.fn(); showTarget = vi.fn(); findText = vi.fn(); clearFind = vi.fn();
     zoomState = vi.fn<() => PdfZoomState>(() => ({ zoom: 100, fitMode: "width" }));
     setZoom = vi.fn((zoom: number, fitMode: PdfFitMode = null) => {
       const current = this.zoomState();
@@ -64,12 +64,22 @@ async function pageChanged(index: number, page: number, totalPages: number) {
     state.sessions[index].callbacks.onPageChange(page, totalPages);
   });
 }
-async function editPage(value: string) {
+async function editInput(input: HTMLInputElement, value: string) {
   await act(async () => {
-    const input = container.querySelector<HTMLInputElement>(".pdf-page-input")!;
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
+}
+const editPage = (value: string) => editInput(container.querySelector<HTMLInputElement>(".pdf-page-input")!, value);
+const findTrigger = () => container.querySelector<HTMLButtonElement>(".pdf-find-trigger")!;
+const findInput = () => container.querySelector<HTMLInputElement>(".pdf-find-bar input");
+const findStatus = () => container.querySelector(".pdf-find-status")?.textContent;
+const findOption = (name: keyof PdfFindOptions) => container.querySelector<HTMLButtonElement>(`.pdf-find-tools button[name="${name}"]`)!;
+const findQuery = (text: string, options: Partial<PdfFindOptions> = {}) => ({ text, caseSensitive: false, wholeWord: false, ...options });
+async function keydown(target: HTMLElement, key: string, options: KeyboardEventInit = {}) {
+  const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...options });
+  await act(async () => target.dispatchEvent(event));
+  return event;
 }
 async function chooseZoom(label: string) {
   const trigger = container.querySelector<HTMLButtonElement>(".pdf-zoom-trigger")!;
@@ -91,6 +101,86 @@ beforeEach(() => {
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.unstubAllGlobals(); });
 
 describe("PDFViewer document replacement", () => {
+  it("scopes Find to the PDF and allows accessible keyboard navigation and closing", async () => {
+    await render();
+    expect(findTrigger().disabled).toBe(true);
+    await loaded(0); await painted(0);
+    const outside = document.createElement("textarea"); container.append(outside); outside.focus();
+    expect((await keydown(outside, "f", { ctrlKey: true })).defaultPrevented).toBe(false);
+    expect(findInput()).toBeNull();
+
+    const pageInput = container.querySelector<HTMLInputElement>(".pdf-page-input")!;
+    pageInput.focus();
+    expect((await keydown(pageInput, "f", { metaKey: true })).defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(findInput());
+    expect(state.sessions[0].findText).not.toHaveBeenCalled();
+    await editInput(findInput()!, "  paper  ");
+    expect(state.sessions[0].findText).toHaveBeenLastCalledWith(findQuery("paper"));
+    expect(findStatus()).toBe("editor.pdfFind.searching");
+    await act(async () => state.sessions[0].callbacks.onFindResult({ current: 1, total: 8 }));
+    expect(findStatus()).toContain("1 / 8");
+    await keydown(findInput()!, "Enter"); await keydown(findInput()!, "Enter", { shiftKey: true });
+    expect(state.sessions[0].findText.mock.calls.slice(-2)).toEqual([[findQuery("paper"), "next"], [findQuery("paper"), "previous"]]);
+    expect((await keydown(findInput()!, "Escape")).defaultPrevented).toBe(true);
+    expect(findInput()).toBeNull();
+    expect(document.activeElement).toBe(pageInput);
+    expect(state.sessions[0].clearFind).toHaveBeenCalledOnce();
+    expect(state.sessions[0].goToPage).not.toHaveBeenCalled();
+
+    await act(async () => findTrigger().click());
+    expect(document.activeElement).toBe(findInput());
+    expect(findInput()!.value).toBe("");
+    await editInput(findInput()!, "missing");
+    await act(async () => state.sessions[0].callbacks.onFindResult({ current: 0, total: 0 }));
+    expect(findStatus()).toBe("editor.search.noMatches");
+    expect(container.querySelector<HTMLButtonElement>('[aria-label="editor.pdfFind.next"]')?.disabled).toBe(true);
+  });
+
+  it("applies case and whole-word toggles without changing the search text", async () => {
+    await render(); await loaded(0); await painted(0);
+    await act(async () => findTrigger().click());
+    const caseSensitive = findOption("caseSensitive"), wholeWord = findOption("wholeWord");
+    expect(caseSensitive.getAttribute("aria-pressed")).toBe("false");
+    expect(wholeWord.getAttribute("aria-pressed")).toBe("false");
+    await act(async () => caseSensitive.click());
+    expect(state.sessions[0].findText).not.toHaveBeenCalled();
+
+    await editInput(findInput()!, "Model");
+    expect(state.sessions[0].findText).toHaveBeenLastCalledWith(findQuery("Model", { caseSensitive: true }));
+    await act(async () => state.sessions[0].callbacks.onFindResult({ current: 1, total: 3 }));
+    await act(async () => wholeWord.click());
+    expect(findInput()!.value).toBe("Model");
+    expect(wholeWord.getAttribute("aria-pressed")).toBe("true");
+    expect(findStatus()).toBe("editor.pdfFind.searching");
+    const strictQuery = findQuery("Model", { caseSensitive: true, wholeWord: true });
+    expect(state.sessions[0].findText).toHaveBeenLastCalledWith(strictQuery);
+    await keydown(findInput()!, "Enter");
+    expect(state.sessions[0].findText).toHaveBeenLastCalledWith(strictQuery, "next");
+    await act(async () => caseSensitive.click());
+    expect(state.sessions[0].findText).toHaveBeenLastCalledWith(findQuery("Model", { wholeWord: true }));
+  });
+
+  it("searches the painted document and keeps the query when switching to a new PDF", async () => {
+    await render(); await loaded(0); await painted(0);
+    await act(async () => findTrigger().click());
+    await render({ url: "/two.pdf" }); await loaded(1);
+    await editInput(findInput()!, "same query");
+    await act(async () => findOption("wholeWord").click());
+    const query = findQuery("same query", { wholeWord: true });
+    await act(async () => state.sessions[0].callbacks.onFindResult({ current: 2, total: 3 }));
+    expect(state.sessions[0].findText).toHaveBeenLastCalledWith(query);
+    expect(state.sessions[1].findText).not.toHaveBeenCalled();
+    expect(findStatus()).toContain("2 / 3");
+    await painted(1);
+    expect(state.sessions[1].findText).toHaveBeenCalledExactlyOnceWith(query);
+    expect(findInput()!.value).toBe("same query");
+    await act(async () => state.sessions[0].callbacks.onFindResult({ current: 3, total: 3 }));
+    expect(findStatus()).toBe("editor.pdfFind.searching");
+    await act(async () => state.sessions[1].callbacks.onFindResult({ current: 1, total: 2 }));
+    expect(findStatus()).toContain("1 / 2");
+    expect(state.sessions[0].destroy).toHaveBeenCalledOnce();
+  });
+
   it("selects fit modes and numeric zoom presets from a single menu and leaves fit mode on manual zoom", async () => {
     await render(); await loaded(0); await painted(0);
     expect(container.querySelector(".pdf-fit-width")).toBeNull();
