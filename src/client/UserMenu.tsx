@@ -1,10 +1,11 @@
 import { lazy, useId, useRef, useState } from "react";
 import * as Popover from "@radix-ui/react-popover";
-import { ChevronDown, ChevronRight, Languages, LoaderCircle, LogOut, Palette, UserRound } from "lucide-react";
+import { ChevronDown, ChevronRight, FolderKanban, Languages, LoaderCircle, LogOut, Palette, UserRound } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { User } from "./types";
 import { ThemeSwitcher } from "./ThemeSwitcher";
 import { errorMessage } from "./errors";
+import { api } from "./api";
 import { GitHubIcon } from "./GitHubIcon";
 import { UserAvatar } from "./UserAvatar";
 import { LazyModal } from "./LazyLoadBoundary";
@@ -12,16 +13,18 @@ import { appLocale } from "../shared/locales";
 
 const AvatarSettingsDialog = lazy(() => import("./AvatarSettingsDialog").then((module) => ({ default: module.AvatarSettingsDialog })));
 
-export function UserMenu({ user, onGitHub, onSignOut, onUserChange }: {
+export function UserMenu({ user, onGitHub, onSignOut, onUserChange, onProjectCountsChange }: {
   user: User;
   onGitHub: () => void;
   onSignOut: () => Promise<void>;
   onUserChange?: (user: User) => void;
+  onProjectCountsChange?: (show: boolean) => void;
 }) {
   const { t, i18n } = useTranslation();
   const [open, setOpen] = useState(false);
   const [avatarOpen, setAvatarOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
+  const [savingProjectCounts, setSavingProjectCounts] = useState(false);
   const [error, setError] = useState("");
   const pending = useRef(false);
   const openingGitHub = useRef(false);
@@ -36,6 +39,19 @@ export function UserMenu({ user, onGitHub, onSignOut, onUserChange }: {
     try { await onSignOut(); }
     catch (reason) { setError(errorMessage(reason)); }
     finally { pending.current = false; setSigningOut(false); }
+  };
+  const saveProjectCounts = async (showProjectCounts: boolean) => {
+    if (!onProjectCountsChange || pending.current) return;
+    pending.current = true;
+    setSavingProjectCounts(true);
+    setError("");
+    try {
+      const saved = await api<{ showProjectCounts: boolean }>("/api/me/preferences", {
+        method: "PATCH", body: JSON.stringify({ showProjectCounts })
+      });
+      onProjectCountsChange(saved.showProjectCounts);
+    } catch (reason) { setError(errorMessage(reason)); }
+    finally { pending.current = false; setSavingProjectCounts(false); }
   };
 
   return <><Popover.Root open={open} onOpenChange={(next) => { setOpen(next); if (next) setError(""); }}>
@@ -55,7 +71,7 @@ export function UserMenu({ user, onGitHub, onSignOut, onUserChange }: {
             onClick={() => { openingGitHub.current = true; setOpen(false); onGitHub(); }}><GitHubIcon size={19} /></button>
         </div>
         <div className="user-menu-settings">
-          <button type="button" className="user-menu-avatar-setting" onClick={() => { openingGitHub.current = true; setOpen(false); setAvatarOpen(true); }}>
+          <button type="button" className="user-menu-avatar-setting" disabled={savingProjectCounts} onClick={() => { openingGitHub.current = true; setOpen(false); setAvatarOpen(true); }}>
             <span className="user-menu-setting-label"><UserRound size={16} aria-hidden />{t("account.avatarTitle")}</span><ChevronRight size={14} aria-hidden />
           </button>
           <div className="user-menu-language">
@@ -64,10 +80,15 @@ export function UserMenu({ user, onGitHub, onSignOut, onUserChange }: {
               <option value="en">{t("common.languageEnglish")}</option><option value="zh">{t("common.languageChinese")}</option><option value="zh-Hant">{t("common.languageTraditionalChinese")}</option>
             </select><ChevronDown size={13} aria-hidden="true" /></div>
           </div>
+          {onProjectCountsChange && <label className="user-menu-project-counts" aria-busy={savingProjectCounts}>
+            <span className="user-menu-setting-label"><FolderKanban size={16} aria-hidden />{t("account.showProjectCounts")}</span>
+            <input type="checkbox" checked={user.showProjectCounts !== false} disabled={savingProjectCounts || signingOut}
+              onChange={(event) => void saveProjectCounts(event.target.checked)} />
+          </label>}
           <div className="user-menu-theme"><span className="user-menu-setting-label"><Palette size={16} aria-hidden="true" />{t("theme.title")}</span><ThemeSwitcher /></div>
         </div>
         {error && <p className="user-menu-error" role="alert">{error}</p>}
-        <button type="button" className="user-menu-signout" disabled={signingOut} aria-busy={signingOut} onClick={() => void signOut()}>
+        <button type="button" className="user-menu-signout" disabled={signingOut || savingProjectCounts} aria-busy={signingOut} onClick={() => void signOut()}>
           {signingOut ? <LoaderCircle size={16} className="spin" aria-hidden="true" /> : <LogOut size={16} aria-hidden="true" />}{t("auth.logout")}
         </button>
       </Popover.Content>

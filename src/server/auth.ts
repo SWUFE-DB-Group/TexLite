@@ -29,6 +29,11 @@ export function publicUser(user: UserRow): PublicUser {
   };
 }
 
+/** Account preferences belong to the signed-in user, not the user directory. */
+export function accountUser(user: UserRow): PublicUser & { showProjectCounts: boolean } {
+  return { ...publicUser(user), showProjectCounts: user.show_project_counts !== 0 };
+}
+
 const requestUserCache = new WeakMap<FastifyRequest, UserRow | null>();
 
 /** Refresh after a long operation when authorization may have changed meanwhile. */
@@ -43,7 +48,7 @@ export function currentUser(request: FastifyRequest, db: DatabaseConnection, ref
   }
   const row = db.prepare(`
     SELECT u.id, u.username, u.display_name, u.avatar_style, u.password_hash,
-      u.role, u.disabled, u.must_change_password, u.can_create_projects, u.created_at FROM sessions s
+      u.role, u.disabled, u.must_change_password, u.can_create_projects, u.show_project_counts, u.created_at FROM sessions s
     JOIN users u ON u.id = s.user_id
     WHERE s.id = ? AND s.expires_at > ? AND u.disabled = 0
   `).get(digestToken(token), new Date().toISOString()) as UserRow | undefined;

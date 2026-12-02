@@ -143,6 +143,37 @@ describe("texLite application", () => {
     await app.inject({ method: "POST", url: "/api/auth/logout", headers: { cookie: firstCookie } });
   });
 
+  it("persists the project count preference across logins for the authenticated account only", async () => {
+    const username = "project-count-preference";
+    const created = await app.inject({ method: "POST", url: "/api/admin/users", headers: { cookie },
+      payload: { username, password: "preference-password" } });
+    expect(created.statusCode).toBe(201);
+    const signIn = () => loginEstablishedUser(app, { method: "POST", url: "/api/auth/login",
+      payload: { username, password: "preference-password" } });
+    const first = await signIn();
+    expect(first.json().user.showProjectCounts).toBe(true);
+    const firstCookie = sessionCookie(first.headers);
+    const getMe = (session: string) => app.inject({ method: "GET", url: "/api/me", headers: { cookie: session } });
+    const admin = (await getMe(cookie)).json().user;
+    const patch = (session: string, payload: object) => app.inject({ method: "PATCH", url: "/api/me/preferences",
+      headers: { cookie: session }, payload });
+    const unauthenticated = await patch("", { showProjectCounts: false });
+    expect(unauthenticated.statusCode).toBe(401);
+    const invalid = await patch(firstCookie, { showProjectCounts: "false" });
+    expect(invalid.statusCode).toBe(400);
+    expect((await getMe(firstCookie)).json().user.showProjectCounts).toBe(true);
+    const updated = await patch(firstCookie, { showProjectCounts: false, userId: admin.id });
+    expect(updated.statusCode).toBe(200);
+    expect(updated.json()).toEqual({ showProjectCounts: false });
+    expect((await getMe(firstCookie)).json().user.showProjectCounts).toBe(false);
+    expect((await getMe(cookie)).json().user.showProjectCounts).toBe(true);
+    const second = await signIn();
+    expect(second.json().user.showProjectCounts).toBe(false);
+    const restored = await patch(sessionCookie(second.headers), { showProjectCounts: true });
+    expect(restored.statusCode).toBe(200);
+    expect((await getMe(firstCookie)).json().user.showProjectCounts).toBe(true);
+  });
+
   it("requires authentication and exposes only public site config", async () => {
     const health = await app.inject({ method: "GET", url: "/api/health" });
     expect(health.statusCode).toBe(200);
@@ -1622,17 +1653,19 @@ fs.writeFileSync(args.find((arg) => arg.startsWith("-outdir=")).slice(8) + "/arc
         if (scope === "shared") expect(result.projects.map((project: { id: string }) => project.id).sort()).toEqual([...shared].sort());
       }
       expect((await list("&search=no-such-project")).counts).toEqual({ all: 0, owned: 0, shared: 0 });
-      const previousArchived = (await list()).archivedCounts;
+      const { activeCounts: previousActive, archivedCounts: previousArchived } = await list();
       const archive = db.prepare("INSERT INTO user_project_archives (project_id, user_id, archived_at) VALUES (?, ?, ?)");
       archive.run(owned[0], ownerId, timestamp); archive.run(shared[0], ownerId, timestamp);
       // Inaccessible projects and another user's archive choices must not count.
       archive.run(hidden, ownerId, timestamp); archive.run(owned[1], otherId, timestamp);
       const expectedArchived = { all: previousArchived.all + 2, owned: previousArchived.owned + 1, shared: previousArchived.shared + 1 };
+      const expectedActive = { all: previousActive.all - 2, owned: previousActive.owned - 1, shared: previousActive.shared - 1 };
       for (const scope of ["all", "owned", "shared"]) {
         for (const archived of [false, true]) {
           const result = await list(`&scope=${scope}&archived=${archived ? "1" : "0"}&page=99`);
           expect(result.counts).toEqual({ all: 33, owned: 31, shared: 2 });
           expect(result.archivedCounts).toEqual(expectedArchived);
+          expect(result.activeCounts).toEqual(expectedActive);
           const total = archived ? scope === "all" ? 2 : 1 : scope === "all" ? 31 : scope === "owned" ? 30 : 1;
           const lastPage = Math.ceil(total / pageSize);
           expect(result.pagination).toMatchObject({ total, page: lastPage, totalPages: lastPage });
@@ -1665,12 +1698,14 @@ fs.writeFileSync(args.find((arg) => arg.startsWith("-outdir=")).slice(8) + "/arc
       });
       expect((await list(`&tag=${tagId}&archived=1`))).toMatchObject({ counts: { all: 2, owned: 1, shared: 1 }, pagination: { total: 1 } });
       expect((await list(`&tag=${tagId}&search=no-such-project&page=99`))).toMatchObject({
-        archivedCounts: expectedArchived, projects: [], pagination: { total: 0 }
+        archivedCounts: expectedArchived, activeCounts: expectedActive, projects: [], pagination: { total: 0 }
       });
       const unarchived = await app.inject({ method: "DELETE", url: `/api/projects/${shared[0]}/archive`, headers: { cookie } });
       expect(unarchived.statusCode).toBe(200);
-      expect((await list("&scope=shared")).archivedCounts).toEqual({ ...expectedArchived,
-        all: expectedArchived.all - 1, shared: expectedArchived.shared - 1 });
+      expect(await list("&scope=shared")).toMatchObject({
+        archivedCounts: { ...expectedArchived, all: expectedArchived.all - 1, shared: expectedArchived.shared - 1 },
+        activeCounts: { ...expectedActive, all: expectedActive.all + 1, shared: expectedActive.shared + 1 }
+      });
       db.prepare("DELETE FROM projects WHERE id = ?").run(owned[0]);
       expect((await list("&scope=owned")).archivedCounts).toEqual(previousArchived);
     } finally {

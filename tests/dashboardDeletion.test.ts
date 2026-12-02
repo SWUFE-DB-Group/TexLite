@@ -45,9 +45,9 @@ describe("project deletion feedback", () => {
     const item = { ...project("named"), name: "<em>Vis-Poison & co.</em>" };
     const pagination = { page: 1, pageSize: 30, total: 1, totalPages: 1 };
     const counts = { all: 1, owned: 1, shared: 0 };
-    apiMock.mockImplementation(async (url: string) => url === "/api/tags" ? { tags: [] } : { projects: [item], pagination, counts, archivedCounts });
+    apiMock.mockImplementation(async (url: string) => url === "/api/tags" ? { tags: [] } : { projects: [item], pagination, counts, activeCounts: counts, archivedCounts });
     await act(async () => root.render(createElement(Dashboard, { site, user,
-      initialData: { projects: [item], tags: [], pagination, counts, archivedCounts, filters }, onDataChange: vi.fn(), onUser: vi.fn(), onOpenProject: vi.fn() })));
+      initialData: { projects: [item], tags: [], pagination, counts, activeCounts: counts, archivedCounts, filters }, onDataChange: vi.fn(), onUser: vi.fn(), onProjectCountsChange: vi.fn(), onOpenProject: vi.fn() })));
     await act(async () => host.querySelector<HTMLButtonElement>(".project-action-menu-trigger")!.click());
     await act(async () => host.querySelector<HTMLButtonElement>(".project-action-menu .danger")!.click());
     const description = document.querySelector<HTMLElement>(".dialog-header p")!;
@@ -68,12 +68,12 @@ describe("project deletion feedback", () => {
         projects = projects.filter((item) => item.id !== "first");
         return {};
       }
-      return url === "/api/tags" ? { tags: [] } : { projects, pagination: pagination(), counts: counts(), archivedCounts };
+      return url === "/api/tags" ? { tags: [] } : { projects, pagination: pagination(), counts: counts(), activeCounts: counts(), archivedCounts };
     });
     localStorage.setItem(scopedStorageKey("texlite-project-view"), view);
     const onDataChange = vi.fn();
     await act(async () => root.render(createElement(Dashboard, { site, user,
-      initialData: { projects, tags: [], pagination: pagination(), counts: counts(), archivedCounts, filters }, onDataChange, onUser: vi.fn(), onOpenProject: vi.fn() })));
+      initialData: { projects, tags: [], pagination: pagination(), counts: counts(), activeCounts: counts(), archivedCounts, filters }, onDataChange, onUser: vi.fn(), onProjectCountsChange: vi.fn(), onOpenProject: vi.fn() })));
     await act(async () => host.querySelector<HTMLButtonElement>(".project-action-menu-trigger")!.click());
     await act(async () => host.querySelector<HTMLButtonElement>(".project-action-menu .danger")!.click());
     const confirm = document.querySelector<HTMLButtonElement>(".dialog-footer .danger")!;
@@ -100,10 +100,10 @@ describe("project deletion feedback", () => {
     const counts = { all: 1, owned: 1, shared: 0 };
     apiMock.mockImplementation(async (url: string, init?: RequestInit) => {
       if (init?.method === "DELETE") throw new Error("Unable to delete");
-      return url === "/api/tags" ? { tags: [] } : { projects, pagination, counts, archivedCounts };
+      return url === "/api/tags" ? { tags: [] } : { projects, pagination, counts, activeCounts: counts, archivedCounts };
     });
     await act(async () => root.render(createElement(Dashboard, { site, user,
-      initialData: { projects, tags: [], pagination, counts, archivedCounts, filters }, onDataChange: vi.fn(), onUser: vi.fn(), onOpenProject: vi.fn() })));
+      initialData: { projects, tags: [], pagination, counts, activeCounts: counts, archivedCounts, filters }, onDataChange: vi.fn(), onUser: vi.fn(), onProjectCountsChange: vi.fn(), onOpenProject: vi.fn() })));
     await act(async () => host.querySelector<HTMLButtonElement>(".project-action-menu-trigger")!.click());
     await act(async () => host.querySelector<HTMLButtonElement>(".project-action-menu .danger")!.click());
     await act(async () => document.querySelector<HTMLButtonElement>(".dialog-footer .danger")!.click());

@@ -230,6 +230,7 @@
   },
   "account": {
     "avatarTitle": "頭像",
+    "showProjectCounts": "顯示專案數量",
     "avatarStyle": "風格",
     "avatarSearch": "搜尋風格…",
     "avatarNoMatches": "沒有符合的風格。",

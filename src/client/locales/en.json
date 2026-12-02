@@ -194,6 +194,7 @@
   },
   "account": {
     "avatarTitle": "Avatar",
+    "showProjectCounts": "Show project counts",
     "avatarStyle": "Style",
     "avatarSearch": "Search styles…",
     "avatarNoMatches": "No matching styles.",

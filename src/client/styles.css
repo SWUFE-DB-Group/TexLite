@@ -141,6 +141,9 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 .user-menu-language-select select:hover { background: var(--ui-hover, #f1f6f2); }
 .user-menu-language-select > svg { position: absolute; right: 5px; pointer-events: none; color: var(--ui-muted, #718077); }
 .user-menu-theme { display: grid; gap: 10px; }
+.user-menu-project-counts { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 28px; padding-right: 5px; cursor: pointer; }
+.user-menu-project-counts input { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--ui-primary-bg, #176b44); }
+@media (pointer: coarse) { .user-menu-project-counts { min-height: var(--ui-touch-target); } }
 .user-menu-signout { display: flex; align-items: center; gap: 10px; width: 100%; padding: 13px 9px 10px; border: 0; border-top: 1px solid var(--ui-border, #e3e9e5); border-radius: 0 0 7px 7px; background: transparent; color: var(--ui-text, #26372e); text-align: left; font-size: 13px; }
 .user-menu-signout > svg { color: var(--ui-muted, #718077); }
 .user-menu-signout:hover:not(:disabled) { background: var(--ui-hover, #f1f6f2); }

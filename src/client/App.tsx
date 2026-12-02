@@ -204,5 +204,6 @@ function AuthenticatedApp() {
     initialData={cachedDashboard}
     onDataChange={(data) => setDashboardCache({ userId: user.id, ...data })}
     onUser={(next) => { if (!next || next.id !== user.id) setDashboardCache(null); setUser(next); if (!next) leaveProject(); }}
+    onProjectCountsChange={(showProjectCounts) => setUser((current) => current?.id === user.id ? { ...current, showProjectCounts } : current)}
     onOpenProject={openProject} /></LazyPage>;
 }

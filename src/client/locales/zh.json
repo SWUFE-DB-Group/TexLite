@@ -192,6 +192,7 @@
   },
   "account": {
     "avatarTitle": "头像",
+    "showProjectCounts": "显示项目数量",
     "avatarStyle": "风格",
     "avatarSearch": "搜索风格…",
     "avatarNoMatches": "没有匹配的风格。",

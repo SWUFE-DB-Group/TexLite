@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import { isAvatarStyle } from "../../shared/avatars.js";
-import { publicUser, requireUser } from "../auth.js";
+import { accountUser, requireUser } from "../auth.js";
 import { generateUserAvatar } from "../avatars.js";
 import type { CollaborationService } from "../collaboration.js";
 import type { DatabaseConnection, UserRow } from "../db.js";
@@ -21,7 +21,7 @@ export function registerAvatarRoutes(app: FastifyInstance, { db, collaboration }
       .get(style, svg, user.id) as UserRow | undefined;
     if (!updated) return apiError(reply, 401, "AUTH_REQUIRED");
     collaboration.updateUserAvatar(updated);
-    return { user: publicUser(updated) };
+    return { user: accountUser(updated) };
   });
 
   app.get("/api/users/:id/avatar.svg", async (request, reply) => {

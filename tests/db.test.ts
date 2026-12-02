@@ -14,6 +14,27 @@ function migrationConfig(root: string, databasePath: string): Config {
 }
 
 describe("database migrations", () => {
+  it("defaults project counts on for existing accounts and preserves changes across reopening", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "texlite-project-counts-migration-"));
+    const config = migrationConfig(root, path.join(root, "texlite.db"));
+    let database = openDatabase(config);
+    try {
+      const insertUser = (id: string) => database.prepare(`INSERT INTO users
+        (id, username, display_name, password_hash, role, created_at) VALUES (?, ?, 'User', 'hash', 'user', '2026-12-02')`).run(id, id);
+      const read = (id: string) => database.prepare("SELECT show_project_counts FROM users WHERE id = ?").pluck().get(id);
+      insertUser("fresh");
+      expect(read("fresh")).toBe(1);
+      database.exec("ALTER TABLE users DROP COLUMN show_project_counts; DELETE FROM texlite_schema_migrations WHERE version = 31;");
+      database.close(); database = openDatabase(config);
+      expect(read("fresh")).toBe(1);
+      database.prepare("UPDATE users SET show_project_counts = 0 WHERE id = 'fresh'").run();
+      const applied = database.prepare("SELECT * FROM texlite_schema_migrations WHERE version = 31").get();
+      database.close(); database = openDatabase(config);
+      expect(read("fresh")).toBe(0);
+      expect(database.prepare("SELECT * FROM texlite_schema_migrations WHERE version = 31").get()).toEqual(applied);
+    } finally { database.close(); fs.rmSync(root, { recursive: true, force: true }); }
+  });
+
   it("adds native session storage without guessing the mode of existing tasks", () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "texlite-agent-storage-migration-"));
     const config = migrationConfig(root, path.join(root, "texlite.db"));
@@ -614,7 +635,8 @@ describe("database migrations", () => {
           { version: 27, name: "add_project_tex_fmt_config" },
           { version: 28, name: "track_agent_native_session_storage" },
           { version: 29, name: "track_agent_recovery_snapshot" },
-          { version: 30, name: "track_github_repository_creation" }
+          { version: 30, name: "track_github_repository_creation" },
+          { version: 31, name: "add_user_project_count_preference" }
         ]);
 
       // The old untracked migration copied this tag at every startup. Once
@@ -660,7 +682,8 @@ describe("database migrations", () => {
           { version: 27, name: "add_project_tex_fmt_config" },
           { version: 28, name: "track_agent_native_session_storage" },
           { version: 29, name: "track_agent_recovery_snapshot" },
-          { version: 30, name: "track_github_repository_creation" }
+          { version: 30, name: "track_github_repository_creation" },
+          { version: 31, name: "add_user_project_count_preference" }
         ]);
 
       migrated.prepare("INSERT INTO sessions (id, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)")
@@ -700,7 +723,7 @@ describe("database migrations", () => {
 
       database = openDatabase(config);
       expect(database.prepare("SELECT COUNT(*) AS count FROM user_tags").get()).toEqual({ count: 0 });
-      expect(database.prepare("SELECT version FROM texlite_schema_migrations").all()).toEqual(Array.from({ length: 30 }, (_, i) => ({ version: i + 1 })));
+      expect(database.prepare("SELECT version FROM texlite_schema_migrations").all()).toEqual(Array.from({ length: 31 }, (_, i) => ({ version: i + 1 })));
       expect(database.prepare("SELECT last_modified_by FROM projects WHERE id = 'project-1'").get())
         .toEqual({ last_modified_by: null });
       expect(database.prepare("SELECT main_file FROM compile_runs WHERE id = 'run-1'").get())
@@ -829,7 +852,7 @@ describe("database migrations", () => {
 
       const migrated = openDatabase(config);
       try {
-        expect(migrated.prepare("SELECT version FROM texlite_schema_migrations").all()).toEqual(Array.from({ length: 30 }, (_, i) => ({ version: i + 1 })));
+        expect(migrated.prepare("SELECT version FROM texlite_schema_migrations").all()).toEqual(Array.from({ length: 31 }, (_, i) => ({ version: i + 1 })));
       } finally {
         migrated.close();
       }

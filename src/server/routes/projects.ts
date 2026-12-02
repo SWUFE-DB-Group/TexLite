@@ -223,11 +223,17 @@ export function registerProjectCatalogRoutes(app: FastifyInstance, context: Proj
       LEFT JOIN users modifier ON modifier.id = p.last_modified_by
       LEFT JOIN project_members pm ON pm.project_id = p.id AND pm.user_id = :userId`;
     const conditions = ["(p.owner_id = :userId OR pm.user_id = :userId)"];
-    // Archive badges describe the whole category, not the filtered result set.
-    const archivedCounts = db.prepare(`SELECT COUNT(DISTINCT p.id) AS "all",
-      COUNT(DISTINCT CASE WHEN p.owner_id = :userId THEN p.id END) AS owned,
-      COUNT(DISTINCT CASE WHEN p.owner_id <> :userId THEN p.id END) AS shared
-      ${from} WHERE ${conditions[0]} AND ${isArchived}`).get({ userId: user.id }) as ProjectCatalogCounts;
+    // Status badges describe the whole ownership category, before search and tags.
+    const activityCounts = db.prepare(`SELECT ${isArchived} AS archived, p.owner_id = :userId AS owned,
+      COUNT(DISTINCT p.id) AS count
+      ${from} WHERE ${conditions[0]} GROUP BY archived, owned`).all({ userId: user.id }) as Array<{ archived: number; owned: number; count: number }>;
+    const activeCounts: ProjectCatalogCounts = { all: 0, owned: 0, shared: 0 };
+    const archivedCounts: ProjectCatalogCounts = { all: 0, owned: 0, shared: 0 };
+    for (const row of activityCounts) {
+      const counts = row.archived ? archivedCounts : activeCounts;
+      counts[row.owned ? "owned" : "shared"] = row.count;
+      counts.all += row.count;
+    }
     const params: Record<string, string | number> = { userId: user.id };
     if (search) {
       conditions.push("(p.name LIKE :search ESCAPE '\\' OR owner.username LIKE :search ESCAPE '\\' OR owner.display_name LIKE :search ESCAPE '\\')");
@@ -280,6 +286,7 @@ export function registerProjectCatalogRoutes(app: FastifyInstance, context: Proj
       ), ...(previews.has(project.id) ? { preview: previews.get(project.id) } : {}) })),
       pagination: { page: currentPage, pageSize, total, totalPages },
       counts,
+      activeCounts,
       archivedCounts
     };
   });

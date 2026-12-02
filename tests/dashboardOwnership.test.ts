@@ -38,6 +38,9 @@ function response(url: string) {
   const archivedProjects = projects.filter((project) => archived.has(project.id));
   const archivedCounts = { all: archivedProjects.length, owned: archivedProjects.filter((project) => project.ownerId === user.id).length,
     shared: archivedProjects.filter((project) => project.ownerId !== user.id).length };
+  const activeProjects = projects.filter((project) => !archived.has(project.id));
+  const activeCounts = { all: activeProjects.length, owned: activeProjects.filter((project) => project.ownerId === user.id).length,
+    shared: activeProjects.filter((project) => project.ownerId !== user.id).length };
   const activity = params.get("activity");
   const scoped = matching.filter((project) => activity === "all" || archived.has(project.id) === (activity === "archived"))
     .filter((project) => params.get("scope") === "owned" ? project.ownerId === user.id
@@ -45,16 +48,17 @@ function response(url: string) {
   const pageSize = Number(params.get("pageSize") ?? 32);
   const totalPages = Math.ceil(scoped.length / pageSize);
   const page = Math.max(1, Math.min(Number(params.get("page") ?? 1), totalPages));
-  return { projects: scoped.slice((page - 1) * pageSize, page * pageSize).map((project) => ({ ...project, archived: archived.has(project.id) })), counts, archivedCounts,
+  return { projects: scoped.slice((page - 1) * pageSize, page * pageSize).map((project) => ({ ...project, archived: archived.has(project.id) })), counts, activeCounts, archivedCounts,
     pagination: { page, pageSize, total: scoped.length, totalPages } };
 }
 const projectCalls = () => apiMock.mock.calls.filter(([url]) => String(url).startsWith("/api/projects?"));
 const lastParams = () => new URL(String(projectCalls().at(-1)![0]), "http://localhost").searchParams;
 const tab = (scope: ProjectOwnershipScope) => host.querySelector<HTMLButtonElement>(`#project-tab-${scope}`)!;
 const names = () => Array.from(host.querySelectorAll(".project-card-title, .project-list-title"), (node) => node.textContent);
+const statusBadges = () => Array.from(host.querySelectorAll(".project-scope button"), (node) => node.querySelector("sup")?.textContent);
 const click = (selector: string) => act(async () => host.querySelector<HTMLButtonElement>(selector)!.click());
-const render = (initialData: DashboardData | null = null, currentUser: User = user) => act(async () => root.render(createElement(Fragment, null,
-  createElement(Dashboard, { site, user: currentUser, initialData, onDataChange, onUser: vi.fn(), onOpenProject }), createElement(GlobalTooltip))));
+const render = (initialData: DashboardData | null = null, currentUser: User = user, onProjectCountsChange = vi.fn<(show: boolean) => void>()) => act(async () => root.render(createElement(Fragment, null,
+  createElement(Dashboard, { site, user: currentUser, initialData, onDataChange, onUser: vi.fn(), onProjectCountsChange, onOpenProject }), createElement(GlobalTooltip))));
 const changeSearch = (value: string) => act(async () => {
   const field = host.querySelector<HTMLInputElement>('.project-toolbar input[type="search"]')!;
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, value);
@@ -256,59 +260,94 @@ describe("project ownership tabs", () => {
     await act(async () => restore.click());
     expect(apiMock).toHaveBeenCalledWith("/api/projects/owned-1/archive", { method: "DELETE" });
     expect(names()).toEqual(["Owned Paper 0", "Owned Paper 1"]);
-    expect(host.querySelector(".project-scope sup")).toBeNull();
+    expect(statusBadges()).toEqual([undefined, "2", undefined]);
     expect(onDataChange.mock.calls.filter(([data]) => data.filters.activity === "all")
       .every(([data]) => data.pagination.total === 2)).toBe(true);
   });
 
-  it("counts archived projects across pages and filters within each ownership category, including cached data", async () => {
-    projects = [...Array.from({ length: 70 }, (_, index) => makeProject(true, index)), makeProject(false, 0)];
+  it("counts active and archived projects across pages and filters within each ownership category, including cached data", async () => {
+    projects = [...Array.from({ length: 70 }, (_, index) => makeProject(true, index)), makeProject(false, 0), makeProject(false, 1)];
     projects.slice(0, 35).forEach((project) => archived.add(project.id));
     archived.add("shared-0");
-    const badge = () => host.querySelector(".project-scope button:last-child sup")?.textContent;
     await render();
-    expect(badge()).toBe("36");
-    expect(host.querySelector(".project-scope button:first-child sup")).toBeNull();
+    expect(statusBadges()).toEqual([undefined, "36", "36"]);
     await click('.project-pagination button:last-child');
-    expect(badge()).toBe("36");
+    expect(statusBadges()).toEqual([undefined, "36", "36"]);
     await click('#project-tab-owned');
-    expect(badge()).toBe("35");
+    expect(statusBadges()).toEqual([undefined, "35", "35"]);
     await click('.project-scope button:last-child');
     await click('.project-pagination button:last-child');
     expect(names()).toHaveLength(3);
-    expect(badge()).toBe("35");
+    expect(statusBadges()).toEqual([undefined, "35", "35"]);
     await changeSearch("Not found");
     await click('.project-tag-toggle'); await click('.project-tag-filters button:last-child');
     expect(names()).toEqual([]);
-    expect(badge()).toBe("35");
+    expect(statusBadges()).toEqual([undefined, "35", "35"]);
     await click('#project-tab-shared');
-    expect(badge()).toBe("1");
+    expect(statusBadges()).toEqual([undefined, "1", "1"]);
     const cached = onDataChange.mock.lastCall![0];
     await act(async () => root.render(null));
-    // Retain the badge even before the refresh returns when reopening the dashboard.
+    // Retain the badges even before the refresh returns when reopening the dashboard.
     let finish!: (result: ReturnType<typeof response>) => void;
     apiMock.mockImplementation((url: string) => url === "/api/tags" ? Promise.resolve({ tags: [tag] })
       : new Promise((resolve) => { finish = resolve; }));
     await render(cached);
-    expect(badge()).toBe("1");
+    expect(statusBadges()).toEqual([undefined, "1", "1"]);
     expect(lastParams().get("activity")).toBe("all");
     await act(async () => finish(response("/api/projects?scope=shared&activity=all&search=Not+found")));
-    expect(badge()).toBe("1");
+    expect(statusBadges()).toEqual([undefined, "1", "1"]);
   });
 
-  it("removes the archive badge when the last archived project is deleted", async () => {
-    projects = [makeProject(true, 0)]; archived.add(projects[0].id);
+  it("saves the display checkbox through the account API and hides only project filter badges", async () => {
+    projects = [makeProject(true, 0), { ...makeProject(true, 1), unreadMentionCount: 3 }];
+    archived.add("owned-0");
+    const normal = apiMock.getMockImplementation()!;
+    const save = vi.fn()
+      .mockRejectedValueOnce(new Error("Could not save preference"))
+      .mockImplementation(async ({ body }: RequestInit) => JSON.parse(body as string));
+    apiMock.mockImplementation((url: string, options?: RequestInit) => url === "/api/me/preferences" ? save(options) : normal(url, options));
+    const onChanged = vi.fn<(show: boolean) => void>();
+    await render(null, user, onChanged);
+    expect(statusBadges()).toEqual([undefined, "1", "1"]);
+    expect(tab("owned").querySelector("sup")?.textContent).toBe("2");
+    await click(".user-menu-trigger");
+    const checkbox = document.querySelector<HTMLInputElement>(".user-menu-project-counts input")!;
+    expect(checkbox.checked).toBe(true);
+    await act(async () => checkbox.click());
+    expect(document.querySelector(".user-menu-error")?.textContent).toBe("Could not save preference");
+    expect(checkbox.checked).toBe(true);
+    expect(onChanged).not.toHaveBeenCalled();
+    const callsBefore = projectCalls().length;
+    await act(async () => checkbox.click());
+    expect(save).toHaveBeenLastCalledWith({ method: "PATCH", body: JSON.stringify({ showProjectCounts: false }) });
+    expect(onChanged).toHaveBeenLastCalledWith(false);
+    await render(null, { ...user, showProjectCounts: false }, onChanged);
+    expect(checkbox.checked).toBe(false);
+    expect(host.querySelector(".project-scope sup, .project-ownership-tabs sup")).toBeNull();
+    expect(names()).toEqual(["Owned Paper 1"]);
+    expect(host.querySelector(".project-mentions-badge")?.textContent).toBe("3");
+    expect(projectCalls()).toHaveLength(callsBefore);
+    await act(async () => checkbox.click());
+    expect(onChanged).toHaveBeenLastCalledWith(true);
+    await render(null, { ...user, showProjectCounts: true }, onChanged);
+    expect(statusBadges()).toEqual([undefined, "1", "1"]);
+  });
+
+  it.each(["active", "archived"])("removes the status badge when the last %s project is deleted", async (activity) => {
+    projects = [makeProject(true, 0)];
+    if (activity === "archived") archived.add(projects[0].id);
     const normal = apiMock.getMockImplementation()!;
     apiMock.mockImplementation(async (url: string, options?: RequestInit) => {
       if (options?.method === "DELETE") { projects = []; return { ok: true }; }
       return normal(url, options);
     });
-    await render(); await click('.project-scope button:last-child');
-    expect(host.querySelector('.project-scope sup')?.textContent).toBe("1");
+    await render();
+    if (activity === "archived") await click('.project-scope button:last-child');
+    expect(statusBadges()).toEqual([undefined, activity === "active" ? "1" : undefined, activity === "archived" ? "1" : undefined]);
     await click('.project-action-menu-trigger'); await click('.project-action-menu .danger');
     await act(async () => document.querySelector<HTMLButtonElement>('.dialog-footer .danger')!.click());
-    expect(host.querySelector('.project-scope sup')).toBeNull();
-    expect(onDataChange.mock.lastCall![0].archivedCounts).toEqual({ all: 0, owned: 0, shared: 0 });
+    expect(statusBadges()).toEqual([undefined, undefined, undefined]);
+    expect(onDataChange.mock.lastCall![0][activity === "active" ? "activeCounts" : "archivedCounts"]).toEqual({ all: 0, owned: 0, shared: 0 });
   });
 
   it("rejects obsolete responses and never displays the previous category's rows while loading", async () => {
@@ -349,7 +388,7 @@ describe("project ownership tabs", () => {
 
   it("supports arrow-key category changes and preserves counts when archiving or unarchiving", async () => {
     await render();
-    expect(host.querySelector('.project-scope sup')).toBeNull();
+    expect(statusBadges()).toEqual([undefined, "47", undefined]);
     await act(async () => {
       tab("all").focus(); tab("all").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
     });
@@ -367,7 +406,7 @@ describe("project ownership tabs", () => {
     expect(tab("owned").querySelector("sup")?.textContent).toBe("23");
     expect(tab("shared").querySelector("sup")?.textContent).toBe("24");
     expect(onDataChange.mock.lastCall![0].pagination.total).toBe(22);
-    expect(host.querySelector('.project-scope sup')?.textContent).toBe("1");
+    expect(statusBadges()).toEqual([undefined, "22", "1"]);
     expect(onDataChange.mock.lastCall![0].archivedCounts).toEqual({ all: 1, owned: 1, shared: 0 });
     await click('.project-scope button:last-child');
     expect(names()).toHaveLength(1);
@@ -376,7 +415,7 @@ describe("project ownership tabs", () => {
     await act(async () => unarchiveButton.click());
     expect(names()).toHaveLength(0);
     expect(onDataChange.mock.lastCall![0].pagination.total).toBe(0);
-    expect(host.querySelector('.project-scope sup')).toBeNull();
+    expect(statusBadges()).toEqual([undefined, "23", undefined]);
     expect(onDataChange.mock.lastCall![0].archivedCounts).toEqual({ all: 0, owned: 0, shared: 0 });
     // Includes optimistic updates, not just the final server response.
     expect(onDataChange.mock.calls.every(([data]) => data.counts.all === 47 && data.counts.owned === 23 && data.counts.shared === 24)).toBe(true);

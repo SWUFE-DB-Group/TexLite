@@ -17,6 +17,7 @@ export interface UserRow {
   disabled: number;
   must_change_password: number;
   can_create_projects: number;
+  show_project_counts?: number;
   created_at: string;
 }
 
@@ -299,6 +300,11 @@ const databaseMigrations: readonly DatabaseMigration[] = [
       align_unborn INTEGER NOT NULL CHECK (align_unborn IN (0, 1)),
       PRIMARY KEY (project_id, owner_id, github_login, repository_name)
     )`);
+  } },
+  { version: 31, name: "add_user_project_count_preference", apply: (db) => {
+    if (missingColumn(db, "users", "show_project_counts")) {
+      db.exec("ALTER TABLE users ADD COLUMN show_project_counts INTEGER NOT NULL DEFAULT 1 CHECK (show_project_counts IN (0, 1))");
+    }
   } }
 ];
 

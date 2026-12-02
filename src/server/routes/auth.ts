@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import type { Config } from "../config.js";
 import type { DatabaseConnection, UserRow } from "../db.js";
-import { currentUser, publicUser, requireUser } from "../auth.js";
+import { accountUser, currentUser, requireUser } from "../auth.js";
 import type { CollaborationService } from "../collaboration.js";
 import {
   createSessionToken,
@@ -68,7 +68,7 @@ export function registerAuthRoutes(app: FastifyInstance, context: AuthRouteConte
       secure: isSecure,
       expires
     });
-    return { user: publicUser(user) };
+    return { user: accountUser(user) };
   });
 
   app.post("/api/auth/logout", async (request, reply) => {
@@ -86,7 +86,16 @@ export function registerAuthRoutes(app: FastifyInstance, context: AuthRouteConte
   app.get("/api/me", async (request, reply) => {
     const user = requireUser(request, reply, db);
     if (!user) return;
-    return { user: publicUser(user) };
+    return { user: accountUser(user) };
+  });
+
+  app.patch("/api/me/preferences", async (request, reply) => {
+    const user = requireUser(request, reply, db);
+    if (!user) return;
+    const showProjectCounts = (request.body as { showProjectCounts?: unknown } | null)?.showProjectCounts;
+    if (typeof showProjectCounts !== "boolean") throw new ValidationError();
+    db.prepare("UPDATE users SET show_project_counts = ? WHERE id = ?").run(Number(showProjectCounts), user.id);
+    return { showProjectCounts };
   });
 
   app.put("/api/me/password", async (request, reply) => {

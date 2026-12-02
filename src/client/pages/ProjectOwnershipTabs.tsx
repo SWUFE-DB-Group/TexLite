@@ -4,9 +4,10 @@ import type { ProjectCatalogCounts, ProjectOwnershipScope } from "../types";
 const scopes = ["all", "owned", "shared"] as const;
 const labels = { all: "projects.allProjects", owned: "projects.ownedByMe", shared: "projects.sharedWithMe" } as const;
 
-export function ProjectOwnershipTabs({ value, counts, onChange }: {
+export function ProjectOwnershipTabs({ value, counts, showCounts, onChange }: {
   value: ProjectOwnershipScope;
   counts: ProjectCatalogCounts;
+  showCounts: boolean;
   onChange: (value: ProjectOwnershipScope) => void;
 }) {
   const { t } = useTranslation();
@@ -24,7 +25,7 @@ export function ProjectOwnershipTabs({ value, counts, onChange }: {
         onChange(scopes[next]);
         event.currentTarget.parentElement?.querySelector<HTMLButtonElement>(`#project-tab-${scopes[next]}`)?.focus();
       }}>
-      <span>{t(labels[scope])}</span>{counts[scope] > 0 && <sup>{counts[scope]}</sup>}
+      <span>{t(labels[scope])}</span>{showCounts && counts[scope] > 0 && <sup>{counts[scope]}</sup>}
     </button>)}
   </div>;
 }

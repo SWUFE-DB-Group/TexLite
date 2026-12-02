@@ -26,6 +26,7 @@ import { readStorage, writeStorage } from "../browserStorage";
 
 const projectKey = (project: Project) => project.id;
 const emptyProjects: Project[] = [];
+const zeroProjectCounts: ProjectCatalogCounts = { all: 0, owned: 0, shared: 0 };
 // Match the breakpoint hiding top-action-label and project-action-label in CSS.
 const compactActionsQuery = "(max-width: 1250px)";
 const compactActionsSnapshot = () => window.matchMedia?.(compactActionsQuery).matches ?? false;
@@ -46,15 +47,17 @@ const ProjectIconPickerDialog = lazy(() => import("./ProjectIconPickerDialog").t
 const GitHubAccountDialog = lazy(() => import("../GitHubAccountDialog").then((module) => ({ default: module.GitHubAccountDialog })));
 
 
-export function Dashboard({ site, user, initialData, onDataChange, onUser, onOpenProject }: {
+export function Dashboard({ site, user, initialData, onDataChange, onUser, onProjectCountsChange, onOpenProject }: {
   site: SiteConfig;
   user: User;
   initialData: DashboardData | null;
   onDataChange: (data: DashboardData) => void;
   onUser: (user: User | null) => void;
+  onProjectCountsChange: (show: boolean) => void;
   onOpenProject: (id: string, mentionId?: string) => void;
 }) {
   const { t } = useTranslation();
+  const showProjectCounts = user.showProjectCounts !== false;
   const compactActions = useSyncExternalStore(subscribeCompactActions, compactActionsSnapshot, () => false);
   const actionTooltipProps = { "data-texlite-tooltips": compactActions ? undefined : "off" };
   const [projects, setProjects] = useState<Project[]>(() => initialData?.projects ?? []);
@@ -62,8 +65,9 @@ export function Dashboard({ site, user, initialData, onDataChange, onUser, onOpe
   const [pagination, setPagination] = useState<ProjectListPagination>(() => initialData?.pagination ?? {
     page: 1, pageSize: DEFAULT_PROJECT_PAGE_SIZE, total: initialData?.projects.length ?? 0, totalPages: initialData?.projects.length ? 1 : 0
   });
-  const [counts, setCounts] = useState<ProjectCatalogCounts>(() => initialData?.counts ?? { all: 0, owned: 0, shared: 0 });
-  const [archivedCounts, setArchivedCounts] = useState<ProjectCatalogCounts>(() => initialData?.archivedCounts ?? { all: 0, owned: 0, shared: 0 });
+  const [counts, setCounts] = useState(() => initialData?.counts ?? zeroProjectCounts);
+  const [activeCounts, setActiveCounts] = useState(() => initialData?.activeCounts ?? zeroProjectCounts);
+  const [archivedCounts, setArchivedCounts] = useState(() => initialData?.archivedCounts ?? zeroProjectCounts);
   const [ownership, setOwnership] = useState<ProjectOwnershipScope>(() => initialData?.filters.ownership ?? "all");
   const [adminOpen, setAdminOpen] = useState(false);
   const [agentsOpen, setAgentsOpen] = useState(false);
@@ -140,12 +144,13 @@ export function Dashboard({ site, user, initialData, onDataChange, onUser, onOpe
     const controller = new AbortController();
     loadController.current = controller;
     return Promise.all([
-      api<{ projects: Project[]; pagination: ProjectListPagination; counts: ProjectCatalogCounts; archivedCounts: ProjectCatalogCounts }>(`/api/projects?${params.toString()}`, { signal: controller.signal }),
+      api<Omit<DashboardData, "tags" | "filters">>(`/api/projects?${params.toString()}`, { signal: controller.signal }),
       api<{ tags: ProjectTag[] }>("/api/tags", { signal: controller.signal })
     ]).then(([projectResult, tagResult]) => {
       if (sequence !== requestSequence.current) return;
       setProjects(projectResult.projects); setTags(tagResult.tags); setPagination(projectResult.pagination); setPage(projectResult.pagination.page);
       setCounts(projectResult.counts);
+      setActiveCounts(projectResult.activeCounts ?? zeroProjectCounts);
       setArchivedCounts(projectResult.archivedCounts);
       setLoadedKey(requestKey(scope, activity, projectResult.pagination.page, search, tag, order));
     }).catch((e) => { if (!isAbortError(e) && sequence === requestSequence.current) setError(errorMessage(e)); })
@@ -156,9 +161,9 @@ export function Dashboard({ site, user, initialData, onDataChange, onUser, onOpe
     return () => loadController.current?.abort();
   }, [ownership, activity, page, search, tagFilter, sort, refreshVersion, view]);
   useEffect(() => {
-    if (resultsCurrent) onDataChange({ projects, tags, pagination, counts, archivedCounts,
+    if (resultsCurrent) onDataChange({ projects, tags, pagination, counts, activeCounts, archivedCounts,
       filters: { ownership, activity, browseActivity, search: query, tag: tagFilter, sort } });
-  }, [projects, tags, pagination, counts, archivedCounts, loadedKey, currentRequestKey, browseActivity, query]);
+  }, [projects, tags, pagination, counts, activeCounts, archivedCounts, loadedKey, currentRequestKey, browseActivity, query]);
   useEffect(() => {
     if (!tagFiltersOpen) return;
     const closeWhenOutside = (event: PointerEvent) => {
@@ -353,9 +358,10 @@ export function Dashboard({ site, user, initialData, onDataChange, onUser, onOpe
     finally { setTransferBusy(false); }
   };
 
-  const changeArchivedCount = (project: Project, delta: number) => {
+  const changeActivityCount = (project: Project, archived: boolean, delta: number) => {
     const scope = project.ownerId === user.id ? "owned" : "shared";
-    setArchivedCounts((current) => ({ ...current, all: Math.max(0, current.all + delta),
+    const setCount = archived ? setArchivedCounts : setActiveCounts;
+    setCount((current) => ({ ...current, all: Math.max(0, current.all + delta),
       [scope]: Math.max(0, current[scope] + delta) }));
   };
 
@@ -363,7 +369,7 @@ export function Dashboard({ site, user, initialData, onDataChange, onUser, onOpe
     setProjects((current) => current.filter((item) => item.id !== project.id));
     if (action === "delete") {
       const scope = project.ownerId === user.id ? "owned" : "shared";
-      if (project.archived) changeArchivedCount(project, -1);
+      changeActivityCount(project, Boolean(project.archived), -1);
       setCounts((current) => ({ ...current, all: Math.max(0, current.all - 1), [scope]: Math.max(0, current[scope] - 1) }));
     }
     const nextTotal = Math.max(0, pagination.total - 1);
@@ -380,7 +386,8 @@ export function Dashboard({ site, user, initialData, onDataChange, onUser, onOpe
     try {
       await api(`/api/projects/${project.id}/archive`, { method: archive ? "PUT" : "DELETE" });
       if (sequence === requestSequence.current) {
-        changeArchivedCount(project, archive ? 1 : -1);
+        changeActivityCount(project, !archive, -1);
+        changeActivityCount(project, archive, 1);
         if (activity === "all") setProjects((current) => current.map((item) => item.id === project.id ? { ...item, archived: archive } : item));
         else removeFromCatalog(project, "archive");
       }
@@ -420,7 +427,7 @@ export function Dashboard({ site, user, initialData, onDataChange, onUser, onOpe
         {(user.role === "admin" || agentAccess.visible) && <button {...actionTooltipProps} className={`ghost${agentsOpen ? " top-return-action" : ""}`} aria-label={t(agentsOpen ? "agents.back" : user.role === "admin" ? "agents.title" : "agents.tasks")} data-tooltip={t(agentsOpen ? "agents.back" : user.role === "admin" ? "agents.title" : "agents.tasks")} onClick={() => { setAgentsOpen((value) => !value); setAdminOpen(false); setCitationLibraryOpen(false); }}>{agentsOpen ? <ArrowLeft aria-hidden size={14} /> : <TerminalSquare aria-hidden size={14} />}<span className="top-action-label">{t(agentsOpen ? "agents.back" : user.role === "admin" ? "agents.title" : "agents.tasks")}</span>
           {!agentsOpen && agentAccess.activeCount > 0 && <sup className="agent-active-count" aria-label={t("agents.activeCount", { count: agentAccess.activeCount })}>{agentAccess.activeCount}</sup>}
         </button>}
-        <UserMenu user={user} onGitHub={() => setGitHubAccountOpen(true)} onSignOut={logout} onUserChange={onUser} />
+        <UserMenu user={user} onGitHub={() => setGitHubAccountOpen(true)} onSignOut={logout} onUserChange={onUser} onProjectCountsChange={onProjectCountsChange} />
       </div>
     </header>
     {user.role === "admin" && <div className="dashboard-update"><UpdateNotification key={user.id} userId={user.id} /></div>}
@@ -428,7 +435,7 @@ export function Dashboard({ site, user, initialData, onDataChange, onUser, onOpe
       <LazyPage onClose={() => setCitationLibraryOpen(false)}><CitationLibraryDialog page open onOpenChange={setCitationLibraryOpen} onBack={() => setCitationLibraryOpen(false)} currentUserId={user.id} maxBibtexBytes={site.maxCitationBibtexBytes} /></LazyPage>
     </main> : <main className="dashboard">
       <div className="section-title project-catalog-heading"><div><h1><FolderKanban aria-hidden size={25} />{t("projects.title")}</h1><p className="muted">{user.canCreateProjects ? t("projects.subtitle") : t("projects.restricted")}</p></div><div className="section-actions"><button {...actionTooltipProps} aria-label={t("tags.manage")} data-tooltip={t("tags.manage")} onClick={() => setTagManagerOpen(true)}><Tags aria-hidden size={15} /><span className="project-action-label">{t("tags.manage")}</span></button>{user.canCreateProjects && <><button {...actionTooltipProps} aria-label={t("projects.upload")} data-tooltip={t("projects.upload")} onClick={() => { setImportError(""); setImportOpen(true); }}><Upload aria-hidden size={15} /><span className="project-action-label">{t("projects.upload")}</span></button><button {...actionTooltipProps} className="primary" aria-label={t("projects.new")} data-tooltip={t("projects.new")} onClick={() => setCreateOpen(true)}><FolderPlus aria-hidden size={15} /><span className="project-action-label">{t("projects.new")}</span></button></>}</div></div>
-      <ProjectOwnershipTabs value={ownership} counts={counts} onChange={changeOwnership} />
+      <ProjectOwnershipTabs value={ownership} counts={counts} showCounts={showProjectCounts} onChange={changeOwnership} />
       {error && <p className="error">{error}</p>}
       <div className="project-catalog-content">
         <section id="project-catalog-panel" role="tabpanel" aria-labelledby={`project-tab-${ownership}`} aria-busy={!resultsCurrent && !error}>
@@ -461,9 +468,11 @@ export function Dashboard({ site, user, initialData, onDataChange, onUser, onOpe
             </div>
             <div className="project-scope" role="group" aria-label={t("projects.scope")}>
               <button type="button" className={activity === "all" ? "active" : ""} onClick={() => changeActivity("all")} aria-pressed={activity === "all"}><Folders aria-hidden size={14} />{t("projects.allActivity")}</button>
-              <button type="button" className={activity === "active" ? "active" : ""} onClick={() => changeActivity("active")} aria-pressed={activity === "active"}><FolderOpen aria-hidden size={14} />{t("projects.active")}</button>
+              <button type="button" className={activity === "active" ? "active" : ""} onClick={() => changeActivity("active")} aria-pressed={activity === "active"}>
+                <FolderOpen aria-hidden size={14} />{t("projects.active")}{showProjectCounts && activeCounts[ownership] > 0 && <sup>{activeCounts[ownership]}</sup>}
+              </button>
               <button type="button" className={activity === "archived" ? "active" : ""} onClick={() => changeActivity("archived")} aria-pressed={activity === "archived"}>
-                <Archive aria-hidden size={14} />{t("projects.archived")}{archivedCounts[ownership] > 0 && <sup>{archivedCounts[ownership]}</sup>}
+                <Archive aria-hidden size={14} />{t("projects.archived")}{showProjectCounts && archivedCounts[ownership] > 0 && <sup>{archivedCounts[ownership]}</sup>}
               </button>
             </div>
             <label className="project-sort"><ArrowDownUp size={14} /><span>{t("projects.sortBy")}</span><select value={sort} onChange={(event) => changeSort(event.target.value as "updated" | "created")}><option value="updated">{t("projects.sortModified")}</option><option value="created">{t("projects.sortCreated")}</option></select></label><div className="view-toggle" role="group"><button type="button" className={view === "grid" ? "active" : ""} aria-pressed={view === "grid"} aria-label={t("projects.grid")} onClick={() => changeView("grid")} title={t("projects.grid")}><LayoutGrid size={15} aria-hidden="true" /></button><button type="button" className={view === "list" ? "active" : ""} aria-pressed={view === "list"} aria-label={t("projects.list")} onClick={() => changeView("list")} title={t("projects.list")}><List size={15} aria-hidden="true" /></button></div></div>

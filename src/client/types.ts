@@ -33,6 +33,8 @@ export interface User {
   disabled: boolean;
   mustChangePassword: boolean;
   canCreateProjects: boolean;
+  /** The signed-in user's preference; shown by default when absent. */
+  showProjectCounts?: boolean;
   createdAt: string;
   ownedProjects?: number;
 }
@@ -102,7 +104,8 @@ export interface DashboardData {
   tags: ProjectTag[];
   pagination: ProjectListPagination;
   counts: ProjectCatalogCounts;
-  /** Accessible archived projects per ownership scope, independent of search and tags. */
+  /** Accessible projects per ownership scope and status, independent of search and tags. */
+  activeCounts: ProjectCatalogCounts;
   archivedCounts: ProjectCatalogCounts;
   filters: ProjectCatalogFilters;
 }
