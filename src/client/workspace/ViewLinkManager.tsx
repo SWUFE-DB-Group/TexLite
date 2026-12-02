@@ -104,7 +104,10 @@ export function ViewLinkManager({ projectId, onBusyChange }: { projectId: string
           <span className="view-link-status">{t(`viewLinks.${status}`)}</span>
           <div className="view-link-actions"><button className="icon-only danger-text" disabled={busy || copyingId !== null} aria-label={t("viewLinks.delete")} data-tooltip={t("viewLinks.delete")} onClick={() => { setError(""); setConfirm(link); }}><Trash2 size={15} /></button></div>
         </div>
-        <div className="view-link-address"><input readOnly spellCheck={false} autoComplete="off" aria-label={t("viewLinks.address", { name: link.label || t("viewLinks.untitled") })} value={address} placeholder={t("viewLinks.addressUnavailable")} onFocus={(event) => event.target.select()} />
+        <div className="view-link-address" role="group" aria-label={t("viewLinks.address", { name: link.label || t("viewLinks.untitled") })}>
+          {address
+            ? <code className="view-link-value" dir="ltr">{address}</code>
+            : <span className="view-link-value view-link-unavailable">{t("viewLinks.addressUnavailable")}</span>}
           <button type="button" className="save-button view-link-copy" disabled={busy || copyingId !== null || status !== "active" || !link.path} aria-busy={copyingId === link.id} onClick={() => void copy(link)}>
             {copyingId === link.id ? <LoaderCircle className="spin" size={14} /> : copiedId === link.id ? <Check className="save-button-confirmation" size={14} /> : <Copy size={14} />}<span role="status" aria-live="polite">{t(copiedId === link.id ? "viewLinks.copied" : "viewLinks.copy")}</span>
           </button>

@@ -1783,12 +1783,17 @@ td button { margin-right: 8px; border: 1px solid var(--ui-border, #cdd2ce); back
 .view-link-heading { display: flex; align-items: center; gap: 10px; }
 .view-link-heading > svg { flex: none; color: var(--ui-muted, #727b75); }
 .view-link-address { display: flex; align-items: center; gap: 8px; }
-.view-link-address input { flex: 1; min-width: 0; height: 34px; padding: 7px 9px; border: 1px solid var(--ui-border, #d1d9d3); border-radius: 6px; font-family: ui-monospace, monospace; font-size: 11px; background: var(--ui-subtle, #f7f9f7); color: var(--ui-text, #3b4940); }
+.view-link-value { flex: 1; min-width: 0; min-height: 34px; padding: 7px 9px; border: 1px solid var(--ui-border, #d1d9d3); border-radius: 6px; font: 11px/18px ui-monospace, monospace; background: var(--ui-subtle, #f7f9f7); color: var(--ui-text, #3b4940); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: default; -webkit-user-select: none; user-select: none; }
+.view-link-item.expired code.view-link-value { color: var(--ui-muted, #727b75); text-decoration: line-through; }
+.view-link-unavailable { color: var(--ui-muted, #727b75); font-family: inherit; white-space: normal; overflow-wrap: anywhere; }
 .view-link-address .view-link-copy { flex: none; height: 34px; }
 .view-link-identity { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .view-link-identity strong { font-size: 12px; font-weight: 600; overflow-wrap: anywhere; }
 .view-link-identity small, .view-link-status { color: var(--ui-muted, #727b75); font-size: 11px; }
+.view-link-status { flex: none; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.view-link-status::before { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .view-link-item.active .view-link-status { color: var(--ui-accent, #216345); }
+.view-link-item.expired .view-link-status { color: var(--ui-warning, #7d520c); }
 .view-link-item:not(.active) .view-link-identity strong { color: var(--ui-muted, #727b75); }
 .view-link-actions { display: flex; gap: 5px; }
 .view-link-actions button { width: 28px; height: 28px; border: 0; border-radius: 5px; background: transparent; }

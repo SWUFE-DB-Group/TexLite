@@ -14,6 +14,7 @@ const link: ProjectViewLink = { id: "link", label: "Reviewer", createdAt: new Da
 let saved: ProjectViewLink[];
 const click = (element: HTMLElement) => act(async () => { element.click(); });
 const button = (label: string) => [...document.querySelectorAll<HTMLButtonElement>("button")].find((node) => node.textContent === label || node.getAttribute("aria-label") === label)!;
+const addressText = () => host.querySelector(".view-link-value")?.textContent;
 const reopen = async () => {
   await act(async () => root.unmount()); root = createRoot(host);
   await act(async () => root.render(createElement(ViewLinkManager, { projectId: "paper", onBusyChange: busy })));
@@ -40,18 +41,19 @@ describe("owner read-only link management", () => {
     const post = vi.mocked(api).mock.calls.find(([, options]) => options?.method === "POST")!;
     const expiry = JSON.parse(String(post[1]?.body)).expiresAt;
     expect(Date.parse(expiry) - Date.now()).toBeGreaterThan(6.99 * 24 * 3600_000);
-    expect(host.querySelector<HTMLInputElement>(".view-link-address input")?.value).toContain("/share/created#secret");
+    expect(addressText()).toContain("/share/created#secret");
     await click(button("Copy link"));
     expect(writeText).toHaveBeenCalledWith(expect.stringContaining("/share/created#secret"));
     expect(button("Copied")).toBeDefined(); expect(busy).toHaveBeenCalledWith(true); expect(busy).toHaveBeenLastCalledWith(false);
     await reopen();
-    expect(host.querySelector<HTMLInputElement>(".view-link-address input")?.value).toContain("/share/created#secret");
+    expect(addressText()).toContain("/share/created#secret");
     await click(button("Copy link"));
     expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining("/share/created#secret"));
   });
 
   it("offers only copy and delete for an active link and copies the same address repeatedly", async () => {
     expect(host.querySelector(".view-link-create")).toBeNull();
+    expect(host.querySelector(".view-link-address :is(input, textarea, a, [tabindex])")).toBeNull();
     expect([...host.querySelectorAll("button")].map((node) => node.getAttribute("aria-label") || node.textContent))
       .toEqual(["Delete link", "Copy link"]);
     await click(button("Copy link")); await click(button("Copied"));
@@ -63,7 +65,7 @@ describe("owner read-only link management", () => {
   it("keeps a non-recoverable link deletable without replacing it automatically", async () => {
     saved = [{ ...link, path: null }]; await reopen();
     expect(button("Copy link").disabled).toBe(true);
-    expect(host.querySelector<HTMLInputElement>(".view-link-address input")?.placeholder).toContain("Delete this link");
+    expect(addressText()).toContain("Delete this link");
     expect(button("Delete link").disabled).toBe(false);
     expect(host.querySelector(".view-link-create")).toBeNull();
     expect(vi.mocked(api).mock.calls.some(([, options]) => options?.method === "POST")).toBe(false);
@@ -109,7 +111,7 @@ describe("owner read-only link management", () => {
     vi.mocked(api).mockImplementationOnce(async () => { throw new Error("Connection interrupted"); });
     await click(document.querySelector<HTMLButtonElement>(".dialog-footer .danger")!);
     expect(host.querySelectorAll(".view-link-item")).toHaveLength(1);
-    expect(host.querySelector<HTMLInputElement>(".view-link-address input")?.value).toContain("#original");
+    expect(addressText()).toContain("#original");
     expect(document.body.textContent).toContain("Connection interrupted");
     vi.mocked(api).mockImplementation(normalApi);
     await click(document.querySelector<HTMLButtonElement>(".dialog-footer .danger")!);
@@ -120,7 +122,7 @@ describe("owner read-only link management", () => {
     expect(host.textContent).not.toContain("Revoked");
     expect(host.querySelector(".view-link-create")).not.toBeNull();
     await click(button("Create link"));
-    expect(host.querySelector<HTMLInputElement>(".view-link-address input")?.value).toContain("/share/created#secret");
+    expect(addressText()).toContain("/share/created#secret");
     expect(host.querySelector(".view-link-create")).toBeNull();
   });
 });
