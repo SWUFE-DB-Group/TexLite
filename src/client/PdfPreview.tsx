@@ -4,6 +4,8 @@ import { ChevronDown, ChevronUp, LoaderCircle, Minus, Plus, RefreshCw, Search, X
 import { acquirePdfDocument, evictPdfDocument, type PdfDocumentLease, type PdfLoadingMode } from "./pdfDocuments";
 import { PDF_MIN_ZOOM, PDF_MAX_ZOOM, PdfViewerSession, type PdfFindOptions, type PdfFindQuery, type PdfFindResult, type PdfFitMode, type PdfTarget, type PdfZoomState } from "./pdfViewer";
 import { PdfZoomMenu } from "./PdfZoomMenu";
+import { PdfOutline } from "./PdfOutline";
+import type { PdfOutlineEntry } from "./pdfBookmarks";
 import { formatShortcutKey } from "./shortcuts";
 
 export { preloadPdf, preloadPdfRuntime, type PdfLoadingMode } from "./pdfDocuments";
@@ -34,6 +36,7 @@ export function PdfPreview({ url, loadingMode, target, compiling = false, onView
 }) {
   const { t } = useTranslation();
   const host = useRef<HTMLDivElement>(null);
+  const stage = useRef<HTMLDivElement>(null);
   const displayed = useRef<PreviewDocument | null>(null);
   const pending = useRef<PreviewDocument | null>(null);
   const [displayedUrl, setDisplayedUrl] = useState("");
@@ -43,6 +46,7 @@ export function PdfPreview({ url, loadingMode, target, compiling = false, onView
   const [scale, setScale] = useState<PdfZoomState>({ zoom: 100, fitMode: "width" });
   const { zoom, fitMode } = scale;
   const [pagination, setPagination] = useState({ page: 0, totalPages: 0 });
+  const [outline, setOutline] = useState<{ owner: PreviewDocument; entries: readonly PdfOutlineEntry[]; activeId: number | null } | null>(null);
   const [pageInput, setPageInput] = useState<string | null>(null);
   const findId = useId();
   const findTrigger = useRef<HTMLButtonElement>(null);
@@ -79,6 +83,7 @@ export function PdfPreview({ url, loadingMode, target, compiling = false, onView
           pending.current = null;
           displayed.current = entry;
           entry.session?.show();
+          setOutline(null);
           setFindResult(null);
           if (entry.session) {
             setPagination(entry.session.pageState());
@@ -99,6 +104,9 @@ export function PdfPreview({ url, loadingMode, target, compiling = false, onView
         },
         onFindResult: (result) => {
           if (displayed.current === entry && findQuery.current) setFindResult(result);
+        },
+        onOutline: (entries, activeId) => {
+          if (displayed.current === entry) setOutline({ owner: entry, entries, activeId });
         },
         onZoom: (value, mode = null) => {
           // The old PDF remains interactive while its replacement paints.
@@ -244,6 +252,8 @@ export function PdfPreview({ url, loadingMode, target, compiling = false, onView
       <button type="button" ref={findTrigger} className="pdf-find-trigger" disabled={!pagination.totalPages} aria-label={findLabel}
         title={`${findLabel} (${formatShortcutKey("F")})`} aria-expanded={findOpen} aria-controls={findOpen ? findId : undefined}
         onClick={(event) => findOpen ? closeFind() : openFind(event.currentTarget)}><Search size={15} aria-hidden="true" /></button>
+      {outline?.entries.length && stage.current ? <PdfOutline key={displayedUrl} stage={stage.current} entries={outline.entries} activeId={outline.activeId}
+        onSelect={(id) => { if (displayed.current === outline.owner) void outline.owner.session?.goToOutline(id); }} /> : null}
     </div>
     {findOpen && <div className="pdf-find-bar" id={findId} ref={findBar} role="search" aria-label={findLabel}>
       <div className="pdf-find-field" data-no-results={matches?.total === 0 ? "true" : undefined}>
@@ -283,7 +293,7 @@ export function PdfPreview({ url, loadingMode, target, compiling = false, onView
         <button type="button" aria-label={t("editor.pdfFind.close")} title={`${t("editor.pdfFind.close")} (Esc)`} onClick={closeFind}><X size={15} aria-hidden="true" /></button>
       </div>
     </div>}
-    <div className="pdf-stage">
+    <div className="pdf-stage" ref={stage}>
       <div className="pdf-pages" ref={host} />
       {!displayedUrl && <div className="pdf-initial-state">
         {error ? <div className="preview-empty"><strong>{t("editor.pdfLoadFailed")}</strong><button type="button" onClick={retryDocument}><RefreshCw size={14} />{t("common.retry")}</button></div> :

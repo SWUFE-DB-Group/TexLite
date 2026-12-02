@@ -54,6 +54,7 @@ vi.mock("pdfjs-dist/web/pdf_viewer.mjs", () => ({
     scrollPageIntoView = vi.fn((options: { pageNumber: number }) => { this.currentPageNumber = options.pageNumber; });
     getPageView(index: number) { return this.pages[index]; }
     getCachedPageViews() { return new Set(this.pages); }
+    _getVisiblePages() { return { views: [{ view: this.pages[this.pageNumber - 1] }] }; }
     constructor(public options: any) {
       if (state.failConstructor) throw new Error("Cannot initialize viewer");
       state.viewers.push(this);
@@ -62,7 +63,7 @@ vi.mock("pdfjs-dist/web/pdf_viewer.mjs", () => ({
         div.getBoundingClientRect = () => ({ left: 0, top: 0, right: 600, bottom: 800, width: 600, height: 800 } as DOMRect);
         options.viewer.append(div);
         const owner = this;
-        this.pages.push({ div, viewport: viewport(2), renderingState: 0,
+        this.pages.push({ div, viewport: viewport(2), renderingState: 0, pdfPage: null, setPdfPage: vi.fn(),
           get width() { return 560 * owner.currentScale; }, get height() { return 800 * owner.currentScale; }, get scale() { return owner.currentScale; } });
       }
     }
@@ -91,7 +92,7 @@ function viewport(scale = 1, rotation = 0): PageViewport {
     if (rotation === 270) return [610 - y, 820 - x];
     return [x + 10, 820 - y];
   };
-  return { width: (rotation % 180 ? 800 : 600) * scale, height: (rotation % 180 ? 600 : 800) * scale,
+  return { width: (rotation % 180 ? 800 : 600) * scale, height: (rotation % 180 ? 600 : 800) * scale, viewBox: [10, 20, 610, 820],
     clone: (options: { scale: number; rotation: number }) => viewport(options.scale, options.rotation),
     convertToViewportPoint: toView, convertToPdfPoint: toPdf } as unknown as PageViewport;
 }
@@ -103,6 +104,7 @@ const makeCallbacks = () => ({ onReady: vi.fn<() => void>(), onError: vi.fn<() =
   onZoom: vi.fn<(zoom: number, fitMode?: PdfFitMode) => void>(),
   onPageChange: vi.fn<(page: number, totalPages: number) => void>(),
   onFindResult: vi.fn(),
+  onOutline: vi.fn(),
   onLocation: vi.fn<(location: { page: number; x: number; y: number }) => void>(),
   onDoubleClick: vi.fn<(location: { page: number; x: number; y: number }) => void>() });
 let callbacks: ReturnType<typeof makeCallbacks>;
@@ -123,6 +125,10 @@ function create(options: { zoom: number; fitMode?: PdfFitMode; location?: { page
 function showPdf() {
   create(); emit("pagesinit"); viewer().pages[0].renderingState = 3;
   emit("pagerendered", { pageNumber: 1 }); session!.show(); flushFrames();
+}
+function bookmark(title: string, dest: unknown[]) {
+  return { title, dest, items: [], bold: false, italic: false, color: new Uint8ClampedArray(3),
+    url: null, unsafeUrl: undefined, newWindow: undefined, count: undefined };
 }
 function pinchWheel(deltaY: number, options: WheelEventInit = {}, target: EventTarget = session!.container) {
   const event = new WheelEvent("wheel", { cancelable: true, ctrlKey: true, deltaY, clientX: 210, clientY: 320, ...options });
@@ -146,7 +152,7 @@ beforeEach(() => {
   vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => { const id = Math.random(); state.frames.set(id, callback); return id; });
   vi.stubGlobal("cancelAnimationFrame", (id: number) => state.frames.delete(id));
   callbacks = makeCallbacks();
-  pdf = { numPages: 2, getPage: vi.fn(async () => ({ getViewport: () => viewport() })), cleanup: vi.fn() } as unknown as PDFDocumentProxy;
+  pdf = { numPages: 2, getPage: vi.fn(async () => ({ getViewport: () => viewport() })), getOutline: vi.fn(async () => null), cleanup: vi.fn() } as unknown as PDFDocumentProxy;
   host = document.createElement("div"); host.className = "pdf-viewer"; document.body.append(host); session = null;
 });
 afterEach(() => { session?.destroy(); host.remove(); vi.unstubAllGlobals(); });
@@ -224,6 +230,56 @@ describe("PDFViewer adapter", () => {
     session!.goToPage(2);
     expect(viewer().currentPageNumber).toBe(1);
     expect(callbacks.onPageChange).not.toHaveBeenCalled();
+  });
+
+  it("loads bookmarks only for the shown PDF and jumps to an exact destination without applying its zoom", async () => {
+    const outline = [bookmark("Introduction", [0, { name: "Fit" }]), bookmark("Methods", [0, { name: "XYZ" }, 10, 650, 2])];
+    vi.mocked(pdf.getOutline).mockResolvedValue(outline);
+    create(); emit("pagesinit");
+    expect(pdf.getOutline).not.toHaveBeenCalled();
+    viewer().pages[0].renderingState = 3; emit("pagerendered", { pageNumber: 1 }); session!.show();
+    await vi.waitFor(() => expect(callbacks.onOutline).toHaveBeenLastCalledWith(expect.any(Array), 0));
+    emit("updateviewarea", { location: { pageNumber: 1, top: 625, left: 10 } }); flushFrames();
+    expect(callbacks.onOutline).toHaveBeenLastCalledWith(expect.any(Array), 1);
+    emit("updateviewarea", { location: { pageNumber: 1, top: 760, left: 10 } }); flushFrames();
+    expect(callbacks.onOutline).toHaveBeenLastCalledWith(expect.any(Array), 0);
+
+    await session!.goToOutline(1);
+    expect(viewer().scrollPageIntoView).toHaveBeenCalledWith({ pageNumber: 1, destArray: outline[1].dest, ignoreDestinationZoom: true });
+    expect(callbacks.onOutline).toHaveBeenLastCalledWith(expect.any(Array), 1);
+  });
+
+  it("follows the last visible bookmark at the scroll limit but preserves an explicit clamped selection", async () => {
+    const outline = [bookmark("Introduction", [0, { name: "Fit" }]), bookmark("Results", [1, { name: "Fit" }]),
+      bookmark("Appendix", [1, { name: "XYZ" }, 10, 100, null])];
+    vi.mocked(pdf.getOutline).mockResolvedValue(outline);
+    showPdf();
+    await vi.waitFor(() => expect(callbacks.onOutline).toHaveBeenLastCalledWith(expect.any(Array), 0));
+    Object.defineProperty(session!.container, "scrollHeight", { value: 3200 });
+    viewer().pages[1].div.getBoundingClientRect = () => ({ left: 0, right: 580, top: -900, bottom: 700 } as DOMRect);
+    session!.container.scrollTop = 2480;
+    const visible = { location: { pageNumber: 2, top: 380, left: 10 } };
+    emit("updateviewarea", visible); flushFrames();
+    expect(callbacks.onOutline).toHaveBeenLastCalledWith(expect.any(Array), 1);
+    session!.container.scrollTop = 2500;
+    emit("updateviewarea", visible); flushFrames();
+    expect(callbacks.onOutline).toHaveBeenLastCalledWith(expect.any(Array), 2);
+    await session!.goToOutline(1);
+    emit("updateviewarea", visible); flushFrames();
+    expect(callbacks.onOutline).toHaveBeenLastCalledWith(expect.any(Array), 1);
+  });
+
+  it("hides the outline rail when a visible wide page takes up the margin at the same zoom", async () => {
+    vi.mocked(pdf.getOutline).mockResolvedValue([bookmark("Introduction", [0, { name: "Fit" }])]);
+    showPdf();
+    viewer().pages[0].div.getBoundingClientRect = () => ({ left: 26, right: 574, top: 0, bottom: 800 } as DOMRect);
+    viewer().pages[1].div.getBoundingClientRect = () => ({ left: 0, right: 780, top: 0, bottom: 800 } as DOMRect);
+    await vi.waitFor(() => expect(host.dataset.outlineRail).toBe("true"));
+    session!.goToPage(2); emit("updateviewarea"); flushFrames();
+    expect(host.dataset.outlineRail).toBeUndefined();
+    expect(session!.zoomState().zoom).toBe(100);
+    session!.goToPage(1); emit("updateviewarea"); flushFrames();
+    expect(host.dataset.outlineRail).toBe("true");
   });
 
   it("defers text searches until requested and ignores results for closed or superseded queries", () => {

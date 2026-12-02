@@ -6,7 +6,7 @@ import type { PdfFindOptions, PdfFitMode, PdfZoomState } from "../src/client/pdf
 
 const state = vi.hoisted(() => ({
   leases: [] as { url: string; release: ReturnType<typeof vi.fn>; resolve: (value: object) => void; reject: (error: Error) => void }[],
-  sessions: [] as { callbacks: Record<string, Function>; options: Record<string, unknown>; show: ReturnType<typeof vi.fn>; destroy: ReturnType<typeof vi.fn>; setZoom: ReturnType<typeof vi.fn>; showTarget: ReturnType<typeof vi.fn>; location: ReturnType<typeof vi.fn>; zoomState: ReturnType<typeof vi.fn>; pageState: ReturnType<typeof vi.fn>; goToPage: ReturnType<typeof vi.fn>; findText: ReturnType<typeof vi.fn>; clearFind: ReturnType<typeof vi.fn> }[],
+  sessions: [] as { callbacks: Record<string, Function>; options: Record<string, unknown>; show: ReturnType<typeof vi.fn>; destroy: ReturnType<typeof vi.fn>; setZoom: ReturnType<typeof vi.fn>; showTarget: ReturnType<typeof vi.fn>; location: ReturnType<typeof vi.fn>; zoomState: ReturnType<typeof vi.fn>; pageState: ReturnType<typeof vi.fn>; goToPage: ReturnType<typeof vi.fn>; findText: ReturnType<typeof vi.fn>; clearFind: ReturnType<typeof vi.fn>; goToOutline: ReturnType<typeof vi.fn> }[],
   evict: vi.fn()
 }));
 vi.mock("../src/client/pdfDocuments", () => ({
@@ -22,7 +22,7 @@ vi.mock("../src/client/pdfDocuments", () => ({
 vi.mock("../src/client/pdfViewer", () => ({
   PDF_MIN_ZOOM: 10, PDF_MAX_ZOOM: 200,
   PdfViewerSession: class {
-    show = vi.fn(); destroy = vi.fn(); showTarget = vi.fn(); findText = vi.fn(); clearFind = vi.fn();
+    show = vi.fn(); destroy = vi.fn(); showTarget = vi.fn(); findText = vi.fn(); clearFind = vi.fn(); goToOutline = vi.fn();
     zoomState = vi.fn<() => PdfZoomState>(() => ({ zoom: 100, fitMode: "width" }));
     setZoom = vi.fn((zoom: number, fitMode: PdfFitMode = null) => {
       const current = this.zoomState();
@@ -101,6 +101,64 @@ beforeEach(() => {
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.unstubAllGlobals(); });
 
 describe("PDFViewer document replacement", () => {
+  it("keeps the outline tied to the displayed PDF and restores focus after navigation", async () => {
+    await render(); await loaded(0); await painted(0);
+    const trigger = () => container.querySelector<HTMLButtonElement>(".pdf-outline-toolbar-trigger");
+    const panel = () => container.querySelector<HTMLElement>(".pdf-outline-panel");
+    expect(trigger()).toBeNull();
+    const entries = [
+      { id: 0, title: "Introduction", depth: 0, destination: { page: 1, array: [0, { name: "Fit" }] } },
+      { id: 1, title: "Results", depth: 1, destination: { page: 2, array: [1, { name: "Fit" }] } }
+    ];
+    await act(async () => state.sessions[0].callbacks.onOutline(entries, 0));
+    await render({ url: "/two.pdf" }); await loaded(1);
+    await act(async () => trigger()!.click());
+    expect(panel()!.querySelector('[aria-current="location"]')?.textContent).toBe("Introduction");
+    expect(document.activeElement?.textContent).toBe("Introduction");
+    await keydown(document.activeElement as HTMLElement, "ArrowDown");
+    expect(document.activeElement?.textContent).toBe("Results");
+    await keydown(document.activeElement as HTMLElement, "Escape");
+    expect(panel()).toBeNull(); expect(document.activeElement).toBe(trigger());
+
+    await act(async () => trigger()!.click());
+    await act(async () => panel()!.querySelectorAll<HTMLButtonElement>(".pdf-outline-item")[1].click());
+    expect(state.sessions[0].goToOutline).toHaveBeenCalledExactlyOnceWith(1);
+    expect(state.sessions[1].goToOutline).not.toHaveBeenCalled();
+    expect(panel()).toBeNull();
+    await painted(1);
+    await act(async () => state.sessions[0].callbacks.onOutline(entries, 1));
+    expect(trigger()).toBeNull();
+  });
+
+  it("lets Escape dismiss a hover-opened outline without taking focus or immediately reopening", async () => {
+    await render(); await loaded(0); await painted(0);
+    await act(async () => state.sessions[0].callbacks.onOutline([
+      { id: 0, title: "Introduction", depth: 0, destination: { page: 1, array: [0, { name: "Fit" }] } }
+    ], 0));
+    const rail = container.querySelector<HTMLButtonElement>(".pdf-outline-rail")!;
+    const panel = () => container.querySelector(".pdf-outline-panel");
+    const input = container.querySelector<HTMLInputElement>(".pdf-page-input")!;
+    input.focus();
+    vi.useFakeTimers();
+    try {
+      const moveOver = () => act(async () => {
+        rail.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" }));
+        await vi.advanceTimersByTimeAsync(140);
+      });
+      await moveOver();
+      expect(panel()).not.toBeNull();
+      expect(document.activeElement).toBe(input);
+      expect((await keydown(input, "Escape")).defaultPrevented).toBe(true);
+      expect(panel()).toBeNull();
+      expect(document.activeElement).toBe(input);
+      await moveOver();
+      expect(panel()).toBeNull();
+      await act(async () => rail.dispatchEvent(new PointerEvent("pointerout", { bubbles: true, pointerType: "mouse", relatedTarget: input })));
+      await moveOver();
+      expect(panel()).not.toBeNull();
+    } finally { vi.useRealTimers(); }
+  });
+
   it("scopes Find to the PDF and allows accessible keyboard navigation and closing", async () => {
     await render();
     expect(findTrigger().disabled).toBe(true);

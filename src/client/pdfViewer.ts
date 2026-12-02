@@ -1,8 +1,9 @@
 // The viewer distribution reads the core's pdfjsLib global during evaluation.
-import { AnnotationEditorType, AnnotationMode, type PDFDocumentProxy, type PageViewport } from "pdfjs-dist";
+import { AnnotationEditorType, AnnotationMode, type PDFDocumentProxy, type PDFPageProxy, type PageViewport } from "pdfjs-dist";
 import { EventBus, FindState, GenericL10n, LinkTarget, PDFFindController, PDFLinkService, PDFViewer, RenderingStates } from "pdfjs-dist/web/pdf_viewer.mjs";
 import type { PDFViewerOptions } from "pdfjs-dist/types/web/pdf_viewer";
 import "pdfjs-dist/web/pdf_viewer.css";
+import { loadPdfOutline, PdfOutlineIndex, type PdfOutlineEntry } from "./pdfBookmarks";
 
 export interface PdfLocation { page: number; x: number; y: number }
 export interface PdfTarget extends PdfLocation { nonce: number }
@@ -21,7 +22,11 @@ interface PageView {
   width: number;
   height: number;
   scale: number;
+  pdfPage: PDFPageProxy | null;
+  setPdfPage(page: PDFPageProxy): void;
 }
+
+interface PdfViewportStart { pageNumber: number; top: number; left: number }
 
 interface PdfViewerCallbacks {
   onReady: () => void;
@@ -31,6 +36,7 @@ interface PdfViewerCallbacks {
   onZoom: (zoom: number, fitMode?: PdfFitMode) => void;
   onPageChange: (page: number, totalPages: number) => void;
   onFindResult: (result: PdfFindResult) => void;
+  onOutline: (entries: readonly PdfOutlineEntry[], activeId: number | null) => void;
 }
 
 // Safari exposes cumulative pinch scale through non-standard gesture events.
@@ -93,6 +99,11 @@ export class PdfViewerSession {
   private gestureStartZoom: number | null = null;
   private findTimer: number | null = null;
   private activeFind = "";
+  private outline: PdfOutlineIndex | null = null;
+  private outlineActive: number | null = null;
+  private outlineViewport: PdfViewportStart | null = null;
+  private outlineJump: { scrollTop: number; id: number } | null = null;
+  private outlineRail: { width: number; inset: number } | null = null;
 
   // PDF.js reserves this amount for horizontal margins in page-width mode.
   private static readonly PAGE_WIDTH_PADDING = 40;
@@ -168,7 +179,10 @@ export class PdfViewerSession {
       if (!event.cssTransform) this.checkReady();
       this.scheduleUpdate();
     });
-    listen("updateviewarea", () => { this.scheduleUpdate(); });
+    listen("updateviewarea", ({ location }: { location?: PdfViewportStart }) => {
+      if (location) this.outlineViewport = location;
+      this.scheduleUpdate();
+    });
     listen("pagechanging", ({ pageNumber }: { pageNumber: number }) => {
       if (this.destroyed) return;
       if (this.initialized && this.fitMode && !this.initialNavigationPending) this.applyZoom();
@@ -207,11 +221,13 @@ export class PdfViewerSession {
   }
 
   show(): void {
-    const focusedViewer = window.document.activeElement?.closest(".pdf-document");
+    const focusedViewer = window.document.activeElement?.closest(".pdf-document, .pdf-outline-layer, .pdf-outline-toolbar-trigger");
     this.container.classList.remove("pdf-viewer-pending");
     this.container.removeAttribute("aria-hidden");
+    this.interactionHost.removeAttribute("data-outline-rail");
     if (focusedViewer && this.interactionHost.contains(focusedViewer)) this.container.focus({ preventScroll: true });
     this.scheduleUpdate();
+    void this.readOutline();
   }
 
   setZoom(zoom: number, fitMode: PdfFitMode = null): void {
@@ -236,8 +252,31 @@ export class PdfViewerSession {
     if (!this.ready || this.destroyed || !Number.isInteger(page)) return;
     // Explicit paging supersedes a pending asynchronous SyncTeX jump.
     this.navigation += 1;
+    this.outlineJump = null;
     this.viewer.currentPageNumber = this.clampPageNumber(page);
     this.viewer.update();
+  }
+
+  async goToOutline(id: number): Promise<void> {
+    if (!this.isVisibleViewer()) return;
+    const destination = this.outline?.entries.find((entry) => entry.id === id)?.destination;
+    if (!destination) return;
+    const page = this.pageView(destination.page);
+    if (!page) return;
+    const sequence = ++this.navigation;
+    try {
+      if (!page.pdfPage) {
+        const pdfPage = await this.document.getPage(destination.page);
+        if (this.destroyed || sequence !== this.navigation) return;
+        if (!page.pdfPage) page.setPdfPage(pdfPage);
+      }
+      this.viewer.scrollPageIntoView({ pageNumber: destination.page, destArray: destination.array, ignoreDestinationZoom: true });
+      // A jump near the end of a short PDF can be clamped by the scroll
+      // container. Keep the chosen heading until the reader scrolls again.
+      this.outlineJump = { id, scrollTop: this.container.scrollTop };
+      this.updateOutlineActive();
+      this.viewer.update();
+    } catch { /* An unavailable bookmark should not replace an otherwise usable preview. */ }
   }
 
   findText(query: PdfFindQuery, direction?: "next" | "previous"): void {
@@ -245,6 +284,7 @@ export class PdfViewerSession {
     const dispatch = () => {
       this.findTimer = null;
       this.navigation += 1; // An explicit PDF search takes priority over a pending SyncTeX jump.
+      this.outlineJump = null;
       this.activeFind = query.text;
       this.dispatchFind(query, direction);
     };
@@ -278,6 +318,7 @@ export class PdfViewerSession {
   showTarget(target: PdfTarget | null): void {
     this.target = target;
     if (!target) { this.navigation += 1; this.marker?.remove(); this.marker = null; return; }
+    this.outlineJump = null;
     if (this.initialized) void this.navigate(target, true);
   }
 
@@ -373,6 +414,68 @@ export class PdfViewerSession {
     page.div.append(number);
   }
 
+  private async readOutline(): Promise<void> {
+    try {
+      const entries = await loadPdfOutline(this.document, this.abort.signal);
+      if (!entries.length || !this.isVisibleViewer()) return;
+      this.outline = new PdfOutlineIndex(entries);
+      this.updateOutlineRail();
+      this.updateOutlineActive(true);
+    } catch { /* Missing or malformed outline metadata is not a PDF load error. */ }
+  }
+
+  private updateOutlineRail(): void {
+    // Percent zoom is relative to a particular page. A wider visible page
+    // can reach the scrollbar even at 100%, leaving no room for the rail.
+    const { views } = this.viewer._getVisiblePages() as { views: { view: PageView }[] };
+    const viewportRight = this.container.getBoundingClientRect().left + this.container.clientLeft + this.container.clientWidth;
+    let margin = Infinity;
+    for (const { view } of views) margin = Math.min(margin, viewportRight - view.div.getBoundingClientRect().right);
+    if (!Number.isFinite(margin) || margin < 19) {
+      if (this.outlineRail) {
+        this.outlineRail = null;
+        this.interactionHost.removeAttribute("data-outline-rail");
+      }
+      return;
+    }
+    const edgeGap = Math.min(10, Math.floor(margin / 5));
+    const inset = Math.max(0, this.container.offsetWidth - this.container.clientWidth) + edgeGap;
+    const width = Math.min(28, Math.floor(margin) - edgeGap - 1);
+    if (this.outlineRail?.width === width && this.outlineRail.inset === inset) return;
+    this.outlineRail = { width, inset };
+    this.interactionHost.style.setProperty("--pdf-outline-rail-inset", `${inset}px`);
+    this.interactionHost.style.setProperty("--pdf-outline-rail-width", `${width}px`);
+    this.interactionHost.setAttribute("data-outline-rail", "true");
+  }
+
+  private updateOutlineActive(publish = false): void {
+    if (!this.outline) return;
+    const location = this.outlineViewport;
+    const page = location?.pageNumber ?? this.viewer.currentPageNumber;
+    const viewport = this.pageView(page)?.viewport ?? null;
+    const top = viewport && location ? viewport.convertToViewportPoint(location.left, location.top)[1] : 0;
+    if (this.outlineJump && this.container.scrollTop !== this.outlineJump.scrollTop) this.outlineJump = null;
+    let active = this.outlineJump?.id;
+    if (active === undefined && this.container.scrollTop > 0
+      && this.container.scrollHeight - this.container.clientHeight - this.container.scrollTop <= 2) {
+      // The last heading may be visible but unable to reach the reading line
+      // at the top of the viewport. Use the visible bottom only at the end.
+      const lastPage = this.pageView(this.document.numPages);
+      if (lastPage) {
+        const bottom = this.container.getBoundingClientRect().top + this.container.clientTop + this.container.clientHeight;
+        const visibleBottom = bottom - lastPage.div.getBoundingClientRect().top;
+        if (visibleBottom > 0) {
+          const last = this.outline.active(this.document.numPages, Math.min(visibleBottom, lastPage.viewport.height), lastPage.viewport);
+          if (last !== null) active = last;
+        }
+      }
+    }
+    const next = active ?? this.outline.active(page, top + 18, viewport);
+    if (!publish && next === this.outlineActive) return;
+    this.outlineActive = next;
+    this.callbacks.onOutline(this.outline.entries, next);
+  }
+
   private resizePending = false;
   private scheduleUpdate(resize = false): void {
     if (this.destroyed) return;
@@ -388,6 +491,8 @@ export class PdfViewerSession {
       }
       const location = this.location();
       if (location) this.callbacks.onLocation(location);
+      if (this.outline && this.isVisibleViewer()) this.updateOutlineRail();
+      this.updateOutlineActive();
     });
   }
 
@@ -466,7 +571,7 @@ export class PdfViewerSession {
 
   private focusPreview = (event: PointerEvent): void => {
     if (!this.isVisibleViewer() || event.button !== 0 || !(event.target instanceof Element)
-      || event.target.closest("a, button, input, textarea, select, [contenteditable]")) return;
+      || event.target.closest("a, button, input, textarea, select, [contenteditable], .pdf-outline-panel")) return;
     this.container.focus({ preventScroll: true });
   };
 

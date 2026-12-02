@@ -1208,7 +1208,7 @@ td button { margin-right: 8px; border: 1px solid var(--ui-border, #cdd2ce); back
 @media (prefers-reduced-motion: reduce) { .workspace-markdown .markdown-source-target { animation: none; outline: 2px solid #ef9c24; outline-offset: 2px; } }
 .markdown-preview-empty { color: var(--ui-muted, #647168); }
 .markdown-preview-empty span { color: inherit; }
-.pdf-viewer { position: relative; width: 100%; height: 100%; min-height: 0; display: flex; flex-direction: column; }
+.pdf-viewer { position: relative; width: 100%; height: 100%; min-height: 0; display: flex; flex-direction: column; container: pdf-preview / inline-size; }
 .pdf-toolbar { min-height: 36px; flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-start; gap: 4px 8px; padding: 4px 8px; border-bottom: 1px solid var(--ui-border, #d4dcd6); background: var(--ui-surface, #f3f5f2); color: var(--ui-muted, #536259); font: 11px/1 Inter, ui-sans-serif, system-ui, sans-serif; }
 .pdf-page-controls, .pdf-zoom-controls { flex: none; display: flex; align-items: center; gap: 3px; }
 .pdf-zoom-controls { padding-left: 8px; border-left: 1px solid var(--ui-border, #d4dcd6); }
@@ -1220,7 +1220,7 @@ td button { margin-right: 8px; border: 1px solid var(--ui-border, #cdd2ce); back
 :is(.pdf-toolbar, .pdf-find-actions) button:hover:not(:disabled), .pdf-toolbar .pdf-find-trigger[aria-expanded="true"] { border-color: var(--ui-accent-border, #b4cdbb); background: var(--ui-accent-bg, #e4eee6); color: var(--ui-accent, #18553c); }
 :is(.pdf-toolbar, .pdf-find-bar) button:focus-visible { outline: 2px solid var(--ui-accent, #18553c); outline-offset: 1px; }
 :is(.pdf-toolbar, .pdf-find-bar) button:disabled { opacity: .35; }
-.pdf-find-trigger { flex: none; }
+.pdf-find-trigger, .pdf-outline-toolbar-trigger { flex: none; }
 .pdf-find-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; padding: 4px 8px; border-bottom: 1px solid var(--ui-border, #d4dcd6); background: var(--ui-surface, #f3f5f2); color: var(--ui-muted, #536259); font-size: 12px; }
 .pdf-find-field { flex: 1 1 195px; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; border: 1px solid var(--ui-border, #d6dfd8); border-radius: 6px; background: var(--ui-surface, #fff); }
 .pdf-find-field:focus-within { border-color: var(--ui-accent, #18553c); }
@@ -1246,7 +1246,7 @@ td button { margin-right: 8px; border: 1px solid var(--ui-border, #cdd2ce); back
 .pdf-zoom-menu-divider { height: 1px; margin: 4px 5px; background: var(--ui-border, #dde5df); }
 @media (pointer: coarse) {
   .pdf-zoom-menu-item { min-height: 36px; }
-  .pdf-toolbar .pdf-find-trigger, .pdf-find-actions button { min-width: 36px; min-height: 36px; }
+  .pdf-toolbar :is(.pdf-find-trigger, .pdf-outline-toolbar-trigger), .pdf-find-actions button { min-width: 36px; min-height: 36px; }
   .pdf-find-tools button { width: 34px; height: 34px; }
   .pdf-find-field input { height: 36px; font-size: 16px; }
 }
@@ -1257,6 +1257,42 @@ td button { margin-right: 8px; border: 1px solid var(--ui-border, #cdd2ce); back
 .pdf-loading-state { width: 100%; height: 100%; min-height: 220px; display: grid; place-items: center; align-content: center; gap: 10px; background: var(--ui-pdf-stage, #e3e7e3); color: var(--ui-pdf-stage-text, #34443b); font-size: 12px; }
 .pdf-stage { position: relative; flex: 1; min-height: 0; overflow: hidden; background: var(--ui-pdf-stage, #e3e7e3); }
 .pdf-pages, .pdf-initial-state { position: absolute; inset: 0; }
+.pdf-toolbar .pdf-outline-toolbar-trigger[aria-expanded="true"] { border-color: var(--ui-accent-border, #8eb89e); background: var(--ui-accent-bg, #e5f1ea); color: var(--ui-accent, #176b44); }
+.pdf-outline-toolbar-label { display: none; }
+@container pdf-preview (min-width: 640px) { .pdf-outline-toolbar-label { display: inline; } }
+.pdf-outline-layer { position: absolute; z-index: 5; inset: 8px; display: flex; flex-direction: row-reverse; align-items: flex-start; gap: 6px; pointer-events: none; }
+.pdf-outline-rail { display: none; }
+.pdf-outline-panel { display: flex; flex-direction: column; flex: 0 1 272px; min-width: 0; max-height: min(100%, 360px); overflow: hidden; border: 1px solid var(--ui-border); border-radius: 9px; background: var(--ui-raised); color: var(--ui-text); box-shadow: var(--ui-shadow-md); pointer-events: auto; font: 12px/1.4 Inter, ui-sans-serif, system-ui, sans-serif; }
+.pdf-outline-heading { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 4px 6px 4px 11px; border-bottom: 1px solid var(--ui-border-subtle); color: var(--ui-muted); font-size: 11px; font-weight: 650; }
+.pdf-outline-close { display: grid; place-items: center; width: 25px; height: 25px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: inherit; cursor: pointer; }
+.pdf-outline-list { overflow: auto; overscroll-behavior: contain; min-height: 0; margin: 0; padding: 4px; list-style: none; scrollbar-width: thin; }
+.pdf-outline-item { display: block; width: 100%; min-height: 29px; border: 0; border-radius: 5px; padding: 5px 7px 5px calc(8px + 11px * var(--pdf-outline-level)); background: transparent; color: var(--ui-text); text-align: start; font: inherit; overflow-wrap: anywhere; }
+button.pdf-outline-item { cursor: pointer; }
+button.pdf-outline-item:hover, .pdf-outline-close:hover { background: var(--ui-hover); }
+.pdf-outline-item[aria-current="location"] { background: var(--ui-accent-bg); color: var(--ui-accent); font-weight: 650; }
+.pdf-outline-item[aria-current="location"]:hover { background: var(--ui-accent-bg); }
+.pdf-outline-group { color: var(--ui-muted); font-weight: 600; }
+.pdf-outline-layer button:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: -2px; }
+@media (pointer: coarse), (max-width: 600px) {
+  .pdf-outline-panel { max-height: min(100%, 400px); }
+  .pdf-outline-item { min-height: 40px; padding-block: 10px; font-size: 13px; }
+  .pdf-outline-close { width: 34px; height: 34px; }
+}
+@media (hover: hover) and (pointer: fine) {
+  @container pdf-preview (min-width: 520px) {
+    .pdf-viewer[data-outline-rail="true"] .pdf-outline-layer { --pdf-outline-rail-top: clamp(30px, 15%, 100px); inset-inline-end: var(--pdf-outline-rail-inset); }
+    .pdf-viewer[data-outline-rail="true"] .pdf-outline-rail { position: absolute; inset-block-start: var(--pdf-outline-rail-top); inset-inline-end: 0; width: var(--pdf-outline-rail-width); display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 5px 0 6px; border: 1px solid var(--ui-border); border-radius: 6px; background: var(--ui-raised); color: var(--ui-muted); cursor: pointer; pointer-events: auto; }
+    .pdf-viewer[data-outline-rail="true"] .pdf-outline-rail:is(:hover, [aria-expanded="true"]) { border-color: var(--ui-accent-border); color: var(--ui-accent); background: var(--ui-accent-bg); }
+    .pdf-viewer[data-outline-rail="true"] .pdf-outline-layer[data-origin="rail"] .pdf-outline-panel { position: absolute; inset-block-start: var(--pdf-outline-rail-top); inset-inline-end: calc(var(--pdf-outline-rail-width) + 6px); width: 272px; max-height: min(calc(100% - var(--pdf-outline-rail-top)), 360px); }
+    .pdf-outline-rail-icon { flex: none; margin-block-end: 1px; }
+    .pdf-outline-rail > span { width: var(--pdf-outline-mark-width); height: 2px; border-radius: 2px; background: var(--ui-muted); opacity: .62; }
+    .pdf-outline-rail > span.is-current { height: 3px; background: var(--ui-accent); opacity: 1; }
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .pdf-outline-panel { animation: pdf-outline-appear .12s ease-out; }
+  @keyframes pdf-outline-appear { from { opacity: .8; transform: translateY(-2px); } }
+}
 .pdf-document { position: absolute; inset: 0; width: 100%; min-width: 0; min-height: 0; overflow-x: auto; overflow-y: scroll; overscroll-behavior: contain; scrollbar-color: var(--ui-pdf-scrollbar-thumb, #9faaa3) var(--ui-pdf-scrollbar-track, #d7dcd7); scrollbar-width: auto; scrollbar-gutter: stable; padding: 14px 0 20px; background: var(--ui-pdf-stage, #e3e7e3); }
 .pdf-viewer-pending { visibility: hidden; pointer-events: none; }
 .pdf-initial-state { display: grid; align-content: center; background: var(--ui-pdf-stage, #e3e7e3); }

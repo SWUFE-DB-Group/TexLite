@@ -1139,6 +1139,7 @@
     "pdfPageNumber": "頁碼",
     "pdfZoomOptions": "PDF 縮放",
     "pdfFitPage": "顯示整頁",
+    "pdfOutline": "PDF 大綱",
     "pdfFind": {
       "label": "在 PDF 中搜尋",
       "placeholder": "搜尋文字…",
