@@ -305,9 +305,13 @@ describe("project ownership tabs", () => {
     const github = document.querySelector<HTMLButtonElement>(".user-menu-github")!;
     expect(github.dataset.connected).toBe("false");
     expect(github.getAttribute("aria-label")).toContain("GitHub not connected");
+    expect(github.querySelector(".user-menu-github-check")).toBeNull();
     await render(null, { ...user, githubTokenConfigured: true });
     expect(github.dataset.connected).toBe("true");
     expect(github.getAttribute("aria-label")).toContain("GitHub connected");
+    expect(github.querySelector('.user-menu-github-check[aria-hidden="true"] svg')).not.toBeNull();
+    await render(null, { ...user, githubTokenConfigured: false });
+    expect(github.querySelector(".user-menu-github-check")).toBeNull();
     expect(apiMock.mock.calls.some(([url]) => url === "/api/account/github")).toBe(false);
   });
 

@@ -1,6 +1,6 @@
 import { lazy, useId, useRef, useState } from "react";
 import * as Popover from "@radix-ui/react-popover";
-import { ChevronDown, ChevronRight, FolderKanban, Languages, LoaderCircle, LogOut, Palette, UserRound } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, FolderKanban, Languages, LoaderCircle, LogOut, Palette, UserRound } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { User } from "./types";
 import { ThemeSwitcher } from "./ThemeSwitcher";
@@ -70,7 +70,10 @@ export function UserMenu({ user, onGitHub, onSignOut, onUserChange, onProjectCou
           <div><strong>{name}</strong><span>@{user.username}</span></div>
           <button type="button" className="user-menu-github" data-connected={Boolean(user.githubTokenConfigured)}
             aria-label={`${t("account.openGithubSettings")} · ${githubStatus}`} data-tooltip={githubStatus}
-            onClick={() => { openingGitHub.current = true; setOpen(false); onGitHub(); }}><GitHubIcon size={19} /></button>
+            onClick={() => { openingGitHub.current = true; setOpen(false); onGitHub(); }}>
+            <GitHubIcon size={19} />
+            {user.githubTokenConfigured && <span className="user-menu-github-check" aria-hidden="true"><Check size={9} strokeWidth={3} /></span>}
+          </button>
         </div>
         <div className="user-menu-settings">
           <button type="button" className="user-menu-avatar-setting" disabled={savingProjectCounts} onClick={() => { openingGitHub.current = true; setOpen(false); setAvatarOpen(true); }}>

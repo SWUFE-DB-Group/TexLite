@@ -130,9 +130,10 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 .user-menu-profile > div { display: grid; min-width: 0; flex: 1; gap: 3px; overflow-wrap: anywhere; }
 .user-menu-profile strong { font-size: 14px; font-weight: 650; }
 .user-menu-profile > div > span { color: var(--ui-muted, #718077); font-size: 11px; }
-.user-menu-github { display: grid; flex: none; place-items: center; width: 32px; height: 32px; border: 1px solid var(--ui-border, #dce4de); border-radius: 8px; background: transparent; color: var(--ui-muted, #60756a); }
+.user-menu-github { position: relative; display: grid; flex: none; place-items: center; width: 32px; height: 32px; border: 1px solid var(--ui-border, #dce4de); border-radius: 8px; background: transparent; color: var(--ui-muted, #60756a); }
 .user-menu-github[data-connected="true"] { color: var(--ui-accent, #176b44); }
 .user-menu-github:hover { background: var(--ui-hover, #e5ece7); }
+.user-menu-github-check { position: absolute; inset-inline-end: 0; inset-block-end: 0; display: grid; place-items: center; width: 12px; height: 12px; border-radius: 50%; background: var(--ui-accent, #176b44); color: var(--ui-surface, #fff); box-shadow: 0 0 0 1px var(--ui-surface, #fff); pointer-events: none; }
 .user-menu-settings { display: grid; gap: 17px; padding: 14px 2px 17px; }
 .user-menu-language { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .user-menu-language label, .user-menu-setting-label { display: inline-flex; align-items: center; gap: 9px; }
