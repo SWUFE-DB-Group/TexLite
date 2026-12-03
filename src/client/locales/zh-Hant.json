@@ -1499,7 +1499,7 @@
     "editorAppearanceDescription": "儲存於目前瀏覽器，僅用於目前使用者與專案；專案字典共用。",
     "groupAppearance": "外觀",
     "groupEditing": "編輯與介面",
-    "groupPreviews": "滑鼠停留時預覽",
+    "groupPreviews": "預覽",
     "groupWriting": "寫作檢查",
     "groupFormatting": "格式化",
     "toolStatus": {
@@ -1534,6 +1534,7 @@
     },
     "harperCliRetry": "重新檢查 Harper CLI",
     "showTooltips": "顯示介面工具提示",
+    "showPdfOutline": "顯示 PDF 大綱",
     "lineWrapping": "自動換行",
     "mathPreviewOnHover": "滑鼠停留時預覽數學公式",
     "citationHover": "滑鼠停留時顯示引用資訊",

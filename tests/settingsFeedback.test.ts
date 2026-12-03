@@ -140,6 +140,17 @@ describe("settings save feedback", () => {
     expect(host.querySelector("#settings-panel-compiler .settings-save")?.textContent).toBe("projectSettings.saveCompiler");
   });
 
+  it("allows a read-only collaborator to hide the PDF outline as a local preference", async () => {
+    const { onEditorPreferences } = await settings(vi.fn(), { ...project, permission: "read" });
+    const outline = [...host.querySelectorAll<HTMLLabelElement>("#settings-panel-appearance label")]
+      .find((label) => label.textContent === "projectSettings.showPdfOutline")!.querySelector("input")!;
+    expect(outline.checked).toBe(true);
+    await act(async () => outline.click());
+    expect(outline.checked).toBe(false);
+    expect(onEditorPreferences).toHaveBeenCalledExactlyOnceWith({ ...defaultEditorPreferences, showPdfOutline: false });
+    expect(vi.mocked(api).mock.calls.every(([, options]) => !options?.method)).toBe(true);
+  });
+
   it("reports local-storage failures without claiming that terminal preferences were saved", async () => {
     await settings(); await click("#settings-tab-terminal");
     vi.spyOn(window.localStorage, "setItem").mockImplementation(() => { throw new Error("Quota exceeded"); });

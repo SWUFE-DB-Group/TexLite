@@ -25,11 +25,12 @@ function dispose(document: PreviewDocument | null): void {
   document.lease.release();
 }
 
-export function PdfPreview({ url, loadingMode, target, compiling = false, onViewportLocation, onDoubleClickLocation, onDisplayedUrlChange }: {
+export function PdfPreview({ url, loadingMode, target, compiling = false, showOutline = true, onViewportLocation, onDoubleClickLocation, onDisplayedUrlChange }: {
   url: string;
   loadingMode: PdfLoadingMode;
   target: PdfTarget | null;
   compiling?: boolean;
+  showOutline?: boolean;
   onViewportLocation: (page: number, x: number, y: number) => void;
   onDoubleClickLocation?: (page: number, x: number, y: number) => void;
   onDisplayedUrlChange?: (url: string) => void;
@@ -252,7 +253,7 @@ export function PdfPreview({ url, loadingMode, target, compiling = false, onView
       <button type="button" ref={findTrigger} className="pdf-find-trigger" disabled={!pagination.totalPages} aria-label={findLabel}
         title={`${findLabel} (${formatShortcutKey("F")})`} aria-expanded={findOpen} aria-controls={findOpen ? findId : undefined}
         onClick={(event) => findOpen ? closeFind() : openFind(event.currentTarget)}><Search size={15} aria-hidden="true" /></button>
-      {outline?.entries.length && stage.current ? <PdfOutline key={displayedUrl} stage={stage.current} entries={outline.entries} activeId={outline.activeId}
+      {showOutline && outline?.entries.length && stage.current ? <PdfOutline key={displayedUrl} stage={stage.current} entries={outline.entries} activeId={outline.activeId}
         onSelect={(id) => { if (displayed.current === outline.owner) void outline.owner.session?.goToOutline(id); }} /> : null}
     </div>
     {findOpen && <div className="pdf-find-bar" id={findId} ref={findBar} role="search" aria-label={findLabel}>

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import type { ReactNode } from "react";
-import { AlertCircle, AlertTriangle, AlignLeft, BookMarked, BookOpen, CheckCircle2, Eye, FileCheck2, FileCog, Keyboard, LoaderCircle, MessageCircleQuestion, Palette, PanelsTopLeft, PencilLine, RefreshCw, Settings, Sigma, SpellCheck, SpellCheck2, Terminal, Type, WrapText, X } from "lucide-react";
+import { AlertCircle, AlertTriangle, AlignLeft, BookMarked, BookOpen, CheckCircle2, Eye, FileCheck2, FileCog, Keyboard, ListTree, LoaderCircle, MessageCircleQuestion, Palette, PanelsTopLeft, PencilLine, RefreshCw, Settings, Sigma, SpellCheck, SpellCheck2, Terminal, Type, WrapText, X } from "lucide-react";
 import { api, isAbortError } from "../api";
 import { texFmtToolStatus, type ClientToolRuntimeState } from "../clientToolStatus";
 import { editorFonts, type EditorPreferences } from "../editorPreferences";
@@ -279,6 +279,9 @@ export function ProjectSettings({ onClose, project, projectId, site, files, dict
         </div>
         <div className="editor-preference">
           <label className="editor-checkbox"><input type="checkbox" checked={appearancePreferences.citationHover} onChange={(event) => applyAppearancePreferences({ ...appearancePreferences, citationHover: event.target.checked })} /><BookMarked size={15} /><span>{t("projectSettings.citationHover")}</span></label>
+        </div>
+        <div className="editor-preference">
+          <label className="editor-checkbox"><input type="checkbox" checked={appearancePreferences.showPdfOutline} onChange={(event) => applyAppearancePreferences({ ...appearancePreferences, showPdfOutline: event.target.checked })} /><ListTree size={15} aria-hidden="true" /><span>{t("projectSettings.showPdfOutline")}</span></label>
         </div>
       </SettingsGroup>
       <SettingsGroup id="settings-group-writing" icon={<SpellCheck2 size={15} aria-hidden />} title={t("projectSettings.groupWriting")}>

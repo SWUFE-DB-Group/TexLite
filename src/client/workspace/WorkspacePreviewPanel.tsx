@@ -50,6 +50,7 @@ export interface WorkspacePreviewPanelProps {
   pdfDownloadUrl: string;
   pdfTarget: PdfTarget | null;
   pdfViewport: { page: number; x: number; y: number } | null;
+  showPdfOutline?: boolean;
   activeFile: string;
   compileBusy: boolean;
   compileLog: string;
@@ -82,7 +83,7 @@ export interface WorkspacePreviewPanelProps {
 export function WorkspacePreviewPanel({
   commentsOpen = false, onCommentsHost, mobileSync = false,
   projectId, activeMainFile, previewTab, diagnosticTab, pdfUrl, pdfLoadingMode, pdfLoading, pdfCompiledAt, pdfSizeBytes,
-  pdfCompiledLabel, pdfTargetLabel, pdfDownloadUrl, pdfTarget, pdfViewport, activeFile, compileBusy, compileLog,
+  pdfCompiledLabel, pdfTargetLabel, pdfDownloadUrl, pdfTarget, pdfViewport, showPdfOutline, activeFile, compileBusy, compileLog,
   compileDiagnostics, artifacts, artifactPreview, artifactLoading, cleaning, readOnly,
   collaborationSynced, workspaceLayout, showSyncResize, selectPreviewTab, changeWorkspaceLayout,
   onSetPdfViewport, onResetPdfViewport, onPdfDisplayed, syncVisiblePdfToSource, syncCurrentSourceToPdf, syncPdfToSource, canSyncWithPdf, canSyncPdfToSource,
@@ -132,7 +133,7 @@ export function WorkspacePreviewPanel({
           <button role="tab" aria-selected={diagnosticTab === "clean"} className={diagnosticTab === "clean" ? "active" : ""} onClick={() => selectPreviewTab("clean")}><Eraser size={13} />{t("editor.clean")}</button>
         </div>}
         <div className={`preview-content preview-${previewTab} ${previewTab === "diagnostics" ? `preview-${diagnosticTab}` : ""}`}>
-          {previewTab === "pdf" && (pdfUrl ? <Suspense fallback={<div className="pdf-loading-state" role="status" aria-live="polite"><LoaderCircle className="spin" size={24} /><span>{t("editor.loadingPdf")}</span></div>}><PdfPreview url={pdfUrl} loadingMode={pdfLoadingMode} target={pdfTarget} compiling={compileBusy} onDisplayedUrlChange={updateDisplayedPdfUrl} onViewportLocation={(page, x, y) => { if (displayedPdfUrlRef.current === pdfUrl) onSetPdfViewport({ page, x, y }); }} onDoubleClickLocation={(page, x, y) => { if (displayedPdfUrlRef.current !== pdfUrl || !canSyncWithDisplayedPdf) return; onSetPdfViewport({ page, x, y }); void syncPdfToSource(page, x, y); }} /></Suspense>
+          {previewTab === "pdf" && (pdfUrl ? <Suspense fallback={<div className="pdf-loading-state" role="status" aria-live="polite"><LoaderCircle className="spin" size={24} /><span>{t("editor.loadingPdf")}</span></div>}><PdfPreview url={pdfUrl} loadingMode={pdfLoadingMode} target={pdfTarget} compiling={compileBusy} showOutline={showPdfOutline} onDisplayedUrlChange={updateDisplayedPdfUrl} onViewportLocation={(page, x, y) => { if (displayedPdfUrlRef.current === pdfUrl) onSetPdfViewport({ page, x, y }); }} onDoubleClickLocation={(page, x, y) => { if (displayedPdfUrlRef.current !== pdfUrl || !canSyncWithDisplayedPdf) return; onSetPdfViewport({ page, x, y }); void syncPdfToSource(page, x, y); }} /></Suspense>
             : pdfLoading ? <div className="pdf-loading-state" role="status" aria-live="polite"><LoaderCircle className="spin" size={24} /><span>{t("editor.loadingPdf")}</span></div>
               : <div className="preview-empty preview-empty-uncompiled" role="status" aria-live="polite">
                 <span className="preview-empty-icon" aria-hidden="true">{compileBusy ? <LoaderCircle className="spin" size={26} /> : <PdfDocumentIcon size={32} />}</span>

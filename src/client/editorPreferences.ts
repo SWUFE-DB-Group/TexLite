@@ -14,6 +14,7 @@ export interface EditorPreferences {
   spellCheck: boolean;
   mathPreviewOnHover: boolean;
   citationHover: boolean;
+  showPdfOutline: boolean;
   vimMode: boolean;
   formatOnCompile: boolean;
   openFilesInTabs: boolean;
@@ -38,6 +39,7 @@ export const defaultEditorPreferences: EditorPreferences = {
   spellCheck: true,
   mathPreviewOnHover: false,
   citationHover: true,
+  showPdfOutline: true,
   vimMode: false,
   formatOnCompile: false,
   openFilesInTabs: false
@@ -65,6 +67,7 @@ export function loadEditorPreferences(userId: string, projectId: string): Editor
       spellCheck: typeof stored.spellCheck === "boolean" ? stored.spellCheck : defaultEditorPreferences.spellCheck,
       mathPreviewOnHover: typeof stored.mathPreviewOnHover === "boolean" ? stored.mathPreviewOnHover : defaultEditorPreferences.mathPreviewOnHover,
       citationHover: typeof stored.citationHover === "boolean" ? stored.citationHover : defaultEditorPreferences.citationHover,
+      showPdfOutline: typeof stored.showPdfOutline === "boolean" ? stored.showPdfOutline : defaultEditorPreferences.showPdfOutline,
       vimMode: typeof stored.vimMode === "boolean" ? stored.vimMode : defaultEditorPreferences.vimMode,
       formatOnCompile: typeof stored.formatOnCompile === "boolean" ? stored.formatOnCompile : defaultEditorPreferences.formatOnCompile,
       openFilesInTabs: typeof stored.openFilesInTabs === "boolean" ? stored.openFilesInTabs : defaultEditorPreferences.openFilesInTabs

@@ -50,7 +50,7 @@ import { PdfPreview } from "../src/client/PdfPreview";
 import type { PdfTarget } from "../src/client/pdfViewer";
 
 let root: Root, container: HTMLDivElement;
-const props = () => ({ url: "/one.pdf", loadingMode: "full" as const, target: null as PdfTarget | null, onViewportLocation: vi.fn(), onDoubleClickLocation: vi.fn(), onDisplayedUrlChange: vi.fn() });
+const props = () => ({ url: "/one.pdf", loadingMode: "full" as const, target: null as PdfTarget | null, showOutline: undefined as boolean | undefined, onViewportLocation: vi.fn(), onDoubleClickLocation: vi.fn(), onDisplayedUrlChange: vi.fn() });
 let current: ReturnType<typeof props>;
 async function render(overrides: Partial<typeof current> = {}) {
   current = { ...current, ...overrides };
@@ -157,6 +157,35 @@ describe("PDFViewer document replacement", () => {
       await moveOver();
       expect(panel()).not.toBeNull();
     } finally { vi.useRealTimers(); }
+  });
+
+  it("hides both outline entry points and closes the panel without reloading the PDF", async () => {
+    await render({ showOutline: false }); await loaded(0); await painted(0);
+    const trigger = () => container.querySelector<HTMLButtonElement>(".pdf-outline-toolbar-trigger");
+    const layer = () => container.querySelector(".pdf-outline-layer");
+    const panel = () => container.querySelector(".pdf-outline-panel");
+    await act(async () => state.sessions[0].callbacks.onOutline([
+      { id: 0, title: "Introduction", depth: 0, destination: { page: 1, array: [0, { name: "Fit" }] } }
+    ], 0));
+    expect(trigger()).toBeNull();
+    expect(layer()).toBeNull();
+
+    await render({ showOutline: true });
+    expect(layer()!.querySelector(".pdf-outline-rail")).not.toBeNull();
+    await act(async () => trigger()!.click());
+    expect(panel()).not.toBeNull();
+    await pageChanged(0, 3, 10);
+    await render({ showOutline: false });
+    expect(trigger()).toBeNull();
+    expect(layer()).toBeNull();
+    expect(findTrigger().disabled).toBe(false);
+    expect(container.querySelector<HTMLInputElement>(".pdf-page-input")?.value).toBe("3");
+
+    await render({ showOutline: true });
+    expect(trigger()).not.toBeNull();
+    expect(panel()).toBeNull();
+    expect(state.leases).toHaveLength(1);
+    expect(state.sessions).toHaveLength(1);
   });
 
   it("scopes Find to the PDF and allows accessible keyboard navigation and closing", async () => {

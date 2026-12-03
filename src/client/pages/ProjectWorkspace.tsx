@@ -1785,7 +1785,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
         projectId={projectId} activeMainFile={activeMainFile} previewTab={previewSurface} diagnosticTab={diagnosticTab}
         pdfUrl={pdfUrl} pdfLoadingMode={pdfLoadingMode} pdfLoading={pdfLoading} pdfCompiledAt={pdfCompiledAt}
         pdfSizeBytes={pdfSizeBytes} pdfCompiledLabel={pdfCompiledLabel} pdfTargetLabel={pdfTargetLabel} pdfDownloadUrl={pdfDownloadUrl}
-        pdfTarget={pdfTarget} pdfViewport={pdfViewport} activeFile={activeFile}
+        pdfTarget={pdfTarget} pdfViewport={pdfViewport} showPdfOutline={editorPreferences.showPdfOutline} activeFile={activeFile}
         compileBusy={compileBusy} compileLog={compileLog} compileDiagnostics={compileDiagnostics}
         artifacts={artifacts}
         artifactPreview={artifactPreview} artifactLoading={artifactLoading} cleaning={cleaning}

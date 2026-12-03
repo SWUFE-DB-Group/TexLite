@@ -35,7 +35,7 @@ describe("editor preference scope", () => {
   });
 
   it("keeps preferences isolated by user and project", () => {
-    const aliceProjectOne = { ...defaultEditorPreferences, fontSize: 20, vimMode: true, formatOnCompile: true, openFilesInTabs: true, showTooltips: true };
+    const aliceProjectOne = { ...defaultEditorPreferences, fontSize: 20, vimMode: true, formatOnCompile: true, openFilesInTabs: true, showTooltips: true, showPdfOutline: false };
     const bobProjectOne = { ...defaultEditorPreferences, fontSize: 12 };
     saveEditorPreferences("alice", "project-one", aliceProjectOne);
     saveEditorPreferences("bob", "project-one", bobProjectOne);
@@ -47,7 +47,7 @@ describe("editor preference scope", () => {
 
   it("uses defaults for missing preferences without losing valid saved values", () => {
     storage.setItem("texlite-editor-preferences:alice:paper", JSON.stringify({ fontSize: 18 }));
-    expect(loadEditorPreferences("alice", "paper")).toEqual({ ...defaultEditorPreferences, fontSize: 18 });
+    expect(loadEditorPreferences("alice", "paper")).toEqual({ ...defaultEditorPreferences, fontSize: 18, showPdfOutline: true });
   });
 
   it("enables citation hover by default and preserves an explicit choice", () => {
