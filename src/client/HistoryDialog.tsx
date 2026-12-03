@@ -16,6 +16,7 @@ import { formatDateTime } from "./dateTime";
 import { useSuccessNotice } from "./SuccessNotice";
 import { snapshotAttribution } from "./agentAttribution";
 import { historyTimeline, localDayKey, mergeNewestHistoryPage } from "./historyTimeline";
+import { InfoPopover } from "./InfoPopover";
 import { SaveButton } from "./SaveButton";
 import { errorMessage } from "./errors";
 
@@ -37,6 +38,13 @@ type RestoreTarget = {
 const HISTORY_PAGE_SIZE = 100;
 /** Collaborators' saves and agent writes add snapshots while the dialog is open. */
 const HISTORY_REFRESH_MS = 15_000;
+
+function historyPageUrl(projectId: string, namedOnly: boolean, before?: string): string {
+  const query = new URLSearchParams({ limit: String(HISTORY_PAGE_SIZE) });
+  if (namedOnly) query.set("namedOnly", "1");
+  if (before) query.set("before", before);
+  return `/api/projects/${projectId}/history?${query}`;
+}
 
 export function HistoryDialog({ open, project, onOpenChange, onBeforeMutation }: {
   open: boolean;
@@ -61,11 +69,13 @@ export function HistoryDialog({ open, project, onOpenChange, onBeforeMutation }:
   const [restoreTarget, setRestoreTarget] = useState<RestoreTarget | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<HistoryVersion | "all" | null>(null);
   const [busy, setBusy] = useState("");
+  const [namedOnly, setNamedOnly] = useState(false);
+  const [loadingTimeline, setLoadingTimeline] = useState(true);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [error, setError] = useState("");
   const [manageFiles, setManageFiles] = useState(false);
-  const [trackingRevision, setTrackingRevision] = useState(0);
+  const [timelineRevision, setTimelineRevision] = useState(0);
   /**
    * Versions whose folded autosave run is open. A run is open while any of its
    * members is listed, so it stays open when newer or older saves join it.
@@ -74,6 +84,7 @@ export function HistoryDialog({ open, project, onOpenChange, onBeforeMutation }:
   /** Counts completed first-page loads, so a fresh list opens the selected run once. */
   const [loadGeneration, setLoadGeneration] = useState(0);
   const diffSectionRef = useRef<HTMLDivElement>(null);
+  const timelineScrollRef = useRef<HTMLElement>(null);
   const olderPageAbortRef = useRef<AbortController | null>(null);
   const snapshotRefreshAbortRef = useRef<AbortController | null>(null);
   const selectedIdRef = useRef(selectedId);
@@ -91,7 +102,7 @@ export function HistoryDialog({ open, project, onOpenChange, onBeforeMutation }:
 
   const canRestore = project.permission !== "read";
   const isOwner = project.permission === "owner";
-  const controlsBusy = Boolean(busy) || loadingOlder;
+  const controlsBusy = Boolean(busy) || loadingTimeline || loadingOlder;
   busyRef.current = controlsBusy;
 
   useEffect(() => {
@@ -112,9 +123,11 @@ export function HistoryDialog({ open, project, onOpenChange, onBeforeMutation }:
     }
     olderPageAbortRef.current?.abort();
     olderPageAbortRef.current = null;
+    snapshotRefreshAbortRef.current?.abort();
+    snapshotRefreshAbortRef.current = null;
     const controller = new AbortController();
-    setBusy("load"); setError(""); setComparison(null); setNextCursor(null); setLoadingOlder(false);
-    void api<HistoryPage>(`/api/projects/${project.id}/history?limit=${HISTORY_PAGE_SIZE}`, { signal: controller.signal })
+    setLoadingTimeline(true); setError(""); setNextCursor(null); setLoadingOlder(false);
+    void api<HistoryPage>(historyPageUrl(project.id, namedOnly), { signal: controller.signal })
       .then((result) => {
         if (controller.signal.aborted) return;
         setVersions(result.versions);
@@ -123,10 +136,13 @@ export function HistoryDialog({ open, project, onOpenChange, onBeforeMutation }:
         setSelectedId((current) => result.versions.some((version) => version.id === current) ? current : result.versions[0]?.id ?? "");
         setLoadGeneration((value) => value + 1);
       })
-      .catch((reason) => { if (!isAbortError(reason)) setError(errorMessage(reason)); })
-      .finally(() => { if (!controller.signal.aborted) setBusy(""); });
+      .catch((reason) => {
+        if (controller.signal.aborted || isAbortError(reason)) return;
+        setVersions([]); setSelectedId(""); setError(errorMessage(reason));
+      })
+      .finally(() => { if (!controller.signal.aborted) setLoadingTimeline(false); });
     return () => controller.abort();
-  }, [open, project.id, trackingRevision]);
+  }, [open, project.id, timelineRevision, namedOnly]);
 
   useEffect(() => () => {
     olderPageAbortRef.current?.abort();
@@ -144,14 +160,13 @@ export function HistoryDialog({ open, project, onOpenChange, onBeforeMutation }:
 
   const loadOlder = async () => {
     const cursor = nextCursor;
-    if (!cursor || loadingOlder || busy) return;
+    if (!cursor || controlsBusy) return;
     olderPageAbortRef.current?.abort();
     const controller = new AbortController();
     olderPageAbortRef.current = controller;
     setLoadingOlder(true); setError("");
     try {
-      const query = new URLSearchParams({ limit: String(HISTORY_PAGE_SIZE), before: cursor });
-      const result = await api<HistoryPage>(`/api/projects/${project.id}/history?${query.toString()}`, { signal: controller.signal });
+      const result = await api<HistoryPage>(historyPageUrl(project.id, namedOnly, cursor), { signal: controller.signal });
       if (controller.signal.aborted) return;
       setVersions((current) => {
         const loaded = new Set(current.map((version) => version.id));
@@ -160,7 +175,7 @@ export function HistoryDialog({ open, project, onOpenChange, onBeforeMutation }:
       setStats(result.stats);
       setNextCursor(result.nextCursor);
     } catch (reason) {
-      if (!isAbortError(reason)) setError(errorMessage(reason));
+      if (!controller.signal.aborted && !isAbortError(reason)) setError(errorMessage(reason));
     } finally {
       if (olderPageAbortRef.current === controller) {
         olderPageAbortRef.current = null;
@@ -294,13 +309,16 @@ export function HistoryDialog({ open, project, onOpenChange, onBeforeMutation }:
       if (document.visibilityState !== "visible" || request || busyRef.current) return;
       const controller = new AbortController();
       request = controller;
-      void api<HistoryPage>(`/api/projects/${project.id}/history?limit=${HISTORY_PAGE_SIZE}`, { signal: controller.signal })
+      void api<HistoryPage>(historyPageUrl(project.id, namedOnly), { signal: controller.signal })
         .then((page) => {
           if (controller.signal.aborted || busyRef.current) return;
           setStats(page.stats);
           const merged = mergeNewestHistoryPage(versionsRef.current, page.versions, page.nextCursor);
           setVersions(merged.versions);
           if (merged.nextCursor !== undefined) setNextCursor(merged.nextCursor);
+          if (namedOnly) {
+            setSelectedId((current) => merged.versions.some((version) => version.id === current) ? current : merged.versions[0]?.id ?? "");
+          }
           const selected = page.versions.find((version) => version.id === selectedIdRef.current);
           if (selected && detailRef.current?.version.id === selected.id && detailRef.current.version.snapshotHash !== selected.snapshotHash) {
             void refreshSnapshot(selected.id).catch(() => undefined);
@@ -310,18 +328,32 @@ export function HistoryDialog({ open, project, onOpenChange, onBeforeMutation }:
         .finally(() => { if (request === controller) request = null; });
     }, HISTORY_REFRESH_MS);
     return () => { window.clearInterval(timer); request?.abort(); };
-  }, [open, project.id]);
+  }, [open, project.id, namedOnly]);
+
+  const removeListedVersion = (versionId: string) => {
+    const remaining = versionsRef.current.filter((version) => version.id !== versionId);
+    setVersions(remaining);
+    if (selectedIdRef.current === versionId) {
+      setSelectedId(remaining[0]?.id ?? "");
+      setDetail(null); setComparison(null);
+    }
+    if (remaining.length === 0 && nextCursor) setTimelineRevision((revision) => revision + 1);
+  };
 
   const saveLabel = async () => {
     if (!detail) return;
     setBusy("label"); setError("");
     savedNotice.clear();
     try {
-      const result = await api<{ version: HistoryVersion; retentionScheduled: boolean; retentionRefreshAfterMs: number; stats: HistoryStats | null }>(`/api/projects/${project.id}/history/${detail.version.id}`, {
+      const result = await api<{ version: HistoryVersion; removed: boolean; retentionScheduled: boolean; retentionRefreshAfterMs: number; stats: HistoryStats | null }>(`/api/projects/${project.id}/history/${detail.version.id}`, {
         method: "PATCH", body: JSON.stringify({ label: label.trim() || null, snapshotHash: detail.version.snapshotHash })
       });
-      setDetail((current) => current?.version.id === result.version.id ? { ...current, version: result.version } : current);
-      setVersions((current) => current.map((version) => version.id === result.version.id ? result.version : version));
+      if (result.removed || (namedOnly && !result.version.label)) {
+        removeListedVersion(result.version.id);
+      } else {
+        setDetail((current) => current?.version.id === result.version.id ? { ...current, version: result.version } : current);
+        setVersions((current) => current.map((version) => version.id === result.version.id ? result.version : version));
+      }
       setStats(result.stats);
       savedNotice.show(result.version.id);
       if (result.retentionScheduled) {
@@ -365,12 +397,9 @@ export function HistoryDialog({ open, project, onOpenChange, onBeforeMutation }:
       if (target === "all") {
         setVersions([]); setSelectedId(""); setDetail(null); setComparison(null); setNextCursor(null);
       } else {
-        const remaining = versions.filter((version) => version.id !== target.id);
-        setVersions(remaining);
-        if (selectedId === target.id) {
-          setSelectedId(remaining[0]?.id ?? "");
-          setDetail(null); setComparison(null);
-        }
+        // Deleting a snapshot can also remove an identical successor or
+        // change its recorded paths. Reload the list instead of dropping one row.
+        setTimelineRevision((revision) => revision + 1);
       }
     } catch (reason) { setError(errorMessage(reason)); }
     finally { setBusy(""); }
@@ -486,17 +515,39 @@ export function HistoryDialog({ open, project, onOpenChange, onBeforeMutation }:
     </>}>
     <div className="history-dialog">
       {error && <p className="error history-message">{error}</p>}
-      {busy === "load" && versions.length === 0 ? <div className="history-loading"><LoaderCircle className="spin" size={22} />{t("common.loading")}</div> : <div className="history-dialog-layout">
-        <aside className="history-timeline">
-          {isOwner && stats && <div className={`history-stats${stats.storageLimitExceeded ? " exceeded" : ""}`}>
-            <header><span><HardDrive size={14} />{t("history.storage")}</span><button type="button" disabled={controlsBusy || versions.length === 0} title={t("history.clearAll")} aria-label={t("history.clearAll")} onClick={() => setDeleteTarget("all")}><Trash2 size={13} /></button></header>
-            <strong>{t("history.storageUsage", { used: formatBytes(stats.totalBytes, { trimTrailingZero: true }), limit: formatBytes(stats.maxStorageBytes, { trimTrailingZero: true }) })}</strong>
-            <progress max={stats.maxStorageBytes} value={Math.min(stats.totalBytes, stats.maxStorageBytes)} />
-            <small>{t("history.storageBreakdown", { objects: formatBytes(stats.objectBytes, { trimTrailingZero: true }), metadata: formatBytes(stats.metadataBytes, { trimTrailingZero: true }), protected: formatBytes(stats.protectedBytes, { trimTrailingZero: true }) })}</small>
-            <small>{t("history.versionUsage", { count: stats.maxVersions, versions: stats.ordinaryVersionCount, limit: stats.maxVersions > 0 ? stats.maxVersions : "∞" })}{stats.labeledVersionCount > 0 ? ` · ${t("history.protectedVersions", { count: stats.labeledVersionCount })}` : ""}</small>
-            {stats.storageLimitExceeded && <small className="history-storage-warning">{t("history.storageExceeded")}</small>}
-          </div>}
-          {timeline.map((item) => {
+      <div className="history-dialog-layout">
+        <aside className="history-timeline" ref={timelineScrollRef}>
+          <div className="history-timeline-header">
+            {isOwner && stats && <div className={`history-stats${stats.storageLimitExceeded ? " exceeded" : ""}`}>
+              <header>
+                <span className="history-storage-title">
+                  <HardDrive size={14} aria-hidden />{t("history.storage")}
+                  <InfoPopover label={t("history.storageBreakdownLabel")} side="bottom" content={t("history.storageBreakdown", {
+                    objects: formatBytes(stats.objectBytes, { trimTrailingZero: true }),
+                    metadata: formatBytes(stats.metadataBytes, { trimTrailingZero: true }),
+                    protected: formatBytes(stats.protectedBytes, { trimTrailingZero: true })
+                  })} />
+                </span>
+                <button type="button" disabled={controlsBusy || stats.versionCount === 0} title={t("history.clearAll")} aria-label={t("history.clearAll")} onClick={() => setDeleteTarget("all")}><Trash2 size={13} /></button>
+              </header>
+              <strong>{t("history.storageUsage", { used: formatBytes(stats.totalBytes, { trimTrailingZero: true }), limit: formatBytes(stats.maxStorageBytes, { trimTrailingZero: true }) })}</strong>
+              <progress max={stats.maxStorageBytes} value={Math.min(stats.totalBytes, stats.maxStorageBytes)} />
+              <small>{t("history.versionUsage", { count: stats.maxVersions, versions: stats.ordinaryVersionCount, limit: stats.maxVersions > 0 ? stats.maxVersions : "∞" })}{stats.labeledVersionCount > 0 ? ` · ${t("history.protectedVersions", { count: stats.labeledVersionCount })}` : ""}</small>
+              {stats.storageLimitExceeded && <small className="history-storage-warning">{t("history.storageExceeded")}</small>}
+            </div>}
+            <label className="history-named-filter">
+              <input type="checkbox" checked={namedOnly} disabled={busy === "label" || busy === "delete" || busy === "restore"}
+                onChange={(event) => {
+                  olderPageAbortRef.current?.abort();
+                  if (timelineScrollRef.current) timelineScrollRef.current.scrollTop = 0;
+                  setLoadingTimeline(true);
+                  setNamedOnly(event.target.checked);
+                }} />
+              <span>{t("history.namedOnly")}</span>
+            </label>
+          </div>
+          {loadingTimeline && <div className="history-loading history-timeline-loading" role="status"><LoaderCircle className="spin" size={15} aria-hidden />{t("common.loading")}</div>}
+          {!loadingTimeline && timeline.map((item) => {
             if (item.kind === "day") {
               return <div className="history-day" key={`day-${item.key}`}>
                 {formatDateTime(item.date, i18n.resolvedLanguage, { year: "numeric", month: "short", day: "numeric", weekday: "short" })}
@@ -527,17 +578,17 @@ export function HistoryDialog({ open, project, onOpenChange, onBeforeMutation }:
             }
             return renderVersion(item.version, false);
           })}
-          {nextCursor && <div className="history-load-more">
+          {!loadingTimeline && nextCursor && <div className="history-load-more">
             <button type="button" disabled={controlsBusy} aria-busy={loadingOlder} onClick={() => void loadOlder()}>
               {loadingOlder ? <LoaderCircle className="spin" size={13} /> : <Clock3 size={13} />}
               {loadingOlder ? t("common.loading") : t("history.loadOlder")}
             </button>
           </div>}
-          {versions.length === 0 && <p className="muted padded">{t("history.empty")}</p>}
+          {!loadingTimeline && !error && versions.length === 0 && <p className="muted padded" role="status">{t(namedOnly ? "history.emptyNamed" : "history.empty")}</p>}
         </aside>
         <section className="history-detail">
-          {!detail && busy === "detail" && <div className="history-loading" role="status"><LoaderCircle className="spin" size={24} aria-hidden /><span>{t("common.loading")}</span></div>}
-          {detail && <>
+          {!loadingTimeline && !detail && busy === "detail" && <div className="history-loading" role="status"><LoaderCircle className="spin" size={24} aria-hidden /><span>{t("common.loading")}</span></div>}
+          {!loadingTimeline && detail && <>
             <header className="history-detail-header">
               <div>
                 <div className="history-detail-title-row">
@@ -655,10 +706,10 @@ export function HistoryDialog({ open, project, onOpenChange, onBeforeMutation }:
             </div>}
           </>}
         </section>
-      </div>}
+      </div>
     </div>
   </Modal><HistoryFilesManager open={open && manageFiles} projectId={project.id} onOpenChange={setManageFiles} onSaved={() => {
-    setTrackingRevision((revision) => revision + 1);
+    setTimelineRevision((revision) => revision + 1);
     setComparisonRevision((revision) => revision + 1);
   }} />
     <ConfirmDialog open={Boolean(restoreTarget)} title={restoreTarget?.kind === "project" ? t("history.restoreProjectTitle") : t("history.restoreFileTitle")}

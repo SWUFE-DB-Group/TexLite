@@ -146,10 +146,11 @@ export function registerProjectHistoryRoutes(app: FastifyInstance, context: Proj
     const { id } = request.params as { id: string };
     const project = accessibleProject(db, id, user);
     if (!project) return apiError(reply, 404, "PROJECT_NOT_FOUND");
-    const query = request.query as { limit?: unknown; before?: unknown };
+    const query = request.query as { limit?: unknown; before?: unknown; namedOnly?: unknown };
     if (query.before !== undefined && typeof query.before !== "string") return apiError(reply, 400, "REQUEST_INVALID");
+    if (query.namedOnly !== undefined && query.namedOnly !== "0" && query.namedOnly !== "1") return apiError(reply, 400, "REQUEST_INVALID");
     const limit = typeof query.limit === "string" ? Number.parseInt(query.limit, 10) : 100;
-    const page = history.listPage(id, Number.isFinite(limit) ? limit : 100, query.before);
+    const page = history.listPage(id, Number.isFinite(limit) ? limit : 100, query.before, query.namedOnly === "1");
     return {
       versions: page.versions,
       nextCursor: page.nextCursor,
@@ -276,10 +277,10 @@ export function registerProjectHistoryRoutes(app: FastifyInstance, context: Proj
     const snapshotHash = typeof body?.snapshotHash === "string" ? body.snapshotHash : undefined;
     history.assertSnapshotHash(id, versionId, snapshotHash);
     const label = body?.label === null || body?.label === "" ? null : text(body?.label, 80);
-    const version = history.setLabel(id, versionId, label);
-    if (!version) return apiError(reply, 404, "HISTORY_VERSION_NOT_FOUND");
+    const result = history.setLabel(id, versionId, label);
+    if (!result) return apiError(reply, 404, "HISTORY_VERSION_NOT_FOUND");
     if (!label) context.scheduleHistoryRetention(id);
-    return { version, retentionScheduled: !label, retentionRefreshAfterMs: !label ? HISTORY_RETENTION_DELAY_MS + 1_000 : 0,
+    return { ...result, retentionScheduled: !label, retentionRefreshAfterMs: !label ? HISTORY_RETENTION_DELAY_MS + 1_000 : 0,
       stats: project.permission === "owner" ? history.stats(id) : null };
   });
 

@@ -760,6 +760,46 @@ describe("project history retention", () => {
     expect(history.version(newest.id, projectId)!.changedPaths).toEqual(["chapters/intro.tex", "main.tex"]);
   });
 
+  it.each(["manually", "by retention"] as const)("removes redundant restore points when the intervening change is deleted %s", (mode) => {
+    const fixture = createFixture(mode === "by retention" ? { maxVersions: 1 } : {});
+    const { db, history, projectId } = fixture;
+    const initial = history.record(projectId, "user-1", "initial")!;
+    writeSource(fixture, "main.tex", "B");
+    const changed = history.record(projectId, "user-1", "file", ["main.tex"], { deferRetention: true })!;
+    writeSource(fixture, "main.tex", "A");
+    const reverted = history.record(projectId, "user-1", "file", ["main.tex"], { deferRetention: true })!;
+
+    if (mode === "by retention") history.enforceRetention(projectId);
+    else expect(history.deleteVersion(projectId, changed.id)).toBe(true);
+
+    expect(db.prepare("SELECT id FROM project_history_versions WHERE project_id = ?").all(projectId)).toEqual([{ id: initial.id }]);
+    expect(history.version(reverted.id, projectId)).toBeNull();
+    expect(history.stats(projectId)).toMatchObject({ versionCount: 1, objectCount: 2, objectBytes: Buffer.byteLength("Akeep") });
+    expect(history.readTextFile(projectId, initial.id, "main.tex")).toBe("A");
+    expect(history.record(projectId, "user-1", "autosave", ["main.tex"])).toBeNull();
+    writeSource(fixture, "main.tex", "C");
+    expect(history.record(projectId, "user-1", "autosave", ["main.tex"])).toMatchObject({ changedPaths: ["main.tex"] });
+  });
+
+  it("keeps a named restore point without reporting a false file change, until its name is cleared", () => {
+    const fixture = createFixture();
+    const { history, projectId } = fixture;
+    const initial = history.record(projectId, "user-1", "initial")!;
+    writeSource(fixture, "main.tex", "B");
+    const changed = history.record(projectId, "user-1", "file", ["main.tex"])!;
+    writeSource(fixture, "main.tex", "A");
+    const reverted = history.record(projectId, "user-1", "file", ["main.tex"])!;
+    history.setLabel(projectId, reverted.id, "Milestone");
+
+    expect(history.deleteVersion(projectId, changed.id)).toBe(true);
+    expect(history.listPage(projectId, 10, undefined, true).versions).toMatchObject([
+      { id: reverted.id, label: "Milestone", changedPaths: [] }
+    ]);
+    expect(history.setLabel(projectId, reverted.id, null)).toMatchObject({ removed: true });
+    expect(history.version(reverted.id, projectId)).toBeNull();
+    expect(history.readTextFile(projectId, initial.id, "main.tex")).toBe("A");
+  });
+
   it("keeps empty folders through a whole-project restore", () => {
     const fixture = createFixture();
     const { history, projectId } = fixture;

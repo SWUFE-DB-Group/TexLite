@@ -9,30 +9,9 @@ import { MAX_TEXT_PREVIEW_BYTES } from "./limits.js";
 import { defaultHistoryTracking, historyTextCandidate, historyTrackingOverride, type HistoryTrackedFile, type HistoryTrackingPolicy } from "../shared/historyTracking.js";
 import type { HistoryPage, HistoryReason, HistoryStats, HistoryVersion } from "../shared/historyProtocol.js";
 import { DEFAULT_TEX_FMT_CONFIG } from "../shared/texFmt.js";
+import { parseManifest, sameRecoveryState, sameSettings, type HistoryFile, type HistoryManifest } from "./historyManifest.js";
 export type { HistoryPage, HistoryReason, HistoryStats, HistoryVersion } from "../shared/historyProtocol.js";
-
-interface HistoryFile {
-  digest: string;
-  size: number;
-  /** Derived from the bytes when stored; absent on older immutable snapshots. */
-  textContent?: boolean;
-}
-
-export interface HistoryManifest {
-  version: 1;
-  /** Absent on legacy snapshots, which retain their full-tree restore semantics. */
-  tracking?: HistoryTrackingPolicy;
-  files: Record<string, HistoryFile>;
-  settings: {
-    mainFile: string;
-    engine: ProjectRow["engine"];
-    latexmkrc: string | null;
-    /** Optional for snapshots created before ChkTeX was introduced. */
-    chktexEnabled?: boolean;
-    /** Optional for snapshots created before project-level tex-fmt config was introduced. */
-    texFmtConfig?: string;
-  };
-}
+export type { HistoryManifest } from "./historyManifest.js";
 
 interface HistoryRow {
   id: string;
@@ -74,9 +53,9 @@ interface HistoryRestoreOptions {
 
 /**
  * Versions shown in the timeline and used as "previous" comparisons. Older
- * settings-only rows are hidden; a settings-only safety checkpoint is shown.
+ * settings-only rows are hidden; named versions and safety checkpoints are shown.
  */
-const VISIBLE_VERSION_SQL = "(json_array_length(%.changed_paths_json) > 0 OR %.reason = 'checkpoint')";
+const VISIBLE_VERSION_SQL = "(json_array_length(%.changed_paths_json) > 0 OR %.reason = 'checkpoint' OR COALESCE(%.label, '') <> '')";
 const visibleVersion = (alias: string) => VISIBLE_VERSION_SQL.replaceAll("%", alias);
 
 const HOUR_MS = 60 * 60_000;
@@ -281,7 +260,7 @@ export class ProjectHistoryService {
    * is preferable to offsets here: concurrent saves/deletions cannot shift an
    * already loaded page or make the next request repeat a snapshot.
   */
-  listPage(projectId: string, limit = DEFAULT_HISTORY_PAGE_SIZE, cursorInput?: string): HistoryPage {
+  listPage(projectId: string, limit = DEFAULT_HISTORY_PAGE_SIZE, cursorInput?: string, namedOnly = false): HistoryPage {
     const requestedLimit = Number.isFinite(limit) ? Math.floor(limit) : DEFAULT_HISTORY_PAGE_SIZE;
     const limitValue = Math.min(MAX_HISTORY_PAGE_SIZE, Math.max(1, requestedLimit));
     const cursor = cursorInput === undefined ? null : decodeHistoryCursor(cursorInput);
@@ -292,11 +271,12 @@ export class ProjectHistoryService {
       cursorFilter = "AND (history.created_at < ? OR (history.created_at = ? AND history.rowid < ?))";
       values.push(cursor.createdAt, cursor.createdAt, cursor.rowId);
     }
+    const labelFilter = namedOnly ? "AND history.label IS NOT NULL AND history.label <> ''" : "";
     values.push(limitValue + 1);
     const rows = this.db.prepare(`SELECT history.*, history.rowid AS history_rowid,
       user.username AS author_username, user.display_name AS author_name
       FROM project_history_versions history LEFT JOIN users user ON user.id = history.author_id
-      WHERE history.project_id = ? AND ${visibleVersion("history")} ${cursorFilter}
+      WHERE history.project_id = ? AND ${visibleVersion("history")} ${labelFilter} ${cursorFilter}
       ORDER BY history.created_at DESC, history.rowid DESC LIMIT ?`)
       .all(...values) as HistoryPageRow[];
     const pageRows = rows.slice(0, limitValue);
@@ -449,10 +429,21 @@ export class ProjectHistoryService {
     return row ? this.version(row.id, projectId) : null;
   }
 
-  setLabel(projectId: string, versionId: string, label: string | null): HistoryVersion | null {
-    const result = this.db.prepare("UPDATE project_history_versions SET label = ? WHERE id = ? AND project_id = ?")
-      .run(label, versionId, projectId);
-    return result.changes ? this.version(versionId, projectId) : null;
+  setLabel(projectId: string, versionId: string, label: string | null): { version: HistoryVersion; removed: boolean } | null {
+    return this.db.transaction(() => {
+      const result = this.db.prepare("UPDATE project_history_versions SET label = ? WHERE id = ? AND project_id = ?")
+        .run(label, versionId, projectId);
+      const version = result.changes ? this.version(versionId, projectId) : null;
+      if (!version) return null;
+      if (!label && version.reason !== "initial" && version.changedPaths.length === 0) {
+        const previous = this.previousVersion(projectId, versionId);
+        if (previous && sameRecoveryState(this.manifest(projectId, previous.id)!, this.manifest(projectId, versionId)!)) {
+          this.db.prepare("DELETE FROM project_history_versions WHERE id = ? AND project_id = ?").run(versionId, projectId);
+          return { version, removed: true };
+        }
+      }
+      return { version, removed: false };
+    })();
   }
 
   /** Share the recording classifier with the UI without rereading modern objects. */
@@ -810,27 +801,37 @@ export class ProjectHistoryService {
     const order = (left: { created_at: string; history_rowid: number }, right: { created_at: string; history_rowid: number }) =>
       left.created_at < right.created_at ? -1 : left.created_at > right.created_at ? 1 : left.history_rowid - right.history_rowid;
     const pending = [...removed].sort(order);
-    const survivors = this.db.prepare(`SELECT id, rowid AS history_rowid, created_at, changed_paths_json
+    const survivors = this.db.prepare(`SELECT id, rowid AS history_rowid, created_at, changed_paths_json, reason, label
       FROM project_history_versions history WHERE project_id = ? AND ${visibleVersion("history")}
-      ORDER BY created_at ASC, rowid ASC`).all(projectId) as Array<{ id: string; history_rowid: number; created_at: string; changed_paths_json: string }>;
+      ORDER BY created_at ASC, rowid ASC`).all(projectId) as Array<CarriedHistoryRow & Pick<HistoryRow, "id" | "reason" | "label">>;
     const update = this.db.prepare("UPDATE project_history_versions SET changed_paths_json = ? WHERE id = ? AND project_id = ?");
+    const remove = this.db.prepare("DELETE FROM project_history_versions WHERE id = ? AND project_id = ?");
     let next = 0;
     let previousId: string | null = null;
+    let rebase = false;
     for (const survivor of survivors) {
       const carried = new Set<string>();
       while (next < pending.length && order(pending[next]!, survivor) < 0) {
         for (const filePath of parseStringArray(pending[next]!.changed_paths_json)) carried.add(filePath);
         next += 1;
+        rebase = true;
       }
-      if (carried.size) {
+      if (rebase) {
         const own = parseStringArray(survivor.changed_paths_json);
-        const files = this.manifest(projectId, survivor.id)!.files;
-        const before = previousId ? this.manifest(projectId, previousId)!.files : {};
-        const differing = [...new Set([...own, ...carried])].filter((filePath) => before[filePath]?.digest !== files[filePath]?.digest).sort();
-        // An identical version keeps its old list rather than vanishing from
-        // the timeline, which hides versions without changed files.
-        const combined = differing.length ? differing : [...own].sort();
-        if (JSON.stringify(combined) !== survivor.changed_paths_json) update.run(JSON.stringify(combined), survivor.id, projectId);
+        const manifest = this.manifest(projectId, survivor.id)!;
+        const before = previousId ? this.manifest(projectId, previousId)! : null;
+        const differing = [...new Set([...own, ...carried])].filter((filePath) => before?.files[filePath]?.digest !== manifest.files[filePath]?.digest).sort();
+        const redundant = differing.length === 0 && before !== null && sameRecoveryState(before, manifest);
+        if (redundant && !survivor.label && survivor.reason !== "initial") {
+          // All its objects remain referenced by the preceding restore point.
+          // Continue against that same point in case more duplicates follow.
+          remove.run(survivor.id, projectId);
+          continue;
+        }
+        const paths = redundant || differing.length ? differing : own;
+        const encoded = JSON.stringify(paths);
+        if (encoded !== survivor.changed_paths_json) update.run(encoded, survivor.id, projectId);
+        rebase = false;
       }
       previousId = survivor.id;
       if (next >= pending.length) break;
@@ -971,27 +972,8 @@ function settings(project: ProjectRow): HistoryManifest["settings"] {
   };
 }
 
-function sameSettings(left: HistoryManifest["settings"], right: HistoryManifest["settings"]): boolean {
-  return left.mainFile === right.mainFile && left.engine === right.engine && left.latexmkrc === right.latexmkrc
-    && Boolean(left.chktexEnabled) === Boolean(right.chktexEnabled)
-    && (left.texFmtConfig ?? DEFAULT_TEX_FMT_CONFIG) === (right.texFmtConfig ?? DEFAULT_TEX_FMT_CONFIG);
-}
-
 function cloneManifest(manifest: HistoryManifest): HistoryManifest {
   return { ...manifest, files: { ...manifest.files }, settings: { ...manifest.settings } };
-}
-
-function parseManifest(value: string): HistoryManifest {
-  const parsed = JSON.parse(value) as HistoryManifest;
-  if (parsed.version !== 1 || !parsed.files || !parsed.settings) throw new Error("History manifest is invalid");
-  return {
-    ...parsed,
-    settings: {
-      ...parsed.settings,
-      chktexEnabled: parsed.settings.chktexEnabled === true,
-      texFmtConfig: typeof parsed.settings.texFmtConfig === "string" ? parsed.settings.texFmtConfig : DEFAULT_TEX_FMT_CONFIG
-    }
-  };
 }
 
 function parseStringArray(value: string): string[] {

@@ -1690,6 +1690,11 @@ retention and object clean-up aggregate them instead of parsing every
 manifest; metadata size comes from SQLite's `octet_length` of the stored text.
 Migration 25 completes that index and recounts references on databases that
 ran an unreleased development draft of migration 23 without the counts.
+Migration 35 deletes redundant unnamed snapshots whose files, settings and
+restore scope match the preceding restore point. The same cleanup applies
+after a snapshot is deleted or pruned and leaves two identical points next
+to each other. Named snapshots retain their labels even when their file
+change list is empty.
 The snapshot dialog reloads its first page every 15 seconds while it is open
 and visible, so collaborators' saves and agent writes appear. The refreshed
 page replaces the versions it covers and keeps older pages already loaded; a

@@ -14,6 +14,53 @@ function migrationConfig(root: string, databasePath: string): Config {
 }
 
 describe("database migrations", () => {
+  it("removes old duplicate project snapshots without removing named or distinct recovery points", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "texlite-snapshot-dedup-"));
+    const config = migrationConfig(root, path.join(root, "texlite.db"));
+    let database = openDatabase(config);
+    try {
+      expect(database.prepare("SELECT 1 FROM texlite_schema_migrations WHERE version = 35").get()).toBeDefined();
+      database.exec(`DELETE FROM texlite_schema_migrations WHERE version = 35;
+        INSERT INTO users (id, username, display_name, password_hash, role, created_at) VALUES ('owner', 'owner', 'Owner', 'hash', 'user', '2026-10-01');
+        INSERT INTO projects (id, owner_id, name, main_file, engine, created_at, updated_at) VALUES ('p', 'owner', 'Paper', 'main.tex', 'pdflatex', '2026-10-01', '2026-10-01');`);
+      const add = database.prepare(`INSERT INTO project_history_versions
+        (id, project_id, author_id, reason, label, manifest_json, changed_paths_json, created_at)
+        VALUES (?, 'p', 'owner', ?, ?, ?, ?, '2026-10-01T00:00:00.000Z')`);
+      const original = { version: 1, tracking: { overrides: {} }, settings: { mainFile: "main.tex", engine: "pdflatex", latexmkrc: null },
+        files: { "main.tex": { digest: "a", size: 1 }, "notes.txt": { digest: "n", size: 1 } } };
+      const equivalent = { ...original, files: { "notes.txt": original.files["notes.txt"], "main.tex": { ...original.files["main.tex"], textContent: true } } };
+      add.run("initial", "initial", null, JSON.stringify(original), '["main.tex","notes.txt"]');
+      add.run("obsolete", "autosave", null, JSON.stringify(equivalent), '["main.tex"]');
+      add.run("milestone", "autosave", "Milestone", JSON.stringify(original), '["main.tex"]');
+      add.run("checkpoint", "checkpoint", null, JSON.stringify({ ...original, settings: { ...original.settings, engine: "xelatex" } }), "[]");
+      add.run("scope-change", "file", null, JSON.stringify({ ...original, tracking: undefined }), '["main.tex"]');
+      add.run("real-edit", "autosave", null, JSON.stringify({ ...original, files: { ...original.files, "main.tex": { digest: "b", size: 1 } } }), '["main.tex"]');
+      add.run("revert", "autosave", null, JSON.stringify(original), '["main.tex"]');
+      database.prepare("INSERT INTO project_history_state (project_id, manifest_json, updated_at) VALUES ('p', ?, '2026-10-01')").run(JSON.stringify(original));
+      database.close(); database = openDatabase(config);
+      const rows = () => database.prepare("SELECT id, label, changed_paths_json FROM project_history_versions ORDER BY rowid").all();
+      const repaired = rows();
+      expect(repaired).toEqual([
+        { id: "initial", label: null, changed_paths_json: '["main.tex","notes.txt"]' },
+        { id: "milestone", label: "Milestone", changed_paths_json: "[]" },
+        { id: "checkpoint", label: null, changed_paths_json: "[]" },
+        { id: "scope-change", label: null, changed_paths_json: '["main.tex"]' },
+        { id: "real-edit", label: null, changed_paths_json: '["main.tex"]' },
+        { id: "revert", label: null, changed_paths_json: '["main.tex"]' }
+      ]);
+      expect(database.prepare("SELECT digest, refs FROM project_history_objects ORDER BY digest").all()).toEqual([
+        { digest: "a", refs: 5 }, { digest: "b", refs: 1 }, { digest: "n", refs: 6 }
+      ]);
+      expect(database.prepare("SELECT manifest_json FROM project_history_state WHERE project_id = 'p'").pluck().get()).toBe(JSON.stringify(original));
+      const migration = () => database.prepare("SELECT * FROM texlite_schema_migrations WHERE version = 35").get();
+      const applied = migration();
+      expect(applied).toBeDefined();
+      database.close(); database = openDatabase(config);
+      expect(migration()).toEqual(applied);
+      expect(rows()).toEqual(repaired);
+    } finally { database.close(); fs.rmSync(root, { recursive: true, force: true }); }
+  });
+
   it("adds reply submission receipts without rewriting existing replies and keeps receipts on reopen", () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "texlite-reply-receipt-migration-"));
     const config = migrationConfig(root, path.join(root, "texlite.db"));
@@ -44,7 +91,7 @@ describe("database migrations", () => {
     const config = migrationConfig(root, path.join(root, "texlite.db"));
     let database = openDatabase(config);
     try {
-      database.exec(`DELETE FROM texlite_schema_migrations WHERE version = 34;
+      database.exec(`DELETE FROM texlite_schema_migrations WHERE version >= 34;
         INSERT INTO users (id, username, display_name, password_hash, role, created_at) VALUES
           ('owner', 'owner', 'Owner', 'hash', 'user', '2026-11-03'), ('reader', 'reader', 'Reader', 'hash', 'user', '2026-11-03');
         INSERT INTO projects (id, owner_id, name, main_file, engine, created_at, updated_at)
@@ -723,7 +770,8 @@ describe("database migrations", () => {
           { version: 31, name: "add_user_project_count_preference" },
           { version: 32, name: "retire_agent_review_for_removed_source" },
           { version: 33, name: "remember_comment_reply_submissions" },
-          { version: 34, name: "remove_stale_unread_comment_mentions" }
+          { version: 34, name: "remove_stale_unread_comment_mentions" },
+          { version: 35, name: "remove_redundant_history_snapshots" }
         ]);
 
       // The old untracked migration copied this tag at every startup. Once
@@ -773,7 +821,8 @@ describe("database migrations", () => {
           { version: 31, name: "add_user_project_count_preference" },
           { version: 32, name: "retire_agent_review_for_removed_source" },
           { version: 33, name: "remember_comment_reply_submissions" },
-          { version: 34, name: "remove_stale_unread_comment_mentions" }
+          { version: 34, name: "remove_stale_unread_comment_mentions" },
+          { version: 35, name: "remove_redundant_history_snapshots" }
         ]);
 
       migrated.prepare("INSERT INTO sessions (id, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)")
@@ -813,7 +862,7 @@ describe("database migrations", () => {
 
       database = openDatabase(config);
       expect(database.prepare("SELECT COUNT(*) AS count FROM user_tags").get()).toEqual({ count: 0 });
-      expect(database.prepare("SELECT version FROM texlite_schema_migrations").all()).toEqual(Array.from({ length: 34 }, (_, i) => ({ version: i + 1 })));
+      expect(database.prepare("SELECT version FROM texlite_schema_migrations").all()).toEqual(Array.from({ length: 35 }, (_, i) => ({ version: i + 1 })));
       expect(database.prepare("SELECT last_modified_by FROM projects WHERE id = 'project-1'").get())
         .toEqual({ last_modified_by: null });
       expect(database.prepare("SELECT main_file FROM compile_runs WHERE id = 'run-1'").get())
@@ -942,7 +991,7 @@ describe("database migrations", () => {
 
       const migrated = openDatabase(config);
       try {
-        expect(migrated.prepare("SELECT version FROM texlite_schema_migrations").all()).toEqual(Array.from({ length: 34 }, (_, i) => ({ version: i + 1 })));
+        expect(migrated.prepare("SELECT version FROM texlite_schema_migrations").all()).toEqual(Array.from({ length: 35 }, (_, i) => ({ version: i + 1 })));
       } finally {
         migrated.close();
       }

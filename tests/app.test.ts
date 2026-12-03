@@ -2152,12 +2152,36 @@ Another UniqueTerm appears here.
     });
     expect(labeled.json().version.label).toBe("Before terminology update");
     expect(labeled.json().retentionScheduled).toBe(false);
+    const olderVersion = olderHistoryPage.json().versions[0];
+    const labelOlder = await app.inject({
+      method: "PATCH", url: `/api/projects/${projectId}/history/${olderVersion.id}`, headers: { cookie },
+      payload: { label: "Early draft", snapshotHash: olderVersion.snapshotHash }
+    });
+    expect(labelOlder.statusCode, labelOlder.body).toBe(200);
+    const namedHistoryUrl = `/api/projects/${projectId}/history?limit=1&namedOnly=1`;
+    const namedPage = await app.inject({ method: "GET", url: namedHistoryUrl, headers: { cookie } });
+    expect(namedPage.statusCode, namedPage.body).toBe(200);
+    expect(namedPage.json()).toMatchObject({
+      versions: [{ id: selectedVersion.id, label: "Before terminology update" }],
+      nextCursor: expect.any(String),
+      stats: { labeledVersionCount: 2, ordinaryVersionCount: expect.any(Number) }
+    });
+    const olderNamedPage = await app.inject({
+      method: "GET", url: `${namedHistoryUrl}&before=${encodeURIComponent(namedPage.json().nextCursor)}`, headers: { cookie }
+    });
+    expect(olderNamedPage.statusCode, olderNamedPage.body).toBe(200);
+    expect(olderNamedPage.json()).toMatchObject({
+      versions: [{ id: olderVersion.id, label: "Early draft" }],
+      nextCursor: null
+    });
     const unlabeled = await app.inject({
       method: "PATCH", url: `/api/projects/${projectId}/history/${selectedVersion.id}`, headers: { cookie },
       payload: { label: null, snapshotHash: selectedVersion.snapshotHash }
     });
     expect(unlabeled.json().retentionScheduled).toBe(true);
     expect(unlabeled.json().retentionRefreshAfterMs).toBeGreaterThan(30_000);
+    const remainingNamed = await app.inject({ method: "GET", url: namedHistoryUrl, headers: { cookie } });
+    expect(remainingNamed.json()).toMatchObject({ versions: [{ id: olderVersion.id }], nextCursor: null });
 
     await app.inject({
       method: "PUT", url: `/api/projects/${projectId}/file`, headers: { cookie },

@@ -265,6 +265,54 @@ describe("history author identities", () => {
     expect(run().getAttribute("aria-expanded")).toBe("false");
   });
 
+  it("filters all snapshot pages and keeps the selected named snapshot when switching back", async () => {
+    const named = { ...version, id: "named", label: "Submitted", createdAt: "2026-01-01T11:00:00Z" };
+    const older = { ...version, id: "older", label: "Early draft", createdAt: "2026-01-01T10:00:00Z" };
+    vi.mocked(api).mockImplementation(async (url: string) => {
+      if (url.includes("/history?")) {
+        const params = new URL(url, "http://localhost").searchParams;
+        if (params.get("namedOnly") !== "1") return { versions: [version, named], stats: null, nextCursor: "all" } as never;
+        return (params.get("before") === "named-page"
+          ? { versions: [older], stats: null, nextCursor: null }
+          : { versions: [named], stats: null, nextCursor: "named-page" }) as never;
+      }
+      const snapshot = [version, named, older].find(({ id }) => url.endsWith(`/${id}`));
+      return { version: snapshot, files: [] } as never;
+    });
+    await act(async () => root.render(createElement(HistoryDialog, { open: true, project, onOpenChange: () => {}, onBeforeMutation: async () => true })));
+    const filter = host.querySelector<HTMLInputElement>(".history-named-filter input")!;
+    const rows = () => Array.from(host.querySelectorAll(".history-timeline > button strong")).map((node) => node.textContent);
+    const selected = () => host.querySelector(".history-detail-title-row strong")?.textContent;
+    expect(filter.checked).toBe(false);
+    expect(rows()).toHaveLength(2);
+
+    await act(async () => filter.click());
+    expect(filter.checked).toBe(true);
+    expect(rows()).toEqual(["Submitted"]);
+    expect(selected()).toBe("Submitted");
+    await act(async () => host.querySelector<HTMLButtonElement>(".history-load-more button")!.click());
+    expect(rows()).toEqual(["Submitted", "Early draft"]);
+    expect(selected()).toBe("Submitted");
+
+    await act(async () => filter.click());
+    expect(rows()).toHaveLength(2);
+    expect(selected()).toBe("Submitted");
+  });
+
+  it("shows an empty named filter without disabling the project-wide clear action", async () => {
+    const stats = { versionCount: 1, labeledVersionCount: 0, ordinaryVersionCount: 1, totalBytes: 1, maxStorageBytes: 10 };
+    vi.mocked(api).mockImplementation(async (url: string) => (url.includes("/history?")
+      ? { versions: url.includes("namedOnly=1") ? [] : [version], stats, nextCursor: null }
+      : { version, files: [] }) as never);
+    await act(async () => root.render(createElement(HistoryDialog, {
+      open: true, project: { ...project, permission: "owner" }, onOpenChange: () => {}, onBeforeMutation: async () => true
+    })));
+    await act(async () => host.querySelector<HTMLInputElement>(".history-named-filter input")!.click());
+    expect(host.querySelector(".history-timeline [role=status]")?.textContent).toBe(i18n.t("history.emptyNamed"));
+    expect(host.querySelector(".history-detail-title-row")).toBeNull();
+    expect(host.querySelector<HTMLButtonElement>(".history-stats header > button")?.disabled).toBe(false);
+  });
+
   it.each(["en", "zh"])("limits snapshot attribution to version metadata and keeps username tooltips in the timeline (%s)", async (language) => {
     await i18n.changeLanguage(language);
     vi.mocked(api)

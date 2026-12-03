@@ -3,6 +3,7 @@ import Database from "better-sqlite3";
 import type { Config } from "./config.js";
 import { commentMentionNames } from "../shared/commentMentionTokens.js";
 import { foldUsername } from "../shared/usernames.js";
+import { parseManifest, sameRecoveryState, type HistoryManifest } from "./historyManifest.js";
 
 export type DatabaseConnection = Database.Database;
 
@@ -325,8 +326,43 @@ const databaseMigrations: readonly DatabaseMigration[] = [
     ) WITHOUT ROWID;
     CREATE INDEX IF NOT EXISTS comment_reply_submissions_author ON comment_reply_submissions(author_id);`);
   } },
-  { version: 34, name: "remove_stale_unread_comment_mentions", apply: removeStaleUnreadCommentMentions }
+  { version: 34, name: "remove_stale_unread_comment_mentions", apply: removeStaleUnreadCommentMentions },
+  { version: 35, name: "remove_redundant_history_snapshots", apply: removeRedundantHistorySnapshots }
 ];
+
+/** Repair duplicate recovery points written before net autosave changes were tracked. */
+function removeRedundantHistorySnapshots(db: DatabaseConnection): void {
+  interface Row { id: string; rowid: number; created_at: string; reason: string; label: string | null; manifest_json: string; path_count: number | null }
+  const projects = db.prepare<[], { id: string }>("SELECT id FROM projects").all();
+  const read = db.prepare<[string, string, number], Row>(`SELECT id, rowid, created_at, reason, label, manifest_json,
+    CASE WHEN json_valid(changed_paths_json) THEN json_array_length(changed_paths_json) END AS path_count
+    FROM project_history_versions WHERE project_id = ? AND (created_at, rowid) > (?, ?)
+    ORDER BY created_at, rowid LIMIT 64`);
+  const remove = db.prepare("DELETE FROM project_history_versions WHERE id = ? AND project_id = ?");
+  const clearPaths = db.prepare("UPDATE project_history_versions SET changed_paths_json = '[]' WHERE id = ? AND project_id = ?");
+  for (const { id } of projects) {
+    let previous: HistoryManifest | null = null;
+    let createdAt = "";
+    let rowId = 0;
+    for (;;) {
+      const rows = read.all(id, createdAt, rowId);
+      if (!rows.length) break;
+      for (const row of rows) {
+        // Do not infer anything from damaged metadata, or delete across it.
+        let manifest: HistoryManifest;
+        try { manifest = parseManifest(row.manifest_json); }
+        catch { previous = null; continue; }
+        if (row.path_count === null) { previous = null; continue; }
+        if (previous && sameRecoveryState(previous, manifest) && row.reason !== "initial") {
+          if (!row.label) { remove.run(row.id, id); continue; }
+          if (row.path_count > 0) clearPaths.run(row.id, id);
+        }
+        if (row.path_count > 0 || row.label || row.reason === "checkpoint") previous = manifest;
+      }
+      ({ created_at: createdAt, rowid: rowId } = rows.at(-1)!);
+    }
+  }
+}
 
 /** Reconcile old ordinary unread notifications without reissuing or touching review requests. */
 function removeStaleUnreadCommentMentions(db: DatabaseConnection): void {
