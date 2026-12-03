@@ -3,6 +3,7 @@ import type { Components } from "react-markdown";
 import { FileText } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import MarkdownContent from "../MarkdownContent";
+import { MarkdownOutline } from "./MarkdownOutline";
 import { headingSlugs, resolveMarkdownTarget } from "./markdownPreviewUtils";
 import { rawFileUrl } from "./useProjectFiles";
 
@@ -107,7 +108,10 @@ export default function MarkdownPreview({ ref, projectId, path, source, reveal =
     if (block) callbacks.current.onJumpToLine(lineOf(block));
   };
 
-  return <div ref={scroller} className="markdown-preview" role="region" tabIndex={0} aria-label={t("editor.markdown.tabTitle", { path })} onDoubleClick={jumpFromBlock}>
-    {rendered}
+  return <div className="markdown-preview-frame">
+    <div ref={scroller} className="markdown-preview" role="region" tabIndex={0} aria-label={t("editor.markdown.tabTitle", { path })} onDoubleClick={jumpFromBlock}>
+      {rendered}
+    </div>
+    <MarkdownOutline scroller={scroller} source={deferredSource} />
   </div>;
 }

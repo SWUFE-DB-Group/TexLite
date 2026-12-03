@@ -1192,9 +1192,31 @@ td button { margin-right: 8px; border: 1px solid var(--ui-border, #cdd2ce); back
 .preview-content { min-height: 0; flex: 1; }
 .preview-pdf { overflow: hidden; }
 .preview-markdown { overflow: hidden; background: var(--ui-raised, #fff); }
+.markdown-preview-frame { position: relative; height: 100%; --markdown-outline-size: 30px; }
 .markdown-preview { height: 100%; overflow: auto; overscroll-behavior: contain; }
 .markdown-preview:focus-visible { outline: 2px solid var(--ui-accent, #18553c); outline-offset: -2px; }
 .workspace-markdown { max-width: 860px; margin: 0 auto; padding: 24px clamp(16px, 5cqi, 40px) 48px; font-size: 14px; line-height: 1.7; }
+.markdown-preview-frame:has(.markdown-outline) .workspace-markdown { padding-inline-end: calc(var(--markdown-outline-size) + 24px); }
+.markdown-outline { position: absolute; z-index: 2; inset: 12px 18px 8px 8px; display: flex; flex-direction: row-reverse; align-items: flex-start; gap: 5px; pointer-events: none; }
+.markdown-outline-trigger { display: flex; flex: none; flex-direction: column; justify-content: center; align-items: center; gap: 6px; width: var(--markdown-outline-size); min-height: var(--markdown-outline-size); padding: 6px 0; border: 1px solid var(--ui-border-subtle); border-radius: 7px; background: var(--ui-raised); color: var(--ui-muted); cursor: pointer; pointer-events: auto; }
+.markdown-outline-trigger:is(:hover, [aria-expanded="true"]) { border-color: var(--ui-accent-border); background: var(--ui-accent-bg); color: var(--ui-accent); }
+.markdown-outline-marks { display: grid; justify-items: start; gap: 4px; width: 12px; }
+.markdown-outline-marks > span { height: 2px; border-radius: 2px; background: var(--ui-muted); opacity: .6; }
+.markdown-outline-marks > .is-current { background: var(--ui-accent); opacity: 1; }
+.markdown-outline-panel { display: flex; flex: 0 1 272px; flex-direction: column; min-width: 0; max-height: min(100%, 360px); overflow: hidden; border: 1px solid var(--ui-border); border-radius: 9px; background: var(--ui-raised); color: var(--ui-text); box-shadow: var(--ui-shadow-md); pointer-events: auto; font: 12px/1.4 Inter, ui-sans-serif, system-ui, sans-serif; }
+.markdown-outline-heading { display: flex; flex: none; justify-content: space-between; align-items: center; gap: 8px; padding: 4px 6px 4px 11px; border-bottom: 1px solid var(--ui-border-subtle); color: var(--ui-muted); font-size: 11px; font-weight: 650; }
+.markdown-outline-close { display: grid; place-items: center; width: 25px; height: 25px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: inherit; cursor: pointer; }
+.markdown-outline-list { overflow: auto; overscroll-behavior: contain; min-height: 0; margin: 0; padding: 4px; list-style: none; scrollbar-width: thin; }
+.markdown-outline-item { display: block; width: 100%; min-height: 29px; padding: 5px 7px; padding-inline-start: calc(8px + 9px * var(--markdown-outline-level)); border: 0; border-radius: 5px; background: transparent; color: var(--ui-text); text-align: start; font: inherit; overflow-wrap: anywhere; cursor: pointer; }
+.markdown-outline-item:hover, .markdown-outline-close:hover { background: var(--ui-hover); }
+.markdown-outline-item[aria-current="location"] { background: var(--ui-accent-bg); color: var(--ui-accent); font-weight: 650; }
+.markdown-outline button:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: -2px; }
+@media (pointer: coarse), (max-width: 600px) {
+  .markdown-preview-frame { --markdown-outline-size: var(--ui-touch-target); }
+  .markdown-outline-marks { display: none; }
+  :is(.markdown-outline-close, .markdown-outline-item) { min-height: var(--ui-touch-target); }
+  .markdown-outline-close { width: var(--ui-touch-target); }
+}
 .workspace-markdown :is(h1, h2) { padding-bottom: .3em; border-bottom: 1px solid var(--ui-border, #dbe3dc); }
 .workspace-markdown h1 { font-size: 24px; }
 .workspace-markdown h2 { font-size: 20px; }

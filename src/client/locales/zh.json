@@ -402,6 +402,7 @@
     "markdown": {
       "tab": "Markdown",
       "tabTitle": "{{path}} 的渲染预览",
+      "outline": "Markdown 大纲",
       "empty": "这个 Markdown 文件是空的。",
       "showInSource": "在源码中显示当前预览位置",
       "showInPreview": "在预览中显示当前源码光标位置",

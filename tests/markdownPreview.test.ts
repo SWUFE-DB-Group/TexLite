@@ -152,6 +152,77 @@ describe("Markdown preview", () => {
   it("shows an empty state for a blank file", async () => {
     await render({ source: "  \n" });
     expect(host.textContent).toContain("This Markdown file is empty.");
+    expect(host.querySelector(".markdown-outline-trigger")).toBeNull();
+  });
+
+  it("follows rendered headings, highlights the section while scrolling, and jumps to the exact repeated heading", async () => {
+    const { onJumpToLine } = await render({ source: "Title\n=====\n\n## Part **one**\n\n```md\n## Not a heading\n```\n\n## Part one" });
+    const scroller = host.querySelector<HTMLElement>(".markdown-preview")!;
+    const trigger = host.querySelector<HTMLButtonElement>(".markdown-outline-trigger")!;
+    const headings = [...scroller.querySelectorAll("h1, h2")];
+    const positions = [124, 250, 500];
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      return { top: this === scroller ? 100 : (positions[headings.indexOf(this)] ?? 100) - scroller.scrollTop } as DOMRect;
+    });
+    let frame: FrameRequestCallback | undefined;
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => { frame = callback; return 1; });
+    const items = () => [...host.querySelectorAll<HTMLButtonElement>(".markdown-outline-item")];
+    await act(async () => {
+      scroller.scrollTop = 130;
+      scroller.dispatchEvent(new Event("scroll"));
+      frame?.(0);
+    });
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    await act(async () => trigger.click());
+    expect(items().map((item) => item.textContent)).toEqual(["Title", "Part one", "Part one"]);
+    expect(items()[1].getAttribute("aria-current")).toBe("location");
+    expect(document.activeElement).toBe(items()[1]);
+    await act(async () => items()[1].dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true })));
+    expect(document.activeElement).toBe(items()[2]);
+    await act(async () => items()[2].click());
+    expect(scroller.scrollTop).toBe(500 - 100 - 16);
+    expect(items()).toHaveLength(0);
+    expect(document.activeElement).toBe(trigger);
+    expect(onJumpToLine).not.toHaveBeenCalled();
+    await act(async () => trigger.click());
+    expect(items()[2].getAttribute("aria-current")).toBe("location");
+
+    await render({ source: "An edit removed all headings." });
+    expect(host.querySelector(".markdown-outline-trigger")).toBeNull();
+    expect(host.querySelector(".markdown-outline-panel")).toBeNull();
+  });
+
+  it("opens on mouse hover without moving focus and can pin or dismiss with click and Escape", async () => {
+    await render();
+    const trigger = host.querySelector<HTMLButtonElement>(".markdown-outline-trigger")!;
+    const preview = host.querySelector<HTMLElement>(".markdown-preview")!;
+    const panel = () => host.querySelector<HTMLElement>(".markdown-outline-panel");
+    preview.focus();
+    vi.useFakeTimers();
+    try {
+      const pointer = (node: Element, type: string, options: PointerEventInit = {}) => node.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: "mouse", ...options }));
+      await act(async () => { pointer(trigger, "pointerover", { pointerType: "touch" }); await vi.advanceTimersByTimeAsync(200); });
+      expect(panel()).toBeNull();
+      await act(async () => { pointer(trigger, "pointerover"); await vi.advanceTimersByTimeAsync(125); });
+      expect(panel()).not.toBeNull();
+      expect(document.activeElement).toBe(preview);
+
+      // Crossing the gap from the trigger to the card does not close it.
+      await act(async () => { pointer(trigger, "pointerout", { relatedTarget: preview }); await vi.advanceTimersByTimeAsync(80); });
+      await act(async () => { pointer(preview, "pointerout", { relatedTarget: panel()! }); await vi.advanceTimersByTimeAsync(200); });
+      expect(panel()).not.toBeNull();
+      await act(async () => trigger.click());
+      expect(panel()!.contains(document.activeElement)).toBe(true);
+      await act(async () => { pointer(panel()!, "pointerout", { relatedTarget: preview }); await vi.advanceTimersByTimeAsync(200); });
+      expect(panel()).not.toBeNull();
+      await act(async () => document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+      expect(panel()).toBeNull();
+      expect(document.activeElement).toBe(trigger);
+
+      await act(async () => trigger.click());
+      await act(async () => pointer(preview, "pointerdown"));
+      expect(panel()).toBeNull();
+    } finally { vi.useRealTimers(); }
   });
 
   it("remembers per project in this browser whether Markdown files open in the preview", async () => {

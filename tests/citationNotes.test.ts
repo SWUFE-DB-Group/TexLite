@@ -14,6 +14,7 @@ it("renders Markdown lists, code, tables and links without executing embedded HT
     await act(async () => root.render(createElement(CitationNotesPreview, { notes })));
     const rendered = host.querySelector(".citation-notes-markdown")!;
     expect(rendered.querySelector("h1")?.textContent).toBe("Notes");
+    expect(host.querySelector(".markdown-outline-trigger")).toBeNull();
     expect(rendered.querySelector("li strong")?.textContent).toBe("Important");
     expect(rendered.querySelector("code")?.textContent).toBe("\\alpha");
     expect(rendered.querySelectorAll("table tbody td").length).toBe(2);

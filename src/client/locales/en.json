@@ -407,6 +407,7 @@
     "markdown": {
       "tab": "Markdown",
       "tabTitle": "Rendered preview of {{path}}",
+      "outline": "Markdown outline",
       "empty": "This Markdown file is empty.",
       "showInSource": "Show the visible preview location in source",
       "showInPreview": "Show the source cursor location in the preview",
