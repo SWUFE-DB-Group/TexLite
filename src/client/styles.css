@@ -2010,12 +2010,11 @@ button.pdf-outline-item:hover, .pdf-outline-close:hover { background: var(--ui-h
 .system-metrics-dialog .dialog-footer button:focus-visible { outline: 2px solid var(--ui-accent, #176b44); outline-offset: 3px; }
 .system-metrics { display: grid; gap: 24px; }
 .metric-resource-panels { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
-.metric-resource-panels > .metric-section { grid-template-rows: auto 1fr auto; }
+.metric-resource-panels > .metric-section { grid-template-rows: auto 1fr; }
 .metric-section { display: grid; gap: 12px; min-width: 0; }
 .metric-section h3 { margin: 0; display: flex; align-items: center; gap: 8px; color: var(--ui-text, #34483c); font-size: 12px; font-weight: 650; letter-spacing: .015em; }
-.metric-section h3 svg { color: var(--ui-muted, #718278); stroke-width: 1.6; }
+.metric-section h3 > svg { flex: none; color: var(--ui-muted, #718278); stroke-width: 1.6; }
 .metric-section p { margin: 0; font-size: 13px; }
-.metric-section .metric-memory-note { padding: 0 2px; color: var(--ui-muted, #69776e); font-size: 11px; line-height: 1.6; }
 .metric-resource-overview { display: grid; align-content: start; gap: 18px; padding: 18px; border: 1px solid var(--ui-border, #dce5de); border-radius: 11px; background: linear-gradient(155deg, color-mix(in srgb, var(--ui-accent, #176b44) 3%, var(--ui-surface, #fff)), var(--ui-surface, #fff) 75%); }
 .metric-resource-heading { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
 .metric-resource-heading > div { display: flex; align-items: baseline; gap: 9px; }

@@ -725,6 +725,7 @@
     "hostMemory": "Host memory", "containerMemory": "Container memory", "serviceMemory": "TexLite service", "texMemory": "TeX-related processes",
     "usedMemory": "used", "otherMemory": "Other", "freeMemory": "Available",
     "hostCpu": "Host CPU", "containerCpu": "Container CPU", "texliteCpu": "TexLite + TeX", "cpuIdle": "Idle", "cpuCapacity": "100% total", "cpuSampling": "Sampling…",
+    "aboutMetric": "About {{metric}}",
     "cpuNote": "Recent interval, normalized to available CPU capacity. Short-lived TeX tasks may be missed.",
     "memoryCapacity": "{{total}} total", "memoryLimit": "{{total}} limit", "noReportedLimit": "No reported memory limit", "unavailable": "Unavailable", "memoryNote": "Current samples, not peaks. Includes other visible TeX tasks; shared memory may be counted more than once.",
     "collaboration": "Collaboration", "sessions_one": "{{count}} session", "sessions_other": "{{count}} sessions", "roomsAndDirty": "{{rooms}} · {{dirty}}", "rooms_one": "{{count}} room", "rooms_other": "{{count}} rooms", "dirtyFiles_one": "{{count}} dirty file", "dirtyFiles_other": "{{count}} dirty files",

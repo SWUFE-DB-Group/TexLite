@@ -1694,6 +1694,7 @@
     "cpuIdle": "空閒",
     "cpuCapacity": "總計 100%",
     "cpuSampling": "取樣中…",
+    "aboutMetric": "{{metric}}說明",
     "cpuNote": "依可用 CPU 容量正規化的區間取樣值；執行時間較短且已結束的 TeX 工作可能不會被計入。",
     "memoryCapacity": "總容量 {{total}}",
     "memoryLimit": "限制 {{total}}",

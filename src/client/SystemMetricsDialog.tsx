@@ -65,14 +65,12 @@ export function SystemMetricsDialog({ open, onOpenChange }: { open: boolean; onO
     {metrics && <div className="system-metrics">
       <div className="metric-resource-panels">
         <section className="metric-section">
-          <h3><MemoryStick aria-hidden="true" size={16} />{t(metrics.systemMemory.scope === "container" ? "metrics.containerMemory" : "metrics.hostMemory")}</h3>
+          <MetricHeading icon={MemoryStick} label={t(metrics.systemMemory.scope === "container" ? "metrics.containerMemory" : "metrics.hostMemory")} note={t("metrics.memoryNote")} />
           <MemoryOverview metrics={metrics} />
-          <p className="muted metric-memory-note">{t("metrics.memoryNote")}</p>
         </section>
         <section className="metric-section">
-          <h3><Cpu aria-hidden="true" size={16} />{t(metrics.cpu.scope === "container" ? "metrics.containerCpu" : "metrics.hostCpu")}</h3>
+          <MetricHeading icon={Cpu} label={t(metrics.cpu.scope === "container" ? "metrics.containerCpu" : "metrics.hostCpu")} note={t("metrics.cpuNote")} />
           <CpuOverview cpu={metrics.cpu} />
-          <p className="muted metric-memory-note">{t("metrics.cpuNote")}</p>
         </section>
       </div>
       <div className="metric-runtime">
@@ -81,16 +79,15 @@ export function SystemMetricsDialog({ open, onOpenChange }: { open: boolean; onO
         <RuntimeMetric icon={Users} label={t("metrics.collaboration")} value={t("metrics.sessions", { count: metrics.collaboration.sessions })} detail={t("metrics.roomsAndDirty", { rooms: t("metrics.rooms", { count: metrics.collaboration.rooms }), dirty: t("metrics.dirtyFiles", { count: metrics.collaboration.dirtyFiles }) })} />
       </div>
       <section className="metric-section metric-latency">
-        <h3><Activity aria-hidden="true" size={16} />{t("metrics.eventLoop")}</h3>
+        <MetricHeading icon={Activity} label={t("metrics.eventLoop")} note={t("metrics.eventLoopNote")} />
         <dl aria-label={t("metrics.latencySummary", { p50: formatMs(metrics.eventLoopDelay.p50Ms), p95: formatMs(metrics.eventLoopDelay.p95Ms), max: formatMs(metrics.eventLoopDelay.maxMs) })}>
           <div><dt>P50</dt><dd>{formatMs(metrics.eventLoopDelay.p50Ms)}</dd></div>
           <div><dt>P95</dt><dd>{formatMs(metrics.eventLoopDelay.p95Ms)}</dd></div>
           <div><dt>{t("metrics.max")}</dt><dd>{formatMs(metrics.eventLoopDelay.maxMs)}</dd></div>
         </dl>
-        <p className="muted metric-memory-note">{t("metrics.eventLoopNote")}</p>
       </section>
       <section className="metric-section">
-        <h3><Timer aria-hidden="true" size={16} />{t("metrics.operationDurations")}</h3>
+        <MetricHeading icon={Timer} label={t("metrics.operationDurations")} />
         {Object.keys(metrics.durationsMs).length === 0 ? <p className="metric-empty">{t("metrics.noSamples")}</p> : <div className="metric-table-wrap"><table className="metric-table">
           <thead><tr><th>{t("metrics.operation")}</th><th>{t("metrics.samples")}</th><th>{t("metrics.last")}</th><th>P50</th><th>P95</th><th>{t("metrics.max")}</th></tr></thead>
           <tbody>{Object.entries(metrics.durationsMs).sort(([left], [right]) => left.localeCompare(right)).map(([name, summary]) => <tr key={name}>
@@ -100,6 +97,15 @@ export function SystemMetricsDialog({ open, onOpenChange }: { open: boolean; onO
       </section>
     </div>}
   </Modal>;
+}
+
+function MetricHeading({ icon: Icon, label, note }: { icon: LucideIcon; label: string; note?: string }) {
+  const { t } = useTranslation();
+  return <h3>
+    <Icon aria-hidden="true" size={16} />
+    {label}
+    {note && <InfoPopover label={t("metrics.aboutMetric", { metric: label })} content={note} size={13} />}
+  </h3>;
 }
 
 function MemoryOverview({ metrics }: { metrics: SystemMetrics }) {

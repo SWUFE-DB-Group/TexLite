@@ -713,6 +713,7 @@
     "hostMemory": "宿主机内存", "containerMemory": "容器内存", "serviceMemory": "TexLite 后台服务", "texMemory": "TeX 相关进程",
     "usedMemory": "已使用", "otherMemory": "其他", "freeMemory": "可用",
     "hostCpu": "宿主机 CPU", "containerCpu": "容器 CPU", "texliteCpu": "TexLite + TeX", "cpuIdle": "空闲", "cpuCapacity": "总计 100%", "cpuSampling": "采样中…",
+    "aboutMetric": "{{metric}}说明",
     "cpuNote": "按可用 CPU 容量归一化的区间采样值；已退出的短时 TeX 任务可能漏计。",
     "memoryCapacity": "总容量 {{total}}", "memoryLimit": "限制 {{total}}", "noReportedLimit": "未获取到内存限制", "unavailable": "无法获取", "memoryNote": "当前采样值，非峰值。包含其他可见的 TeX 任务，共享内存可能重复计入。",
     "collaboration": "协作", "sessions_one": "{{count}} 个会话", "sessions_other": "{{count}} 个会话", "roomsAndDirty": "{{rooms}} · {{dirty}}", "rooms_one": "{{count}} 个房间", "rooms_other": "{{count}} 个房间", "dirtyFiles_one": "{{count}} 个待保存文件", "dirtyFiles_other": "{{count}} 个待保存文件",
