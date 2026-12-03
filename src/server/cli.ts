@@ -14,6 +14,7 @@ import { serve } from "./index.js";
 import { processStatus, restartManaged, startManaged, stopManaged, streamLogs, waitForOnline, type ProcessStatus } from "./pm2.js";
 import { resolveConfigPath } from "./runtimePaths.js";
 import { basePathHref } from "../shared/basePath.js";
+import { isValidUsername } from "../shared/usernames.js";
 import { TikzGalleryLibrary } from "./tikzGallery.js";
 
 export interface CliOptions {
@@ -168,6 +169,7 @@ async function initialize(options: CliOptions): Promise<void> {
     }
     const username = process.env.TEXLITE_INIT_USERNAME
       ?? (rl ? (await rl.question("Administrator username [admin]: ")).trim() || "admin" : "admin");
+    if (!isValidUsername(username)) throw new Error("Use 1–64 ASCII letters, digits, periods, underscores, or hyphens for the administrator username. It cannot end with a period.");
     const displayName = process.env.TEXLITE_INIT_DISPLAY_NAME
       ?? (rl ? (await rl.question("Administrator display name [Administrator]: ")).trim() || "Administrator" : "Administrator");
     const password = process.env.TEXLITE_INIT_PASSWORD

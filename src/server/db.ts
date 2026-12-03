@@ -1,6 +1,8 @@
 import fs from "node:fs";
 import Database from "better-sqlite3";
 import type { Config } from "./config.js";
+import { commentMentionNames } from "../shared/commentMentionTokens.js";
+import { foldUsername } from "../shared/usernames.js";
 
 export type DatabaseConnection = Database.Database;
 
@@ -310,8 +312,41 @@ const databaseMigrations: readonly DatabaseMigration[] = [
     if (missingColumn(db, "project_edit_segments", "agent_review_retired")) {
       db.exec("ALTER TABLE project_edit_segments ADD COLUMN agent_review_retired INTEGER NOT NULL DEFAULT 0");
     }
-  } }
+  } },
+  { version: 33, name: "remember_comment_reply_submissions", apply: (db) => {
+    // Keep the receipt if the reply itself is deleted, so a delayed retry
+    // cannot recreate it. Deleting the parent thread removes both.
+    db.exec(`CREATE TABLE IF NOT EXISTS comment_reply_submissions (
+      comment_id TEXT NOT NULL REFERENCES comments(id) ON DELETE CASCADE,
+      author_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      submission_id TEXT NOT NULL,
+      reply_id TEXT NOT NULL,
+      PRIMARY KEY (comment_id, author_id, submission_id)
+    ) WITHOUT ROWID;
+    CREATE INDEX IF NOT EXISTS comment_reply_submissions_author ON comment_reply_submissions(author_id);`);
+  } },
+  { version: 34, name: "remove_stale_unread_comment_mentions", apply: removeStaleUnreadCommentMentions }
 ];
+
+/** Reconcile old ordinary unread notifications without reissuing or touching review requests. */
+function removeStaleUnreadCommentMentions(db: DatabaseConnection): void {
+  interface Row { cursor: number; id: string; username: string; content: string }
+  const read = db.prepare<[number], Row>(`SELECT m.rowid AS cursor, m.id, u.username,
+    CASE WHEN m.reply_id IS NULL THEN c.content ELSE COALESCE(r.content, '') END AS content
+    FROM comment_mentions m JOIN users u ON u.id = m.mentioned_user_id
+    JOIN comments c ON c.id = m.comment_id LEFT JOIN comment_replies r ON r.id = m.reply_id
+    WHERE m.rowid > ? AND m.kind = 'mention' AND m.read_at IS NULL ORDER BY m.rowid LIMIT 256`);
+  const remove = db.prepare("DELETE FROM comment_mentions WHERE id = ?");
+  let cursor = 0;
+  for (;;) {
+    const batch = read.all(cursor);
+    if (!batch.length) return;
+    for (const notice of batch) {
+      if (!commentMentionNames(notice.content).has(foldUsername(notice.username))) remove.run(notice.id);
+    }
+    cursor = batch.at(-1)!.cursor;
+  }
+}
 
 /** Create the snapshot object index and its triggers, and index existing snapshots. */
 function createHistoryObjectIndex(db: DatabaseConnection): void {

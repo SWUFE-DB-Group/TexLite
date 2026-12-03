@@ -127,6 +127,19 @@ export function Dashboard({ site, user, initialData, onDataChange, onUser, onPro
   const refresh = () => setRefreshVersion((current) => current + 1);
   const requestSequence = useRef(0);
   const loadController = useRef<AbortController | null>(null);
+  const mentionOpenRequest = useRef<AbortController | null>(null);
+  useEffect(() => () => mentionOpenRequest.current?.abort(), []);
+  const switchDashboardPage = (next: "agents" | "users" | "citations") => {
+    mentionOpenRequest.current?.abort();
+    setAgentsOpen(!agentsOpen && next === "agents");
+    setAdminOpen(!adminOpen && next === "users");
+    setCitationLibraryOpen(!citationLibraryOpen && next === "citations");
+  };
+  const openProject = (id: string, mentionId?: string) => {
+    mentionOpenRequest.current?.abort();
+    if (mentionId) onOpenProject(id, mentionId);
+    else onOpenProject(id);
+  };
   const currentRequestKey = requestKey(ownership, activity, page, search, tagFilter, sort);
   const resultsCurrent = loadedKey === currentRequestKey;
   const { entries: displayedProjects, finishExit } = useDeletionTransitions(resultsCurrent ? projects : emptyProjects, {
@@ -160,6 +173,37 @@ export function Dashboard({ site, user, initialData, onDataChange, onUser, onPro
     void load(ownership, activity, page, search, tagFilter, sort);
     return () => loadController.current?.abort();
   }, [ownership, activity, page, search, tagFilter, sort, refreshVersion, view]);
+  const visibleProjectIds = resultsCurrent ? projects.map(({ id }) => id).join(",") : "";
+  useEffect(() => {
+    if (!visibleProjectIds || agentsOpen || adminOpen || citationLibraryOpen) return;
+    let request: AbortController | null = null;
+    let lastRequested = -Infinity;
+    const refreshCounts = () => {
+      if (document.visibilityState === "hidden" || loadController.current || request || Date.now() - lastRequested < 15_000) return;
+      const controller = request = new AbortController();
+      const catalogRequest = requestSequence.current;
+      lastRequested = Date.now();
+      const params = new URLSearchParams({ ids: visibleProjectIds });
+      void api<{ counts: Record<string, number> }>(`/api/projects/mention-counts?${params}`, { signal: controller.signal })
+        .then(({ counts }) => {
+          if (controller.signal.aborted || requestSequence.current !== catalogRequest) return;
+          setProjects((current) => current.map((project) => {
+            const count = counts[project.id] ?? 0;
+            return (project.unreadMentionCount ?? 0) === count ? project : { ...project, unreadMentionCount: count };
+          }));
+        }).catch(() => { /* Keep the last known counts on a temporary failure. */ })
+        .finally(() => { if (request === controller) request = null; });
+    };
+    const timer = window.setInterval(refreshCounts, 120_000);
+    window.addEventListener("focus", refreshCounts);
+    document.addEventListener("visibilitychange", refreshCounts);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", refreshCounts);
+      document.removeEventListener("visibilitychange", refreshCounts);
+      request?.abort();
+    };
+  }, [visibleProjectIds, currentRequestKey, agentsOpen, adminOpen, citationLibraryOpen]);
   useEffect(() => {
     if (resultsCurrent) onDataChange({ projects, tags, pagination, counts, activeCounts, archivedCounts,
       filters: { ownership, activity, browseActivity, search: query, tag: tagFilter, sort } });
@@ -214,7 +258,7 @@ export function Dashboard({ site, user, initialData, onDataChange, onUser, onPro
           setImportPhase("processing");
         }
       });
-      setImportOpen(false); setImportFile(null); setImportName(""); onOpenProject(project.id);
+      setImportOpen(false); setImportFile(null); setImportName(""); openProject(project.id);
     } catch (e) {
       setImportError(errorMessage(e));
     }
@@ -397,13 +441,15 @@ export function Dashboard({ site, user, initialData, onDataChange, onUser, onPro
   };
 
   const openUnreadMention = async (project: Project) => {
+    mentionOpenRequest.current?.abort();
+    const controller = new AbortController();
+    mentionOpenRequest.current = controller;
     try {
-      const result = await api<{ mentions: Array<{ id: string }> }>(`/api/projects/${project.id}/mentions?unread=1&limit=1`);
-      const mention = result.mentions[0];
-      onOpenProject(project.id, mention?.id);
+      const result = await api<{ mentions: Array<{ id: string }> }>(`/api/projects/${project.id}/mentions?unread=1&limit=1`, { signal: controller.signal });
+      if (!controller.signal.aborted) openProject(project.id, result.mentions[0]?.id);
     } catch (mentionError) {
-      setError(errorMessage(mentionError));
-    }
+      if (!controller.signal.aborted && !isAbortError(mentionError)) setError(errorMessage(mentionError));
+    } finally { if (mentionOpenRequest.current === controller) mentionOpenRequest.current = null; }
   };
 
   const formatTime = (value: string) => formatDateTime(value, i18n.resolvedLanguage);
@@ -422,9 +468,9 @@ export function Dashboard({ site, user, initialData, onDataChange, onUser, onPro
     <header className="topbar">
       <a className="brand-link" href={appPath("/")} aria-label={site.siteName}><SiteLogo siteName={site.siteName} /><span className="site-title">{site.siteName}</span></a>
       <div className="top-actions">
-        {user.role === "admin" && <><button {...actionTooltipProps} className="ghost" aria-label={t("metrics.title")} data-tooltip={t("metrics.title")} onClick={() => setMetricsOpen(true)}><Activity aria-hidden size={14} /><span className="top-action-label">{t("metrics.title")}</span></button><button {...actionTooltipProps} className={`ghost${adminOpen ? " top-return-action" : ""}`} aria-label={adminOpen ? t("users.back") : t("users.manage")} data-tooltip={adminOpen ? t("users.back") : t("users.manage")} onClick={() => { setAdminOpen((current) => !current); setAgentsOpen(false); setCitationLibraryOpen(false); }}>{adminOpen ? <ArrowLeft aria-hidden size={14} /> : <Users aria-hidden size={14} />}<span className="top-action-label">{adminOpen ? t("users.back") : t("users.manage")}</span></button></>}
-        <button {...actionTooltipProps} className={`ghost${citationLibraryOpen ? " top-return-action" : ""}`} aria-label={citationLibraryOpen ? t("users.back") : t("citationLibrary.title")} data-tooltip={citationLibraryOpen ? t("users.back") : t("citationLibrary.title")} onClick={() => { setAdminOpen(false); setAgentsOpen(false); setCitationLibraryOpen((current) => !current); }}>{citationLibraryOpen ? <ArrowLeft aria-hidden size={14} /> : <BookMarked aria-hidden size={14} />}<span className="top-action-label">{citationLibraryOpen ? t("users.back") : t("citationLibrary.title")}</span></button>
-        {(user.role === "admin" || agentAccess.visible) && <button {...actionTooltipProps} className={`ghost${agentsOpen ? " top-return-action" : ""}`} aria-label={t(agentsOpen ? "agents.back" : user.role === "admin" ? "agents.title" : "agents.tasks")} data-tooltip={t(agentsOpen ? "agents.back" : user.role === "admin" ? "agents.title" : "agents.tasks")} onClick={() => { setAgentsOpen((value) => !value); setAdminOpen(false); setCitationLibraryOpen(false); }}>{agentsOpen ? <ArrowLeft aria-hidden size={14} /> : <TerminalSquare aria-hidden size={14} />}<span className="top-action-label">{t(agentsOpen ? "agents.back" : user.role === "admin" ? "agents.title" : "agents.tasks")}</span>
+        {user.role === "admin" && <><button {...actionTooltipProps} className="ghost" aria-label={t("metrics.title")} data-tooltip={t("metrics.title")} onClick={() => setMetricsOpen(true)}><Activity aria-hidden size={14} /><span className="top-action-label">{t("metrics.title")}</span></button><button {...actionTooltipProps} className={`ghost${adminOpen ? " top-return-action" : ""}`} aria-label={adminOpen ? t("users.back") : t("users.manage")} data-tooltip={adminOpen ? t("users.back") : t("users.manage")} onClick={() => switchDashboardPage("users")}>{adminOpen ? <ArrowLeft aria-hidden size={14} /> : <Users aria-hidden size={14} />}<span className="top-action-label">{adminOpen ? t("users.back") : t("users.manage")}</span></button></>}
+        <button {...actionTooltipProps} className={`ghost${citationLibraryOpen ? " top-return-action" : ""}`} aria-label={citationLibraryOpen ? t("users.back") : t("citationLibrary.title")} data-tooltip={citationLibraryOpen ? t("users.back") : t("citationLibrary.title")} onClick={() => switchDashboardPage("citations")}>{citationLibraryOpen ? <ArrowLeft aria-hidden size={14} /> : <BookMarked aria-hidden size={14} />}<span className="top-action-label">{citationLibraryOpen ? t("users.back") : t("citationLibrary.title")}</span></button>
+        {(user.role === "admin" || agentAccess.visible) && <button {...actionTooltipProps} className={`ghost${agentsOpen ? " top-return-action" : ""}`} aria-label={t(agentsOpen ? "agents.back" : user.role === "admin" ? "agents.title" : "agents.tasks")} data-tooltip={t(agentsOpen ? "agents.back" : user.role === "admin" ? "agents.title" : "agents.tasks")} onClick={() => switchDashboardPage("agents")}>{agentsOpen ? <ArrowLeft aria-hidden size={14} /> : <TerminalSquare aria-hidden size={14} />}<span className="top-action-label">{t(agentsOpen ? "agents.back" : user.role === "admin" ? "agents.title" : "agents.tasks")}</span>
           {!agentsOpen && agentAccess.activeCount > 0 && <sup className="agent-active-count" aria-label={t("agents.activeCount", { count: agentAccess.activeCount })}>{agentAccess.activeCount}</sup>}
         </button>}
         <UserMenu user={user} onGitHub={() => setGitHubAccountOpen(true)} onSignOut={logout} onUserChange={onUser} onProjectCountsChange={onProjectCountsChange} />
@@ -528,7 +574,7 @@ export function Dashboard({ site, user, initialData, onDataChange, onUser, onPro
             formatCreatedDate={formatProjectCreatedDate}
             formatUpdatedTime={formatProjectUpdatedTime}
             formatExactTime={formatTime}
-            onOpenProject={() => { setProjectMenuId(null); onOpenProject(project.id); }}
+            onOpenProject={() => { setProjectMenuId(null); openProject(project.id); }}
             onOpenMention={() => void openUnreadMention(project)}
             onToggleMenu={() => setProjectMenuId((current) => current === project.id ? null : project.id)}
             onCloseMenu={() => setProjectMenuId((current) => current === project.id ? null : current)}
@@ -551,7 +597,7 @@ export function Dashboard({ site, user, initialData, onDataChange, onUser, onPro
             t={t}
             formatUpdatedTime={(value) => formatProjectUpdatedTime(value, { singleUnit: true })}
             formatExactTime={formatTime}
-            onOpenProject={() => { setProjectMenuId(null); onOpenProject(project.id); }}
+            onOpenProject={() => { setProjectMenuId(null); openProject(project.id); }}
             onOpenMention={() => void openUnreadMention(project)}
             onToggleMenu={() => setProjectMenuId((current) => current === project.id ? null : project.id)}
             onCloseMenu={() => setProjectMenuId((current) => current === project.id ? null : current)}
@@ -588,7 +634,7 @@ export function Dashboard({ site, user, initialData, onDataChange, onUser, onPro
       {resultsCurrent && pagination.totalPages > 1 && <nav className="project-pagination" aria-label={t("projects.pagination")}><button disabled={pagination.page <= 1} onClick={() => setPage((current) => Math.max(1, current - 1))} title={t("projects.previousPage")}><ChevronLeft size={15} />{t("projects.previousPage")}</button><span>{t("projects.pageOf", { page: pagination.page, totalPages: pagination.totalPages, count: pagination.total })}</span><button disabled={pagination.page >= pagination.totalPages} onClick={() => setPage((current) => Math.min(pagination.totalPages, current + 1))} title={t("projects.nextPage")}><ChevronRight size={15} />{t("projects.nextPage")}</button></nav>}
         </section>
       </div>
-      <NewProjectDialog open={createOpen} maxUploadSizeMB={site.maxUploadSizeMB} onOpenChange={setCreateOpen} onCreated={onOpenProject} />
+      <NewProjectDialog open={createOpen} maxUploadSizeMB={site.maxUploadSizeMB} onOpenChange={setCreateOpen} onCreated={openProject} />
       <Modal className={`management-dialog project-import-modal${importing ? " is-importing" : ""}`} open={importOpen} title={t("projects.upload")} description={t("projects.uploadDescription", { size: site.maxUploadSizeMB })} onOpenChange={(open) => { if (!open && importing) return; setImportOpen(open); if (!open) setImportError(""); }} footer={<><button disabled={importing} onClick={() => { setImportOpen(false); setImportError(""); }}>{t("common.cancel")}</button><button className="primary" disabled={!importFile || importing} aria-busy={importing} onClick={() => void importProject()}>{importing && <LoaderCircle className="spin" size={14} aria-hidden />}{importing ? t(importPhase === "processing" ? "projects.processing" : "projects.uploading") : t("projects.import")}</button></>}>
         {importing && <ProjectImportActivity />}
         <div className="form-stack" aria-busy={importing}>

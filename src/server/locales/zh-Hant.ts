@@ -144,7 +144,7 @@ export const zhHantMessages: Record<ServerErrorCode, string> = {
   TAG_NAME_EXISTS: "你已經有同名標籤。",
   TAG_NOT_FOUND: "所選標籤不存在。",
   UPLOAD_EMPTY: "沒有選擇要上傳的檔案。",
-  USERNAME_INVALID: "使用者名稱只能包含字母、數字、點、橫線或底線。",
+  USERNAME_INVALID: "使用者名稱只能包含英文字母、數字、點、連字號或底線，且不能以點結尾。",
   USER_NOT_FOUND: "使用者不存在或已被停用。",
   WORD_COUNT_FAILED: "TeXcount 無法統計這段原始碼。",
   WORD_COUNT_SOURCE_INVALID: "請選擇 LaTeX 原始碼後再統計。",

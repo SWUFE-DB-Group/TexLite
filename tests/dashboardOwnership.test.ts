@@ -7,6 +7,7 @@ import type { DashboardData, Project, ProjectOwnershipScope, SiteConfig, User } 
 import { scopedStorageKey } from "../src/client/basePath";
 import i18n from "../src/client/i18n";
 import { GlobalTooltip } from "../src/client/GlobalTooltip";
+import { deferred } from "./helpers/deferred";
 
 const apiMock = vi.hoisted(() => vi.fn());
 vi.mock("../src/client/api", async (original) => ({ ...await original<object>(), api: apiMock }));
@@ -453,5 +454,50 @@ describe("project ownership tabs", () => {
     expect(tab("shared").getAttribute("aria-selected")).toBe("true");
     expect(host.querySelector(".project-empty h2")?.textContent).toBe(i18n.t("projects.noShared"));
     expect(host.querySelector(".project-empty p")?.textContent).toBe(i18n.t("projects.emptyRestricted"));
+  });
+
+  it("refreshes personal badges when returning to the dashboard without reloading the project list", async () => {
+    projects = [makeProject(true, 1)];
+    await render();
+    expect(host.querySelector(".project-mentions-badge")).toBeNull();
+    const listRequests = projectCalls().length;
+    apiMock.mockResolvedValueOnce({ counts: { [projects[0].id]: 2 } });
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(apiMock.mock.calls.filter(([url]) => String(url).startsWith("/api/projects/mention-counts?")).map(([url]) => url))
+      .toEqual([`/api/projects/mention-counts?ids=${projects[0].id}`]);
+    expect(host.querySelector(".project-mentions-badge")?.textContent).toBe("2");
+    expect(projectCalls()).toHaveLength(listRequests);
+  });
+
+  it("does not navigate for a stale notification request after opening another project", async () => {
+    projects = [{ ...makeProject(true, 1), unreadMentionCount: 1 }, makeProject(true, 2)];
+    await render();
+    const pending = deferred<{ mentions: Array<{ id: string }> }>();
+    apiMock.mockReturnValueOnce(pending.promise);
+    await click(".project-mentions-badge");
+    const signal = apiMock.mock.calls.at(-1)?.[1]?.signal as AbortSignal;
+    const title = [...host.querySelectorAll(".project-card-title")].find((item) => item.textContent === projects[1].name)!;
+    await act(async () => title.closest("button")!.click());
+    expect(signal.aborted).toBe(true);
+    await act(async () => pending.resolve({ mentions: [{ id: "older-intent" }] }));
+    expect(onOpenProject.mock.calls).toEqual([[projects[1].id]]);
+  });
+
+  it("cancels a notification jump when switching from projects to the library", async () => {
+    projects = [{ ...makeProject(true, 1), unreadMentionCount: 1 }];
+    await render();
+    const pending = deferred<{ mentions: Array<{ id: string }> }>();
+    apiMock.mockReturnValueOnce(pending.promise);
+    await click(".project-mentions-badge");
+    const signal = apiMock.mock.calls.at(-1)?.[1]?.signal as AbortSignal;
+    const library = [...host.querySelectorAll("button")].find((button) => button.getAttribute("aria-label") === i18n.t("citationLibrary.title"))!;
+    await act(async () => library.click());
+    expect(host.querySelector(".project-mentions-badge")).toBeNull();
+    expect(signal.aborted).toBe(true);
+    await act(async () => pending.resolve({ mentions: [{ id: "older-intent" }] }));
+    expect(onOpenProject).not.toHaveBeenCalled();
   });
 });

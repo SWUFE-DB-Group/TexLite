@@ -2833,16 +2833,16 @@ Second version.
     const listed = await app.inject({ method: "GET", url: "/api/projects", headers: { cookie: readerCookie } });
     expect(listed.json().projects.find((entry: { id: string }) => entry.id === project.id)).toMatchObject({ unreadMentionCount: 1 });
 
-    const marked = await app.inject({ method: "POST", url: `/api/projects/${project.id}/mentions/${mentionId}/read`, headers: { cookie: readerCookie } });
-    expect(marked.json()).toMatchObject({ ok: true, changed: true });
-    const afterMarked = await app.inject({ method: "GET", url: "/api/projects", headers: { cookie: readerCookie } });
-    expect(afterMarked.json().projects.find((entry: { id: string }) => entry.id === project.id)).toMatchObject({ unreadMentionCount: 0 });
+    const countsUrl = `/api/projects/mention-counts?ids=${project.id}`;
+    expect((await app.inject({ url: countsUrl, headers: { cookie: readerCookie } })).json()).toEqual({ counts: { [project.id]: 1 } });
+    expect((await app.inject({ url: countsUrl, headers: { cookie } })).json()).toEqual({ counts: {} });
 
     const removeMention = await app.inject({
       method: "PATCH", url: `/api/projects/${project.id}/comments/${commentId}`, headers: { cookie },
       payload: { content: "Please check this without a direct notification.", expectedContent: "Could you check this, @mention-reader?" }
     });
     expect(removeMention.statusCode).toBe(200);
+    expect((await app.inject({ url: countsUrl, headers: { cookie: readerCookie } })).json()).toEqual({ counts: {} });
     const resolveMention = await app.inject({
       method: "PATCH", url: `/api/projects/${project.id}/comments/${commentId}`, headers: { cookie },
       payload: { content: "Please check this, @mention-reader.", expectedContent: "Please check this without a direct notification." }
@@ -2850,21 +2850,79 @@ Second version.
     expect(resolveMention.statusCode).toBe(200);
     const newlyUnread = await app.inject({ method: "GET", url: `/api/projects/${project.id}/mentions?unread=1`, headers: { cookie: readerCookie } });
     expect(newlyUnread.json().mentions).toHaveLength(1);
+    expect(newlyUnread.json().mentions[0].id).not.toBe(mentionId);
+    const staleRead = await app.inject({ method: "POST", url: `/api/projects/${project.id}/mentions/${mentionId}/read`, headers: { cookie: readerCookie } });
+    expect(staleRead.json().code).toBe("MENTION_NOT_FOUND");
+    expect((await app.inject({ url: countsUrl, headers: { cookie: readerCookie } })).json()).toEqual({ counts: { [project.id]: 1 } });
     await app.inject({ method: "PATCH", url: `/api/projects/${project.id}/comments/${commentId}`, headers: { cookie }, payload: { resolved: true } });
     const resolvedUnread = await app.inject({ method: "GET", url: `/api/projects/${project.id}/mentions?unread=1`, headers: { cookie: readerCookie } });
     expect(resolvedUnread.json().mentions).toEqual([]);
 
     // A fresh reply after resolving a thread is actionable again; resolving
     // only clears notifications which existed at the time of resolution.
-    const reply = await app.inject({
-      method: "POST", url: `/api/projects/${project.id}/comments/${commentId}/replies`, headers: { cookie },
-      payload: { content: "One more detail for @mention-reader." }
-    });
+    const replyUrl = `/api/projects/${project.id}/comments/${commentId}/replies`;
+    const content = "One more detail for @mention-reader.";
+    const sendReply = (submissionId: string) => app.inject({ method: "POST", url: replyUrl, headers: { cookie }, payload: { content, submissionId } });
+    const submissionId = randomUUID();
+    const reply = await sendReply(submissionId);
     expect(reply.statusCode).toBe(201);
+    const replay = await sendReply(submissionId);
+    expect(replay.statusCode).toBe(200);
+    expect(replay.json().reply.id).toBe(reply.json().reply.id);
     const replyUnread = await app.inject({ method: "GET", url: `/api/projects/${project.id}/mentions?unread=1`, headers: { cookie: readerCookie } });
     expect(replyUnread.json().mentions).toMatchObject([{ commentId, replyId: reply.json().reply.id }]);
     const markAll = await app.inject({ method: "POST", url: `/api/projects/${project.id}/mentions/read-all`, headers: { cookie: readerCookie } });
     expect(markAll.json()).toMatchObject({ ok: true, changed: 1 });
+
+    const another = await sendReply(randomUUID());
+    expect(another.statusCode).toBe(201);
+    expect(another.json().reply.id).not.toBe(reply.json().reply.id);
+    expect((await app.inject({ url: countsUrl, headers: { cookie: readerCookie } })).json()).toEqual({ counts: { [project.id]: 1 } });
+    const anotherUrl = `${replyUrl}/${another.json().reply.id}`;
+    const edited = await app.inject({ method: "PATCH", url: anotherUrl, headers: { cookie }, payload: { content: "No longer a direct request", expectedContent: content } });
+    expect(edited.statusCode).toBe(200);
+    expect((await app.inject({ url: countsUrl, headers: { cookie: readerCookie } })).json()).toEqual({ counts: {} });
+
+    expect((await app.inject({ method: "DELETE", url: `${replyUrl}/${reply.json().reply.id}`, headers: { cookie } })).statusCode).toBe(200);
+    expect((await sendReply(submissionId)).json().code).toBe("REPLY_NOT_FOUND");
+
+    await sendReply(randomUUID());
+    expect((await app.inject({ url: countsUrl, headers: { cookie: readerCookie } })).json()).toEqual({ counts: { [project.id]: 1 } });
+    expect((await app.inject({ method: "DELETE", url: `/api/projects/${project.id}/members/${readerId}`, headers: { cookie } })).statusCode).toBe(200);
+    expect((await app.inject({ url: countsUrl, headers: { cookie: readerCookie } })).json()).toEqual({ counts: {} });
+  });
+
+  it("requires ASCII for new usernames and routes legacy mentions like login", async () => {
+    for (const username of ["Änne", "用户", "alice+bob", "alice bob", "period-reader."]) {
+      const result = await app.inject({ method: "POST", url: "/api/admin/users", headers: { cookie }, payload: { username, password: "reader-password" } });
+      expect(result.statusCode).toBe(400);
+      expect(result.json().code).toBe("USERNAME_INVALID");
+    }
+    const created = await app.inject({ method: "POST", url: "/api/admin/users", headers: { cookie },
+      payload: { username: "ascii_reader-1.lab", displayName: "中文显示名", password: "reader-password" } });
+    expect(created.statusCode).toBe(201);
+    const project = (await app.inject({ method: "POST", url: "/api/projects", headers: { cookie }, payload: { name: "Legacy username mentions" } })).json().project;
+    const endpoint = `/api/projects/${project.id}`;
+    const passwordHash = await hashPassword("reader-password");
+    const legacyCookies: string[] = [];
+    for (const [username, displayName] of [["Änne", "A First"], ["änne", "Z Second"], ["period-reader", "Plain"], ["period-reader.", "Legacy dotted"]]) {
+      const id = randomUUID();
+      db.prepare("INSERT INTO users (id, username, display_name, password_hash, role, created_at) VALUES (?, ?, ?, ?, 'user', ?)")
+        .run(id, username, displayName, passwordHash, new Date().toISOString());
+      const login = await loginEstablishedUser(app, { method: "POST", url: "/api/auth/login", payload: { username, password: "reader-password" } });
+      expect(login.statusCode).toBe(200);
+      legacyCookies.push(sessionCookie(login.headers));
+      expect((await app.inject({ method: "PUT", url: `${endpoint}/members/${id}`, headers: { cookie }, payload: { permission: "read" } })).statusCode).toBe(200);
+    }
+    const post = (content: string) => app.inject({ method: "POST", url: `${endpoint}/comments`, headers: { cookie },
+      payload: { path: "main.tex", startOffset: 0, endOffset: 0, content } });
+    const read = async () => Promise.all(legacyCookies.map(async (cookie) =>
+      (await app.inject({ url: `${endpoint}/mentions?unread=1`, headers: { cookie } })).json().mentions.length));
+    expect((await post("@ÄNNE please check")).statusCode).toBe(201);
+    expect((await post("Please ask @period-reader.")).statusCode).toBe(201);
+    expect(await read()).toEqual([1, 0, 1, 0]);
+    expect((await post("Please ask @{period-reader.}.")).statusCode).toBe(201);
+    expect(await read()).toEqual([1, 0, 1, 1]);
   });
 
   it("lists a readable project-wide comment review with source paths and replies", async () => {

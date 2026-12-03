@@ -721,7 +721,10 @@ All comment/reply writes return a shared typed acknowledgement with the actual
 persisted object or deleted id and project totals. One cache updater applies
 these changes to all relevant loaded lists, without creating partial lists or
 overwriting live source anchors, reading-order ranks or unrelated replies.
-Reply upserts are idempotent by reply id. Acknowledged writes complete locally
+Reply upserts are idempotent by reply ID. A client-generated submission ID is
+kept with the last submitted text through a retry, even if the draft was edited
+and then returned to that text. The server records it with the
+reply and its notifications in one transaction. Acknowledged writes complete locally
 before background reconciliation: a failed GET must not make a successful reply
 invisible or invite a duplicate submission. Mutation requests are not retried
 automatically. Delete failures remain in their confirmation dialogs.
@@ -732,6 +735,13 @@ Temporary refresh errors retain
 these confirmed states and cached unread notifications, rather than implying
 that discussions or notifications disappeared. Resolving removes the existing
 thread mentions locally; reopening does not restore notifications already read.
+Removing an ordinary `@` in an edit withdraws its notification without
+withdrawing a separate review request. A newly sent notification gets a fresh
+ID, so an old tab cannot mark the new one read by replaying the older ID.
+The upgrade removes outdated ordinary unread mentions once; it leaves read
+history and review requests alone. The picker, renderer, and notification
+parser share token boundaries: a trailing period is punctuation unless a
+legacy username is explicitly delimited with `@{…}`.
 Transient reads retry at most twice with bounded backoff; access rejections are
 not retried and rejected resources are not displayed. Final read errors expose
 the existing retry action, including errors that affect only unread mentions.
@@ -745,6 +755,8 @@ revisions over Yjs and automatically reload comments and personal unread mention
 session for the same account updates too; the signal contains no personal
 notification data. Repeated mark-read clicks share the pending request and
 dashboard counts use the server's actual changed count, not the number of clicks.
+The dashboard also refreshes its visible projects' personal unread counts on
+focus and at a low rate while visible, independently of the project previews.
 Current scope/status/participant filters and the resolved display
 window still apply. Disconnected clients need to reconnect; failed comment reads
 expose the existing retry action instead of requiring a page reload.

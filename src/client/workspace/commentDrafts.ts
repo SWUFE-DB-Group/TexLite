@@ -1,4 +1,5 @@
 import { errorMessage } from "../errors";
+import { clientUuid } from "../uuid";
 import type { SuggestionDraft } from "../../shared/comments";
 
 export interface SourceSelection {
@@ -21,6 +22,7 @@ export interface CommentFormDraft {
   readonly open: boolean;
   readonly pending: boolean;
   readonly error: string;
+  readonly submission?: { id: string; text: string };
 }
 
 export type CommentDraftKey = "reply" | "edit-comment" | `edit-reply:${string}`;
@@ -80,21 +82,25 @@ export class CommentDraftStore {
     this.publish(id, drafts);
   }
 
-  async submit(id: string, key: CommentDraftKey, action: (content: string, expectedContent: string) => Promise<boolean>, failureMessage: string): Promise<boolean> {
+  async submit(id: string, key: CommentDraftKey, action: (content: string, expectedContent: string, submissionId?: string) => Promise<boolean>, failureMessage: string): Promise<boolean> {
     const draft = this.getThread(id)[key];
     if (!draft || !draft.content.trim() || this.isPending(id)) return false;
-    const pending = { ...draft, pending: true, error: "" };
+    const text = draft.content.trim();
+    // Input can change and then be undone. Identify the attempt by what was
+    // actually submitted, not by intermediate edits to the draft.
+    const submission = key === "reply" ? (draft.submission?.text === text ? draft.submission : { id: clientUuid(), text }) : undefined;
+    const pending = { ...draft, ...(submission && { submission }), pending: true, error: "" };
     this.publish(id, { ...this.getThread(id), [key]: pending });
     let failure = failureMessage;
     try {
-      if (await action(draft.content, draft.originalContent)) {
+      if (await (submission ? action(draft.content, draft.originalContent, submission.id) : action(draft.content, draft.originalContent))) {
         // A deleted/replaced draft must not be resurrected by a late request.
         if (this.getThread(id)[key] === pending) this.discard(id, key);
         return true;
       }
     } catch (error) { failure = errorMessage(error); }
     if (this.getThread(id)[key] === pending) {
-      this.publish(id, { ...this.getThread(id), [key]: { ...draft, pending: false, error: failure } });
+      this.publish(id, { ...this.getThread(id), [key]: { ...pending, pending: false, error: failure } });
     }
     return false;
   }

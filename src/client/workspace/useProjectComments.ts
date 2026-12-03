@@ -214,10 +214,10 @@ export function useProjectComments({
     } catch (error) { if (lifecycle.active) onErrorRef.current(errorMessage(error)); }
   };
 
-  const replyToComment = async (comment: Comment, content: string): Promise<boolean> => {
+  const replyToComment = async (comment: Comment, content: string, submissionId?: string): Promise<boolean> => {
     // The inline composer owns request errors and retains its input for retry.
     await write(`/${comment.id}/replies`, {
-      method: "POST", body: JSON.stringify({ content })
+      method: "POST", body: JSON.stringify({ content, submissionId })
     });
     return true;
   };

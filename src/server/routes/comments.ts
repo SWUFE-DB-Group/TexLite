@@ -22,7 +22,8 @@ import {
   markAllCommentMentionsRead,
   markCommentMentionRead,
   markCommentMentionsResolved,
-  mentionableUsersForProject
+  mentionableUsersForProject,
+  unreadMentionCountsForProjects
 } from "../commentMentions.js";
 import { commentsForFile, commentsForProject, commentsSummaryForProject, now, repliesForComment, text } from "./projectShared.js";
 import type { CommentMutationResult } from "../../shared/comments.js";
@@ -46,6 +47,16 @@ function shouldWriteDiscussionText(current: string, content: string, expectedCon
 export function registerCommentRoutes(app: FastifyInstance, context: CommentRouteContext): void {
   const { config, db, collaboration, projectMutations } = context;
   registerSuggestionRoutes(app, context);
+
+  app.get("/api/projects/mention-counts", async (request, reply) => {
+    const user = requireUser(request, reply, db);
+    if (!user) return;
+    const { ids } = request.query as { ids?: unknown };
+    if (typeof ids !== "string" || !ids || ids.length > 6_500) return apiError(reply, 400, "REQUEST_INVALID");
+    const projectIds = [...new Set(ids.split(","))];
+    if (projectIds.length > 100 || projectIds.some((id) => !id || id.length > 64 || /[^A-Za-z0-9-]/.test(id))) return apiError(reply, 400, "REQUEST_INVALID");
+    return { counts: Object.fromEntries(unreadMentionCountsForProjects(db, projectIds, user.id)) };
+  });
 
   app.get("/api/projects/:id/mention-candidates", async (request, reply) => {
     const user = requireUser(request, reply, db);
@@ -193,14 +204,29 @@ export function registerCommentRoutes(app: FastifyInstance, context: CommentRout
     if (!parent) {
       return apiError(reply, 404, "COMMENT_NOT_FOUND");
     }
-    const body = request.body as { content?: unknown };
+    const body = (request.body ?? {}) as { content?: unknown; submissionId?: unknown };
+    const submissionId = body.submissionId;
+    if (submissionId !== undefined && (typeof submissionId !== "string" || submissionId.length !== 36
+      || !/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/.test(submissionId))) {
+      return apiError(reply, 400, "REQUEST_INVALID");
+    }
+    const content = text(body.content, 5000);
+    const receipt = submissionId ? db.prepare<[string, string, string], { reply_id: string }>(`SELECT reply_id FROM comment_reply_submissions
+      WHERE comment_id = ? AND author_id = ? AND submission_id = ?`).get(commentId, user.id, submissionId) : undefined;
+    if (receipt) {
+      const posted = repliesForComment(db, commentId).find((item) => item.id === receipt.reply_id);
+      if (!posted) return apiError(reply, 404, "REPLY_NOT_FOUND");
+      const result: CommentMutationResult = { change: { kind: "reply-saved", commentId, filePath: parent.file_path, reply: posted }, summary: commentsSummaryForProject(db, id) };
+      return { reply: posted, ...result };
+    }
     const createdAt = now();
     const replyId = randomUUID();
-    const content = text(body.content, 5000);
     db.transaction(() => {
       db.prepare(`INSERT INTO comment_replies (id, comment_id, author_id, content, created_at, updated_at)
         VALUES (?, ?, ?, ?, ?, ?)`)
         .run(replyId, commentId, user.id, content, createdAt, createdAt);
+      if (submissionId) db.prepare(`INSERT INTO comment_reply_submissions (comment_id, author_id, submission_id, reply_id)
+        VALUES (?, ?, ?, ?)`).run(commentId, user.id, submissionId, replyId);
       createCommentMentions(db, {
         projectId: id, commentId, replyId, authorId: user.id, content, createdAt
       });

@@ -196,6 +196,10 @@ describe("comment suggestion workflow", () => {
     const mentions = (await request("owner", "GET", "/api/projects/:project/mentions?unread=1")).json().mentions;
     expect(mentions).toHaveLength(1); expect(mentions[0].kind).toBe("review");
     expect((await request("writer", "GET", "/api/projects/:project/mentions?unread=1")).json().mentions).toEqual([]);
+    expect((await request("reader", "PATCH", `/api/projects/:project/comments/${response.json().comment.id}`,
+      { content: "Please review", expectedContent: "@owner please review" })).statusCode).toBe(200);
+    expect((await request("owner", "GET", "/api/projects/:project/mentions?unread=1")).json().mentions)
+      .toMatchObject([{ kind: "review", id: mentions[0].id }]);
   });
 
   it("keeps pending review mentions distinct but turns later explicit mentions into ordinary notifications", async () => {
@@ -278,11 +282,13 @@ describe("comment suggestion workflow", () => {
     expect(edited.json().change.suggestion).toMatchObject({ originalText: "prove", replacementText: "indicate @writer", reviewerId: "owner", status: "pending" });
     expect(source()).toBe(initial);
     expect((await comments())[0]).toMatchObject({ content: "修改意见", replies: [{ content: "Please use indicate." }], suggestion: { replacementText: "indicate @writer" } });
-    expect(await unread()).toMatchObject([{ id: notice.id, kind: "review", readAt: null }]);
-    expect(await unread()).toHaveLength(1);
+    const renewed = await unread();
+    expect(renewed).toMatchObject([{ kind: "review", readAt: null }]);
+    expect(renewed[0].id).not.toBe(notice.id);
+    expect((await request("owner", "POST", `/api/projects/:project/mentions/${notice.id}/read`)).statusCode).toBe(404);
     expect((await request("writer", "GET", "/api/projects/:project/mentions?unread=1")).json().mentions).toEqual([]);
     // Lost-response retries acknowledge the save, without re-notifying a review already read.
-    await request("owner", "POST", `/api/projects/:project/mentions/${notice.id}/read`);
+    await request("owner", "POST", `/api/projects/:project/mentions/${renewed[0].id}/read`);
     expect((await revise(comment, "indicate @writer")).statusCode).toBe(200);
     expect(await unread()).toEqual([]);
     expect(db.prepare("SELECT COUNT(*) AS count FROM project_edit_segments WHERE project_id = ?").get(projectId)).toEqual({ count: 0 });

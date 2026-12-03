@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { api } from "../api";
+import { api, ApiError } from "../api";
 import { errorMessage } from "../errors";
 import type { CommentMention } from "../types";
 import { accessRejected, discussionKeys, EMPTY_MENTIONS } from "./discussionCache";
@@ -47,7 +47,10 @@ export function useProjectMentions(projectId: string, revision: string, onError:
         void client.invalidateQueries({ queryKey: key });
         return true;
       } catch (error) {
-        if (lifecycle.active) callbacks.current.onError(errorMessage(error));
+        if (lifecycle.active) {
+          if (error instanceof ApiError && error.code === "MENTION_NOT_FOUND") void refresh();
+          else callbacks.current.onError(errorMessage(error));
+        }
         return false;
       } finally { lifecycle.pending.delete(operationKey); }
     })();

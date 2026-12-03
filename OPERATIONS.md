@@ -295,6 +295,11 @@ TEXLITE_INIT_PASSWORD='use-a-password-of-at-least-8-characters' \
 npm run init
 ~~~
 
+New usernames can contain only ASCII letters and digits, periods, underscores,
+and hyphens, and cannot end in a period. Display names can still use Unicode.
+Existing usernames can still sign in; the mention picker inserts an explicit
+`@{name.}` for existing usernames that end in a period.
+
 Avoid putting a password into shell history on a shared host.
 
 ## Command reference

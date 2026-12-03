@@ -63,7 +63,7 @@ describe("workspace comment drafts", () => {
     store.change("thread", key, "Cannot overwrite pending input");
     store.open("thread", "reply", "Another action");
     expect(store.getThread("thread")).toBe(pendingSnapshot);
-    expect(action).toHaveBeenCalledExactlyOnceWith("Draft text", "Draft text");
+    expect(action).toHaveBeenCalledExactlyOnceWith("Draft text", "Draft text", ...(key === "reply" ? [expect.any(String)] : []));
     finish(true);
     expect(await first).toBe(true);
     expect(store.getThread("thread")[key]).toBeUndefined();
@@ -115,6 +115,24 @@ describe("workspace comment drafts", () => {
     store.open("thread", "reply", " \n ");
     expect(await store.submit("thread", "reply", action, "Failed")).toBe(false);
     expect(action).not.toHaveBeenCalled();
+  });
+
+  it("reuses a reply submission ID after a lost response and undo, but not for different submitted text", async () => {
+    const store = new CommentDraftStore();
+    const ids: Array<string | undefined> = [];
+    const action = async (_content: string, _before: string, submissionId?: string) => {
+      ids.push(submissionId);
+      throw new Error("Response lost");
+    };
+    store.open("thread", "reply", "Check @reader");
+    await store.submit("thread", "reply", action, "Failed");
+    store.change("thread", "reply", "A temporary edit");
+    store.change("thread", "reply", "Check @reader");
+    await store.submit("thread", "reply", action, "Failed");
+    store.change("thread", "reply", "A different message for @reader");
+    await store.submit("thread", "reply", action, "Failed");
+    expect(ids).toEqual([expect.any(String), ids[0], expect.any(String)]);
+    expect(ids[2]).not.toBe(ids[0]);
   });
 
   it("keeps new-comment text with its original file, selection and source hash", () => {

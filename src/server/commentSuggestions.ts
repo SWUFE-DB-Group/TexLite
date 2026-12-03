@@ -33,7 +33,7 @@ export function suggestionReviewers(db: DatabaseConnection, projectId: string, a
 export function requestSuggestionReview(db: DatabaseConnection, projectId: string, commentId: string, reviewerId: string, authorId: string, at: string): void {
   if (reviewerId === authorId) return;
   db.prepare(`INSERT INTO comment_mentions (id, project_id, comment_id, mentioned_user_id, mentioned_by_user_id, created_at, kind)
-    VALUES (?, ?, ?, ?, ?, ?, 'review') ON CONFLICT DO UPDATE SET kind = 'review', read_at = NULL,
+    VALUES (?, ?, ?, ?, ?, ?, 'review') ON CONFLICT DO UPDATE SET id = excluded.id, kind = 'review', read_at = NULL,
     read_reason = NULL, created_at = excluded.created_at, mentioned_by_user_id = excluded.mentioned_by_user_id`)
     .run(randomUUID(), projectId, commentId, reviewerId, authorId, at);
 }

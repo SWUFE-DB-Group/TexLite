@@ -161,9 +161,10 @@ describe("comment participant highlighting", () => {
 
   it("preserves deleted-user fallback and explicit mentions in comment content", () => {
     const html = render({ comment: { ...thread, authorId: null, authorUsername: null, authorDisplayName: null,
-      content: "Please ask @reader about this." } });
+      content: "Please ask @reader. Then ask @{old.reader.}." } });
     expect(html).toContain(`>${i18n.t("editor.deletedUser")}</strong>`);
-    expect(html).toContain('<span class="comment-inline-mention">@reader</span>');
+    expect(html).toContain('<span class="comment-inline-mention">@reader</span>.');
+    expect(html).toContain('<span class="comment-inline-mention">@{old.reader.}</span>.');
   });
 
   it("puts author actions in their own menus without hiding reply and resolution actions", () => {

@@ -14,13 +14,75 @@ function migrationConfig(root: string, databasePath: string): Config {
 }
 
 describe("database migrations", () => {
+  it("adds reply submission receipts without rewriting existing replies and keeps receipts on reopen", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "texlite-reply-receipt-migration-"));
+    const config = migrationConfig(root, path.join(root, "texlite.db"));
+    let database = openDatabase(config);
+    try {
+      database.exec(`DROP TABLE comment_reply_submissions;
+        DELETE FROM texlite_schema_migrations WHERE version >= 33;
+        INSERT INTO users (id, username, display_name, password_hash, role, created_at) VALUES ('owner', 'owner', 'Owner', 'hash', 'user', '2026-11-03');
+        INSERT INTO projects (id, owner_id, name, main_file, engine, created_at, updated_at) VALUES ('p', 'owner', 'Paper', 'main.tex', 'pdflatex', '2026-11-03', '2026-11-03');
+        INSERT INTO comments (id, project_id, author_id, file_path, start_line, end_line, content, created_at, updated_at)
+          VALUES ('c', 'p', 'owner', 'main.tex', 1, 1, 'Question', '2026-11-03', '2026-11-03');
+        INSERT INTO comment_replies (id, comment_id, author_id, content, created_at, updated_at)
+          VALUES ('r', 'c', 'owner', 'Existing reply', '2026-11-03', '2026-11-03');`);
+      database.close(); database = openDatabase(config);
+      expect(database.prepare("SELECT content FROM comment_replies WHERE id = 'r'").pluck().get()).toBe("Existing reply");
+      expect(database.prepare("SELECT * FROM comment_reply_submissions").all()).toEqual([]);
+      database.exec("INSERT INTO comment_reply_submissions VALUES ('c', 'owner', 'attempt', 'r'); DELETE FROM comment_replies WHERE id = 'r';");
+      database.close(); database = openDatabase(config);
+      const receipts = () => database.prepare("SELECT reply_id FROM comment_reply_submissions").all();
+      expect(receipts()).toEqual([{ reply_id: "r" }]);
+      database.exec("DELETE FROM comments WHERE id = 'c'");
+      expect(receipts()).toEqual([]);
+    } finally { database.close(); fs.rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it("cleans obsolete ordinary unread mentions on upgrade without deleting valid or review notices", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "texlite-mentions-migration-"));
+    const config = migrationConfig(root, path.join(root, "texlite.db"));
+    let database = openDatabase(config);
+    try {
+      database.exec(`DELETE FROM texlite_schema_migrations WHERE version = 34;
+        INSERT INTO users (id, username, display_name, password_hash, role, created_at) VALUES
+          ('owner', 'owner', 'Owner', 'hash', 'user', '2026-11-03'), ('reader', 'reader', 'Reader', 'hash', 'user', '2026-11-03');
+        INSERT INTO projects (id, owner_id, name, main_file, engine, created_at, updated_at)
+          VALUES ('p', 'owner', 'Paper', 'main.tex', 'pdflatex', '2026-11-03', '2026-11-03');
+        INSERT INTO comments (id, project_id, author_id, file_path, start_line, end_line, content, created_at, updated_at) VALUES
+          ('valid', 'p', 'owner', 'main.tex', 1, 1, 'Still tagging @Reader.', '2026-11-03', '2026-11-03'),
+          ('review', 'p', 'owner', 'main.tex', 1, 1, 'Please review', '2026-11-03', '2026-11-03'),
+          ('history', 'p', 'owner', 'main.tex', 1, 1, 'Already read', '2026-11-03', '2026-11-03');
+        INSERT INTO comment_replies (id, comment_id, author_id, content, created_at, updated_at)
+          VALUES ('r', 'valid', 'owner', 'No current mention; reader@example.test', '2026-11-03', '2026-11-03');
+        WITH RECURSIVE sequence(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM sequence WHERE n < 260)
+        INSERT INTO comments (id, project_id, author_id, file_path, start_line, end_line, content, created_at, updated_at)
+          SELECT 'old-' || n, 'p', 'owner', 'main.tex', 1, 1, 'Edited away', '2026-11-03', '2026-11-03' FROM sequence;
+        INSERT INTO comment_mentions (id, project_id, comment_id, reply_id, mentioned_user_id, kind, read_at, created_at) VALUES
+          ('valid', 'p', 'valid', NULL, 'reader', 'mention', NULL, '2026-11-03'),
+          ('reply', 'p', 'valid', 'r', 'reader', 'mention', NULL, '2026-11-03'),
+          ('review', 'p', 'review', NULL, 'reader', 'review', NULL, '2026-11-03'),
+          ('history', 'p', 'history', NULL, 'reader', 'mention', '2026-11-04', '2026-11-03');
+        INSERT INTO comment_mentions (id, project_id, comment_id, mentioned_user_id, kind, created_at)
+          SELECT id, 'p', id, 'reader', 'mention', '2026-11-03' FROM comments WHERE id GLOB 'old-*';`);
+      database.close(); database = openDatabase(config);
+      const notices = () => database.prepare("SELECT id FROM comment_mentions ORDER BY id").pluck().all();
+      expect(notices()).toEqual(["history", "review", "valid"]);
+      expect(database.prepare("SELECT COUNT(*) FROM comments").pluck().get()).toBe(263);
+      const applied = database.prepare("SELECT * FROM texlite_schema_migrations WHERE version = 34").get();
+      database.close(); database = openDatabase(config);
+      expect(notices()).toEqual(["history", "review", "valid"]);
+      expect(database.prepare("SELECT * FROM texlite_schema_migrations WHERE version = 34").get()).toEqual(applied);
+    } finally { database.close(); fs.rmSync(root, { recursive: true, force: true }); }
+  });
+
   it("keeps existing agent reviews eligible on upgrade and preserves retirement across reopening", () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "texlite-retired-review-migration-"));
     const config = migrationConfig(root, path.join(root, "texlite.db"));
     let database = openDatabase(config);
     try {
       database.exec(`ALTER TABLE project_edit_segments DROP COLUMN agent_review_retired;
-        DELETE FROM texlite_schema_migrations WHERE version = 32;
+        DELETE FROM texlite_schema_migrations WHERE version >= 32;
         INSERT INTO users (id, username, display_name, password_hash, role, created_at) VALUES ('owner', 'owner', 'Owner', 'hash', 'user', '2026-11-03');
         INSERT INTO projects (id, owner_id, name, main_file, engine, created_at, updated_at) VALUES ('p', 'owner', 'Paper', 'main.tex', 'pdflatex', '2026-11-03', '2026-11-03');
         INSERT INTO project_edit_segments (id, project_id, file_path, author_id, kind, has_agent, before_hash, after_hash, steps_json, created_at, updated_at)
@@ -379,7 +441,7 @@ describe("database migrations", () => {
           ('a', 'author', 'Author', 'hash', 'admin', '2026-11-01'), ('r', 'reviewer', 'Reviewer', 'hash', 'user', '2026-11-01');
         INSERT INTO projects (id, owner_id, name, created_at, updated_at) VALUES ('p', 'a', 'Paper', '2026-11-01', '2026-11-01');
         INSERT INTO comments (id, project_id, file_path, author_id, content, reviewer_id, created_at, updated_at) VALUES
-          ('edit', 'p', 'main.tex', 'a', 'Edit note', 'r', '2026-11-01', '2026-11-01'), ('plain', 'p', 'main.tex', 'a', 'Plain note', 'r', '2026-11-01', '2026-11-01');
+          ('edit', 'p', 'main.tex', 'a', 'Edit note', 'r', '2026-11-01', '2026-11-01'), ('plain', 'p', 'main.tex', 'r', 'Plain note for @author.', 'r', '2026-11-01', '2026-11-01');
         INSERT INTO comment_suggestions (comment_id, original_text, replacement_text, decided_by, decided_at, apply_update, apply_range)
           VALUES ('edit', 'old', 'new', 'r', '2026-11-01T12:00:00Z', X'0000', '[]');
         INSERT INTO comment_mentions (id, project_id, comment_id, mentioned_user_id, created_at, read_at, read_reason, kind) VALUES
@@ -389,7 +451,7 @@ describe("database migrations", () => {
       database.close(); database = openDatabase(config);
       expect(database.prepare("PRAGMA table_info(comments)").all()).not.toEqual(expect.arrayContaining([expect.objectContaining({ name: "reviewer_id" })]));
       expect(database.prepare("SELECT id, content FROM comments ORDER BY id").all()).toEqual([
-        { id: "edit", content: "Edit note" }, { id: "plain", content: "Plain note" }
+        { id: "edit", content: "Edit note" }, { id: "plain", content: "Plain note for @author." }
       ]);
       expect(database.prepare("SELECT * FROM comment_suggestions").get()).toMatchObject({ reviewer_id: "r", original_text: "old", replacement_text: "new", status: "pending",
         decided_by: "r", decided_at: "2026-11-01T12:00:00Z", apply_update: Buffer.from([0, 0]), apply_range: "[]" });
@@ -659,7 +721,9 @@ describe("database migrations", () => {
           { version: 29, name: "track_agent_recovery_snapshot" },
           { version: 30, name: "track_github_repository_creation" },
           { version: 31, name: "add_user_project_count_preference" },
-          { version: 32, name: "retire_agent_review_for_removed_source" }
+          { version: 32, name: "retire_agent_review_for_removed_source" },
+          { version: 33, name: "remember_comment_reply_submissions" },
+          { version: 34, name: "remove_stale_unread_comment_mentions" }
         ]);
 
       // The old untracked migration copied this tag at every startup. Once
@@ -707,7 +771,9 @@ describe("database migrations", () => {
           { version: 29, name: "track_agent_recovery_snapshot" },
           { version: 30, name: "track_github_repository_creation" },
           { version: 31, name: "add_user_project_count_preference" },
-          { version: 32, name: "retire_agent_review_for_removed_source" }
+          { version: 32, name: "retire_agent_review_for_removed_source" },
+          { version: 33, name: "remember_comment_reply_submissions" },
+          { version: 34, name: "remove_stale_unread_comment_mentions" }
         ]);
 
       migrated.prepare("INSERT INTO sessions (id, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)")
@@ -747,7 +813,7 @@ describe("database migrations", () => {
 
       database = openDatabase(config);
       expect(database.prepare("SELECT COUNT(*) AS count FROM user_tags").get()).toEqual({ count: 0 });
-      expect(database.prepare("SELECT version FROM texlite_schema_migrations").all()).toEqual(Array.from({ length: 32 }, (_, i) => ({ version: i + 1 })));
+      expect(database.prepare("SELECT version FROM texlite_schema_migrations").all()).toEqual(Array.from({ length: 34 }, (_, i) => ({ version: i + 1 })));
       expect(database.prepare("SELECT last_modified_by FROM projects WHERE id = 'project-1'").get())
         .toEqual({ last_modified_by: null });
       expect(database.prepare("SELECT main_file FROM compile_runs WHERE id = 'run-1'").get())
@@ -876,7 +942,7 @@ describe("database migrations", () => {
 
       const migrated = openDatabase(config);
       try {
-        expect(migrated.prepare("SELECT version FROM texlite_schema_migrations").all()).toEqual(Array.from({ length: 32 }, (_, i) => ({ version: i + 1 })));
+        expect(migrated.prepare("SELECT version FROM texlite_schema_migrations").all()).toEqual(Array.from({ length: 34 }, (_, i) => ({ version: i + 1 })));
       } finally {
         migrated.close();
       }

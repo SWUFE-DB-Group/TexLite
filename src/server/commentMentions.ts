@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseConnection } from "./db.js";
 import type { CommentMention, MentionableUser } from "../shared/comments.js";
+import { foldUsername } from "../shared/usernames.js";
+import { commentMentionNames } from "../shared/commentMentionTokens.js";
 export type { CommentMention, MentionableUser } from "../shared/comments.js";
 
 interface MentionRow {
@@ -38,31 +40,7 @@ export function mentionableUsersForProject(db: DatabaseConnection, projectId: st
   return rows.map((user) => ({ id: user.id, username: user.username, displayName: user.display_name }));
 }
 
-/**
- * Extract mention tokens without taking ownership of ordinary `@` text.
- * The surrounding-character rule intentionally excludes e-mail addresses;
- * the candidate lookup below then makes a token a mention only when it is an
- * exact, currently accessible username.
- */
-export function mentionedUsernames(content: string, candidates: readonly MentionableUser[]): string[] {
-  const available = new Map(candidates.map((candidate) => [candidate.username.toLocaleLowerCase(), candidate.username]));
-  const usernames = new Set<string>();
-  const pattern = /(^|[^\p{L}\p{N}_.-])@([\p{L}\p{N}_.-]+)/gu;
-  for (const match of content.matchAll(pattern)) {
-    let token = match[2];
-    let username = available.get(token.toLocaleLowerCase());
-    // A sentence-ending period or comma is not part of the mention, even
-    // though a username itself is allowed to contain dots and hyphens.
-    while (!username && /[.,;:!?)}\]\u201d\u2019]$/u.test(token)) {
-      token = token.slice(0, -1);
-      username = available.get(token.toLocaleLowerCase());
-    }
-    if (username) usernames.add(username);
-  }
-  return [...usernames];
-}
-
-/** Persist first-class notifications for exact mentions in one comment item. */
+/** Reconcile an item's ordinary mentions; only currently accessible users receive new notifications. */
 export function createCommentMentions(db: DatabaseConnection, input: {
   projectId: string;
   commentId: string;
@@ -74,16 +52,29 @@ export function createCommentMentions(db: DatabaseConnection, input: {
   createdAt: string;
 }): void {
   const candidates = mentionableUsersForProject(db, input.projectId);
-  const previousUsernames = new Set(input.previousContent ? mentionedUsernames(input.previousContent, candidates) : []);
-  const recipients = mentionedUsernames(input.content, candidates)
-    .map((username) => candidates.find((candidate) => candidate.username === username))
-    .filter((candidate): candidate is MentionableUser => Boolean(candidate && candidate.id !== input.authorId && !previousUsernames.has(candidate.username)));
+  const previousUsernames = commentMentionNames(input.previousContent ?? "");
+  const usernames = commentMentionNames(input.content);
+  const replyId = input.replyId ?? null;
+  if (input.previousContent !== undefined) {
+    // An edit can withdraw an ordinary @, but it cannot cancel an independent
+    // request to review the suggested edit attached to the same comment.
+    const existing = db.prepare(`SELECT m.id, u.username FROM comment_mentions m JOIN users u ON u.id = m.mentioned_user_id
+      WHERE m.comment_id = ? AND m.reply_id IS ? AND m.kind = 'mention'`).all(input.commentId, replyId) as Array<{ id: string; username: string }>;
+    const remove = db.prepare("DELETE FROM comment_mentions WHERE id = ?");
+    for (const mention of existing) if (!usernames.has(foldUsername(mention.username))) remove.run(mention.id);
+  }
+  const recipients = candidates.filter(({ id, username }) => {
+    if (id === input.authorId) return false;
+    const key = foldUsername(username);
+    return usernames.has(key) && !previousUsernames.has(key);
+  });
   if (!recipients.length) return;
 
   const insert = db.prepare(`INSERT INTO comment_mentions
     (id, project_id, comment_id, reply_id, mentioned_user_id, mentioned_by_user_id, created_at)
     VALUES (?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT DO UPDATE SET
+      id = excluded.id,
       mentioned_by_user_id = excluded.mentioned_by_user_id,
       created_at = excluded.created_at,
       kind = CASE WHEN excluded.reply_id IS NULL AND EXISTS (
@@ -93,7 +84,7 @@ export function createCommentMentions(db: DatabaseConnection, input: {
       read_at = NULL,
       read_reason = NULL`);
   for (const recipient of recipients) {
-    insert.run(randomUUID(), input.projectId, input.commentId, input.replyId ?? null, recipient.id, input.authorId, input.createdAt);
+    insert.run(randomUUID(), input.projectId, input.commentId, replyId, recipient.id, input.authorId, input.createdAt);
   }
 }
 
@@ -104,8 +95,10 @@ export function unreadMentionCountsForProjects(db: DatabaseConnection, projectId
     const chunk = projectIds.slice(offset, offset + 200);
     const placeholders = chunk.map(() => "?").join(", ");
     const rows = db.prepare(`SELECT project_id, COUNT(*) AS count
-      FROM comment_mentions
+      FROM comment_mentions m
       WHERE mentioned_user_id = ? AND read_at IS NULL AND project_id IN (${placeholders})
+        AND (EXISTS (SELECT 1 FROM projects p WHERE p.id = m.project_id AND p.owner_id = m.mentioned_user_id)
+          OR EXISTS (SELECT 1 FROM project_members pm WHERE pm.project_id = m.project_id AND pm.user_id = m.mentioned_user_id))
       GROUP BY project_id`).all(userId, ...chunk) as Array<{ project_id: string; count: number }>;
     for (const row of rows) counts.set(row.project_id, Number(row.count) || 0);
   }

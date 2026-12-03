@@ -52,4 +52,21 @@ describe("mention candidate queries", () => {
     expect(host.querySelector('[role="option"]')?.textContent).toContain("Other reader");
     expect(host.textContent).not.toContain("Researcher");
   });
+
+  it.each([["Anna", "@anna. Please check"], ["Legacy Anna", "@{anna.}. Please check"]])(
+    "replaces a whole username with %s while preserving the sentence period", async (candidate, expected) => {
+    vi.mocked(api).mockResolvedValue({ users: [
+      { id: "anna", username: "anna", displayName: "Anna" }, { id: "annabelle", username: "annabelle", displayName: "Annabelle" },
+      { id: "legacy-anna", username: "anna.", displayName: "Legacy Anna" }
+    ] });
+    const onChange = vi.fn();
+    await act(async () => root.render(withDiscussionQueries(createElement(MentionTextarea, {
+      projectId: "project", value: "@annabelle. Please check", onChange, autoFocus: true
+    }), client)));
+    const field = host.querySelector("textarea")!;
+    await act(async () => { field.setSelectionRange(5, 5); field.click(); });
+    const anna = [...host.querySelectorAll<HTMLButtonElement>('[role="option"]')].find((button) => button.querySelector("strong")?.textContent === candidate)!;
+    await act(async () => anna.click());
+    expect(onChange).toHaveBeenCalledWith(expected);
+  });
 });

@@ -16,25 +16,20 @@ import { prepareCommentDeletionEffect } from "./commentDeletionEffect";
 import { UserAvatar } from "../UserAvatar";
 import { ShareUserPicker, type ShareUser } from "./ShareUserPicker";
 import { ViewLinkManager } from "./ViewLinkManager";
+import { commentMentionTokens } from "../../shared/commentMentionTokens";
 
 /**
- * Comment display intentionally treats a whitespace-delimited `@username`
- * token as a visual mention without checking whether that user exists.  This
- * keeps the display rule obvious and preserves ordinary e-mail addresses.
+ * Use the notification parser's boundaries for highlighting, without needing
+ * to fetch the current user directory to render historical discussion.
  */
 function renderCommentContent(content: string): ReactNode {
-  const pattern = /(^|\s)(@[\p{L}\p{N}_.-]+)/gu;
   const nodes: ReactNode[] = [];
   let cursor = 0;
 
-  for (const match of content.matchAll(pattern)) {
-    const start = match.index ?? 0;
-    const boundary = match[1];
-    const mention = match[2];
-    const mentionStart = start + boundary.length;
-    if (mentionStart > cursor) nodes.push(content.slice(cursor, mentionStart));
-    nodes.push(<span className="comment-inline-mention" key={`${mentionStart}:${mention}`}>{mention}</span>);
-    cursor = mentionStart + mention.length;
+  for (const { start, end } of commentMentionTokens(content)) {
+    if (start > cursor) nodes.push(content.slice(cursor, start));
+    nodes.push(<span className="comment-inline-mention" key={start}>{content.slice(start, end)}</span>);
+    cursor = end;
   }
 
   if (!nodes.length) return content;
@@ -84,7 +79,7 @@ export function CommentThread({
   /** Activate discussion controls without navigating to or focusing the source editor. */
   onActivate: () => void;
   onToggle: () => Promise<void>;
-  onReply: (content: string) => Promise<boolean>;
+  onReply: (content: string, submissionId?: string) => Promise<boolean>;
   onEdit: (content: string, expectedContent: string) => Promise<boolean>;
   onDelete: () => Promise<boolean>;
   onEditReply: (replyId: string, content: string, expectedContent: string) => Promise<boolean>;
@@ -148,7 +143,7 @@ export function CommentThread({
     setAutoFocusDraft(key);
     draftStore.open(comment.id, key, content);
   };
-  const draftForm = (key: CommentDraftKey, label: string, submit: (content: string, expectedContent: string) => Promise<boolean>) => {
+  const draftForm = (key: CommentDraftKey, label: string, submit: (content: string, expectedContent: string, submissionId?: string) => Promise<boolean>) => {
     const draft = drafts[key];
     if (!draft?.open) return null;
     return <CommentForm key={key} projectId={projectId} editing={key !== "reply"} originalValue={draft.originalContent} label={label}
@@ -256,7 +251,7 @@ export function CommentThread({
         event.stopPropagation();
         openDraft("reply");
       }}>{t("editor.replyPrompt")}</button>}
-    {draftForm("reply", t("editor.reply"), onReply)}
+    {draftForm("reply", t("editor.reply"), (content, _original, submissionId) => onReply(content, submissionId))}
   </article><ConfirmDialog open={deleteCommentOpen} title={t("editor.deleteCommentTitle")} description={t("editor.deleteCommentDescription")} confirmLabel={t("common.delete")} danger busy={deleting} error={deleteError} onCancel={() => setDeleteCommentOpen(false)} onConfirm={() => void confirmDelete(null)} /><ConfirmDialog open={Boolean(deleteReplyId)} title={t("editor.deleteReplyTitle")} description={t("editor.deleteReplyDescription")} confirmLabel={t("common.delete")} danger busy={deleting} error={deleteError} onCancel={() => setDeleteReplyId(null)} onConfirm={() => { if (deleteReplyId) void confirmDelete(deleteReplyId); }} /></>;
 }
 

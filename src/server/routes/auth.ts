@@ -1,4 +1,5 @@
 import type { FastifyInstance } from "fastify";
+import { foldUsername } from "../../shared/usernames.js";
 import type { Config } from "../config.js";
 import type { DatabaseConnection, UserRow } from "../db.js";
 import { accountUser, currentUser, requireUser } from "../auth.js";
@@ -37,7 +38,7 @@ export function registerAuthRoutes(app: FastifyInstance, context: AuthRouteConte
     const body = request.body as { username?: unknown; password?: unknown };
     const username = text(body?.username, 64);
     const ip = request.ip || "127.0.0.1";
-    const rateLimitKey = `${ip}:${username.toLowerCase()}`;
+    const rateLimitKey = `${ip}:${foldUsername(username)}`;
     if (loginLimiter.isLocked(rateLimitKey)) {
       return apiError(reply, 429, "AUTH_RATE_LIMITED");
     }

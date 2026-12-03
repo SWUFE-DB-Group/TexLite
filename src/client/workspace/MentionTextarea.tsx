@@ -5,21 +5,7 @@ import { api } from "../api";
 import { useQuery } from "@tanstack/react-query";
 import { accessRejected, discussionKeys } from "./discussionCache";
 import type { MentionableUser } from "../types";
-
-interface MentionContext {
-  start: number;
-  end: number;
-  query: string;
-}
-
-function mentionContext(value: string, caret: number): MentionContext | null {
-  const prefix = value.slice(0, caret);
-  // Do not turn the @ in an e-mail address into an editor interaction. This
-  // merely controls the picker: it never alters literal @ text on its own.
-  const match = /(^|[^\p{L}\p{N}_.-])@([\p{L}\p{N}_.-]*)$/u.exec(prefix);
-  if (!match) return null;
-  return { start: caret - match[2].length - 1, end: caret, query: match[2] };
-}
+import { commentMentionAtCaret, formatCommentMention } from "../../shared/commentMentionTokens";
 
 export interface MentionTextareaProps extends Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "value" | "onChange"> {
   projectId: string;
@@ -29,13 +15,13 @@ export interface MentionTextareaProps extends Omit<TextareaHTMLAttributes<HTMLTe
 
 /**
  * A deliberately non-invasive mention composer.  Choosing a candidate writes
- * a normal `@username` token; ignoring the menu leaves every ordinary `@`
+ * a mention token; ignoring the menu leaves every ordinary `@`
  * character untouched.
  */
-export function MentionTextarea({ projectId, value, onChange, onKeyDown, onFocus, ...props }: MentionTextareaProps) {
+export function MentionTextarea({ projectId, value, onChange, onKeyDown, onFocus, onSelect, ...props }: MentionTextareaProps) {
   const { t } = useTranslation();
   const textarea = useRef<HTMLTextAreaElement>(null);
-  const [context, setContext] = useState<MentionContext | null>(null);
+  const [context, setContext] = useState<ReturnType<typeof commentMentionAtCaret>>(null);
   const candidatesQuery = useQuery({ queryKey: discussionKeys.candidates(projectId), enabled: Boolean(context),
     queryFn: ({ signal }) => api<{ users: MentionableUser[] }>(`/api/projects/${projectId}/mention-candidates`, { signal }) });
   const candidates = accessRejected(candidatesQuery.error) ? undefined : candidatesQuery.data?.users;
@@ -53,17 +39,23 @@ export function MentionTextarea({ projectId, value, onChange, onKeyDown, onFocus
   const menuOpen = Boolean(context && visibleCandidates.length);
 
   const updateContext = (next: string, caret: number) => {
-    const nextContext = mentionContext(next, caret);
+    const nextContext = commentMentionAtCaret(next, caret);
     setContext(nextContext);
     setActiveIndex(0);
     if (nextContext && !candidatesQuery.isFetching && (candidatesQuery.isError || candidatesQuery.isStale)) void candidatesQuery.refetch();
   };
 
-  const choose = (candidate: MentionableUser) => {
-    if (!context) return;
-    const replacement = `@${candidate.username} `;
-    const next = `${value.slice(0, context.start)}${replacement}${value.slice(context.end)}`;
-    const nextCaret = context.start + replacement.length;
+  const choose = (candidate: MentionableUser): boolean => {
+    const input = textarea.current;
+    const target = input && input.selectionStart === input.selectionEnd ? commentMentionAtCaret(input.value, input.selectionStart) : null;
+    if (!context || !target || target.start !== context.start || target.end !== context.end || target.query !== context.query) {
+      setContext(null);
+      return false;
+    }
+    const rest = value.slice(target.end);
+    const replacement = formatCommentMention(candidate.username) + (!rest || rest.startsWith("@") ? " " : "");
+    const next = `${value.slice(0, target.start)}${replacement}${rest}`;
+    const nextCaret = target.start + replacement.length + (/^\.* ?/.exec(rest)?.[0].length ?? 0);
     onChange(next);
     setContext(null);
     setActiveIndex(0);
@@ -71,6 +63,7 @@ export function MentionTextarea({ projectId, value, onChange, onKeyDown, onFocus
       textarea.current?.focus();
       textarea.current?.setSelectionRange(nextCaret, nextCaret);
     });
+    return true;
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -86,9 +79,7 @@ export function MentionTextarea({ projectId, value, onChange, onKeyDown, onFocus
         return;
       }
       if (event.key === "Enter" && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
-        event.preventDefault();
-        choose(visibleCandidates[activeIndex] ?? visibleCandidates[0]);
-        return;
+        if (choose(visibleCandidates[activeIndex] ?? visibleCandidates[0])) { event.preventDefault(); return; }
       }
       if (event.key === "Escape") {
         setContext(null);
@@ -108,6 +99,12 @@ export function MentionTextarea({ projectId, value, onChange, onKeyDown, onFocus
         updateContext(value, event.currentTarget.selectionStart ?? value.length);
       }}
       onClick={(event) => updateContext(value, event.currentTarget.selectionStart ?? value.length)}
+      onSelect={(event) => {
+        onSelect?.(event);
+        const field = event.currentTarget;
+        if (field.selectionStart !== field.selectionEnd) setContext(null);
+        else updateContext(field.value, field.selectionStart);
+      }}
       onChange={(event) => {
         const next = event.currentTarget.value;
         onChange(next);

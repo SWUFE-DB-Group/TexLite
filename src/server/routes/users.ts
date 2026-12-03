@@ -8,6 +8,7 @@ import type { ProjectDeletionCleanup } from "../projectDeletionCleanup.js";
 import type { ProjectMutationCoordinator } from "../projectMutations.js";
 import { hashPassword } from "../security.js";
 import type { UserManagementSummary } from "../../shared/userManagement.js";
+import { isValidUsername } from "../../shared/usernames.js";
 
 interface UserManagementRouteContext {
   db: DatabaseConnection;
@@ -74,7 +75,7 @@ export function registerUserManagementRoutes(app: FastifyInstance, context: User
     if (!requireAdmin(request, reply, db)) return;
     const body = request.body as Record<string, unknown>;
     const username = text(body?.username, 64);
-    if (!/^[\p{L}\p{N}_.-]+$/u.test(username)) return apiError(reply, 400, "USERNAME_INVALID");
+    if (!isValidUsername(username)) return apiError(reply, 400, "USERNAME_INVALID");
     const displayName = text(body?.displayName ?? username, 100);
     const password = typeof body?.password === "string" ? body.password : "";
     const role = body?.role === "admin" ? "admin" : "user";
