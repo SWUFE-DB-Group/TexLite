@@ -1536,6 +1536,7 @@
     "harperCliRetry": "重新檢查 Harper CLI",
     "showTooltips": "顯示介面工具提示",
     "showPdfOutline": "顯示 PDF 大綱",
+    "showPdfOutlineHint": "大綱來自 PDF 內嵌書籤。若範本允許，可在 LaTeX 導言區加入 <code>{{latex}}</code>，再重新編譯。",
     "lineWrapping": "自動換行",
     "mathPreviewOnHover": "滑鼠停留時預覽數學公式",
     "citationHover": "滑鼠停留時顯示引用資訊",

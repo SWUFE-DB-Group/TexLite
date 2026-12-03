@@ -145,6 +145,8 @@ describe("settings save feedback", () => {
     const outline = [...host.querySelectorAll<HTMLLabelElement>("#settings-panel-appearance label")]
       .find((label) => label.textContent === "projectSettings.showPdfOutline")!.querySelector("input")!;
     expect(outline.checked).toBe(true);
+    const hint = document.getElementById(outline.getAttribute("aria-describedby")!);
+    expect(hint?.querySelector("code")?.textContent).toBe(String.raw`\usepackage[hidelinks]{hyperref}`);
     await act(async () => outline.click());
     expect(outline.checked).toBe(false);
     expect(onEditorPreferences).toHaveBeenCalledExactlyOnceWith({ ...defaultEditorPreferences, showPdfOutline: false });
