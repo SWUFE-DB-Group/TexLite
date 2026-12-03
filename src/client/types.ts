@@ -1,5 +1,6 @@
 import type { ProjectActivityScope, ProjectCatalogCounts, ProjectOwnershipScope, ProjectSourcePreview } from "../shared/projectCatalog";
 import type { HistoryVersion } from "../shared/historyProtocol";
+import type { LatexEngine } from "../shared/latexEngines";
 
 export type {
   HistoryReason, HistoryStats, HistoryVersion, SelectionHistoryAuthor, SelectionHistoryEntry, SelectionHistoryResult
@@ -16,7 +17,7 @@ export interface SiteConfig {
   minPasswordLength: number;
   /** Server-enforced cap for one citation-library BibTeX entry. */
   maxCitationBibtexBytes: number;
-  allowedEngines?: Array<"pdflatex" | "xelatex" | "lualatex">;
+  allowedEngines?: LatexEngine[];
   tikzGalleryEnabled?: boolean;
   drawioEditorUrl?: string;
   allowProjectLatexmkrc?: boolean;
@@ -52,7 +53,7 @@ export interface Project {
   preview?: ProjectSourcePreview | null;
   mainFile: string;
   latexmkrc: string | null;
-  engine: "pdflatex" | "xelatex" | "lualatex";
+  engine: LatexEngine;
   /** A server-validated Lucide icon slug, or null to display the project initial. */
   icon: string | null;
   /** Shared project setting: run the optional host ChkTeX checker after edits. */

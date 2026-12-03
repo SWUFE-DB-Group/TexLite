@@ -161,12 +161,12 @@ it("retains accessible toolbar names and segmented layout choices on desktop", a
     agentTerminal: { open: false, activeCount: 2, toggle: noop }
   })));
   await render("editor-pdf");
-  const actions = host.querySelectorAll<HTMLButtonElement>(".editor-actions > button");
-  expect(actions).toHaveLength(9);
+  const actions = host.querySelectorAll<HTMLButtonElement>(".editor-actions > button, .compile-split > button");
+  expect(actions).toHaveLength(10);
   for (const action of actions) expect(action.getAttribute("aria-label")).toBeTruthy();
   const compile = host.querySelector<HTMLButtonElement>("button.compile")!;
-  expect(compile.getAttribute("aria-label")).toBe("Compile · pdflatex");
-  expect(compile.querySelector(".compile-engine-label")?.textContent).toBe(" · pdflatex");
+  expect(compile.getAttribute("aria-label")).toBe("Compile with pdfLaTeX");
+  expect(compile.textContent).toBe("Compile");
   expect(compile.querySelector(".workspace-action-label")?.firstChild?.textContent).toBe("Compile");
   const segments = [...host.querySelectorAll<HTMLButtonElement>(".layout-segmented .layout-segment")];
   expect(segments).toHaveLength(3);
@@ -181,6 +181,34 @@ it("retains accessible toolbar names and segmented layout choices on desktop", a
   await render("pdf-only");
   const updated = [...host.querySelectorAll<HTMLButtonElement>(".layout-segmented .layout-segment")];
   expect(updated.map((button) => button.getAttribute("aria-pressed"))).toEqual(["false", "false", "true"]);
+});
+
+it("keeps compile and engine selection separate and respects project ownership", async () => {
+  const onCompile = vi.fn();
+  const onCompileEngineChange = vi.fn();
+  const allowedEngines: Project["engine"][] = ["pdflatex", "lualatex"];
+  const render = (permission: Project["permission"]) => act(async () => root.render(createElement(WorkspaceTopbar, {
+    ...topbarProps, site: { ...site, allowedEngines }, project: { ...project, permission }, onCompile, onCompileEngineChange
+  })));
+  const open = () => act(async () => {
+    const trigger = host.querySelector<HTMLButtonElement>(".compile-options-trigger")!;
+    trigger.focus();
+    trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+  });
+  const choices = () => [...document.querySelectorAll<HTMLElement>('.compile-options-menu [role="menuitemradio"]')];
+  await render("owner");
+  await open();
+  expect(choices().map((choice) => choice.textContent)).toEqual(["pdfLaTeX", "LuaLaTeX"]);
+  expect(choices()[0]?.getAttribute("aria-checked")).toBe("true");
+  await act(async () => choices()[1]!.click());
+  expect(onCompileEngineChange).toHaveBeenCalledExactlyOnceWith("lualatex");
+  expect(onCompile).not.toHaveBeenCalled();
+  await act(async () => host.querySelector<HTMLButtonElement>(".compile-primary")!.click());
+  expect(onCompile).toHaveBeenCalledOnce();
+  await render("edit");
+  await open();
+  expect(choices().every((choice) => choice.getAttribute("aria-disabled") === "true")).toBe(true);
+  expect(document.querySelector(".compile-options-note")?.textContent).toBe(i18n.t("compileControls.ownerOnly"));
 });
 
 it("uses a labeled layout menu on coarse-pointer tablets where hover tooltips are unavailable", async () => {

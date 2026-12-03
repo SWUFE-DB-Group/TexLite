@@ -33,6 +33,7 @@ import type { ProjectMutationCoordinator } from "../projectMutations.js";
 import type { MetricRegistry } from "../metrics.js";
 import {
   availablePdf,
+  compiledPdfEngine,
   compileRunPdf,
   compileMainFile,
   compilePdfUrl,
@@ -142,6 +143,7 @@ export function registerCompileRoutes(app: FastifyInstance, context: CompileRout
       hasPdf: Boolean(pdf),
       pdfUrl: pdf ? compilePdfUrl(config, id, mainFile, pdf.version) : null,
       pdfCompiledAt: publishedRun?.finished_at ?? latestSuccess?.finished_at ?? null,
+      pdfEngine: await compiledPdfEngine(pdf?.path),
       ...pdfMetadata
     };
   });
@@ -786,6 +788,7 @@ export function registerCompileRoutes(app: FastifyInstance, context: CompileRout
       mainFile, runId: result.runId, ok: result.ok, cancelled: result.cancelled === true, skipped: result.skipped === true, log: result.log, diagnostics: result.diagnostics,
       pdfUrl: result.ok ? compilePdfUrl(config, id, mainFile, result.runId) : null,
       pdfCompiledAt: result.ok ? completed?.finished_at ?? null : null,
+      pdfEngine: await compiledPdfEngine(responsePdf?.path),
       stale: result.stale === true,
       ...pdfMetadata,
       timings

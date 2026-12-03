@@ -4,6 +4,7 @@
  * responses useful to direct clients as well as to the React application.
  */
 import { supportedLocale, type AppLocale } from "../shared/locales.js";
+import { LATEX_ENGINE_LABELS, isLatexEngine } from "../shared/latexEngines.js";
 import { zhHantMessages } from "./locales/zh-Hant.js";
 import { agentMessages } from "../shared/agentMessages.js";
 import { suggestionMessages } from "../shared/suggestionMessages.js";
@@ -393,5 +394,9 @@ export function serverErrorMessage(locale: ServerLocale, code: ServerErrorCode |
   const template = isServerErrorCode(code)
     ? messages[locale][code]
     : ({ en: "The request could not be completed.", zh: "请求无法完成。", "zh-Hant": "無法完成請求。" })[locale];
-  return template.replace(/{{\s*([\w.-]+)\s*}}/g, (_match: string, key: string) => stringValue(params[key]));
+  return template.replace(/{{\s*([\w.-]+)\s*}}/g, (_match: string, key: string) => {
+    const value = params[key];
+    return code === "LATEX_ENGINE_UNAVAILABLE" && key === "engine" && isLatexEngine(value)
+      ? LATEX_ENGINE_LABELS[value] : stringValue(value);
+  });
 }

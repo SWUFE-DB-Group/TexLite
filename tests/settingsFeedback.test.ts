@@ -58,7 +58,19 @@ describe("settings save feedback", () => {
     )!;
     expect([...engine.options].filter((option) => !option.disabled).map((option) => option.value)).toEqual(["xelatex"]);
     expect(engine.selectedOptions[0]).toMatchObject({ disabled: true });
-    expect(engine.selectedOptions[0].textContent).toContain("lualatex");
+    expect(engine.selectedOptions[0].textContent).toContain("LuaLaTeX");
+    await click(".drawer-settings-save");
+    expect(vi.mocked(api).mock.calls.some(([, options]) => options?.method === "PATCH")).toBe(false);
+  });
+
+  it("updates the LaTeX settings when the toolbar changes an untouched engine selection", async () => {
+    await settings(vi.fn(), { ...project, engine: "pdflatex" });
+    await click("#settings-tab-compiler");
+    await settings(vi.fn(), { ...project, engine: "xelatex" });
+    const engine = [...host.querySelectorAll<HTMLSelectElement>("#settings-panel-compiler select")].find(
+      (select) => select.parentElement?.textContent?.includes("projectSettings.engine")
+    )!;
+    expect(engine.value).toBe("xelatex");
     await click(".drawer-settings-save");
     expect(vi.mocked(api).mock.calls.some(([, options]) => options?.method === "PATCH")).toBe(false);
   });

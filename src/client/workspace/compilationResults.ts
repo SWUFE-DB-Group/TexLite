@@ -1,4 +1,5 @@
 import type { CompileDiagnostics } from "../compileDiagnostics";
+import type { LatexEngine } from "../../shared/latexEngines";
 type CompileOutcome = "succeeded" | "failed" | "cancelled" | null;
 
 export interface CompilationSelection {
@@ -23,6 +24,7 @@ export interface LatestCompileResponse {
   latestRun: LatestRun | null;
   pdfUrl: string | null;
   pdfCompiledAt: string | null;
+  pdfEngine?: LatexEngine | null;
   pdfSizeBytes: number | null;
   pdfLoadingMode: "full" | "range" | null;
 }
@@ -42,7 +44,7 @@ export interface CompilationSnapshot {
   run: { identity: CompilationRunIdentity; log: string; diagnostics: CompileDiagnostics; outcome: CompileOutcome } | null;
   // The retained successful PDF can belong to a different run from a failed
   // latest result. Never infer its owner from the latest result's run id.
-  pdf: { identity: CompilationRunIdentity; url: string; compiledAt: string | null; sizeBytes: number | null; loadingMode: "full" | "range" } | null;
+  pdf: { identity: CompilationRunIdentity; url: string; compiledAt: string | null; engine: LatexEngine | null; sizeBytes: number | null; loadingMode: "full" | "range" } | null;
 }
 
 interface Reception {
@@ -116,6 +118,7 @@ export class CompilationResults {
       if (!runId) throw new Error("PDF response is missing its compile run identity");
       pdf = {
         identity: { ...this.selection, runId }, url: response.pdfUrl, compiledAt: response.pdfCompiledAt,
+        engine: response.pdfEngine ?? (previous.pdf?.url === response.pdfUrl ? previous.pdf.engine : null),
         sizeBytes: response.pdfSizeBytes, loadingMode: response.pdfLoadingMode ?? "full"
       };
     } else if (!completion) pdf = null;

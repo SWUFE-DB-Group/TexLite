@@ -7,6 +7,7 @@ import type { CompileArtifact } from "./types";
 import { appPath } from "../basePath";
 import { FileTypeIcon } from "../fileIcons";
 import { InfoPopover } from "../InfoPopover";
+import { LATEX_ENGINE_LABELS, isLatexEngine } from "../../shared/latexEngines";
 
 export function CompileDiagnosticOutput({ diagnostics, files, empty, tone, onJump }: {
   diagnostics: CompileDiagnostic[];
@@ -24,7 +25,7 @@ export function CompileDiagnosticOutput({ diagnostics, files, empty, tone, onJum
     return <button type="button" disabled={!canJump} className="compile-diagnostic-row" key={`${diagnostic.phase}-${diagnostic.file ?? ""}-${diagnostic.line ?? 0}-${index}`} onClick={() => {
       if (projectPath && diagnostic.line) onJump(projectPath, diagnostic.line, diagnostic.column ?? 1);
     }}>
-      <Icon size={15} /><span><strong>{diagnostic.message}</strong><small>{diagnostic.phase}{projectPath ? ` · ${projectPath}${diagnostic.line ? `:${diagnostic.line}` : ""}` : diagnostic.line ? ` · ${t("editor.lineNumber", { line: diagnostic.line })}` : ""}</small></span>
+      <Icon size={15} /><span><strong>{diagnostic.message}</strong><small>{isLatexEngine(diagnostic.phase) ? LATEX_ENGINE_LABELS[diagnostic.phase] : diagnostic.phase}{projectPath ? ` · ${projectPath}${diagnostic.line ? `:${diagnostic.line}` : ""}` : diagnostic.line ? ` · ${t("editor.lineNumber", { line: diagnostic.line })}` : ""}</small></span>
     </button>;
   })}</div>;
 }

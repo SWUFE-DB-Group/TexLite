@@ -5,6 +5,7 @@ import { Group, Panel, Separator, usePanelRef, type PanelImperativeHandle } from
 import type { RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import type { SharedProjectData } from "../../shared/projectViewLinks";
+import { LATEX_ENGINE_LABELS } from "../../shared/latexEngines";
 import { appLocale } from "../../shared/locales";
 import { FileTypeIcon } from "../fileIcons";
 import { PdfDocumentIcon } from "../PdfDocumentIcon";
@@ -59,7 +60,7 @@ export function SharedWorkspaceTopbar({ data, path = "", loading, onRefresh, lea
     </>}
     <button type="button" disabled={loading} aria-label={t("viewLinks.refresh")} title={t("viewLinks.refresh")} onClick={onRefresh}><RefreshCw size={15} /><span className="workspace-action-label">{t("viewLinks.refresh")}</span></button>
     <ReaderSettings />
-    {data && <button type="button" className="compile" disabled aria-label={t("editor.compile", { engine: data.project.engine })}><Play size={15} /><span className="workspace-action-label workspace-action-label-persistent">{t("editor.compileShort")}<span className="compile-engine-label"> · {data.project.engine}</span></span></button>}
+    {data && <button type="button" className="compile" disabled aria-label={t("compileControls.withEngine", { engine: LATEX_ENGINE_LABELS[data.project.engine] })}><Play size={15} /><span className="workspace-action-label workspace-action-label-persistent">{t("editor.compileShort")}</span></button>}
   </WorkspaceTopbarFrame>;
 }
 
@@ -138,7 +139,7 @@ export function SharedWorkspace({ data, path, loading, error, onRefresh, onOpenF
       {showEditor && showPreview && <Separator className="resize-handle" aria-label={t("viewLinks.pdf")}><GripVertical size={12} /></Separator>}
       {showPreview && <Panel id="preview" minSize="22%"><section className="preview-panel shared-reader-pdf">
         <WorkspacePreviewHeader mainFile={data.project.mainFile} targetLabel={data.project.mainFile.split("/").at(-1) ?? data.project.mainFile} compiledAt={compiledAt} compiledLabel={compiledLabel}
-          sizeBytes={data.pdf?.size ?? null} downloadUrl={data.pdf ? `${data.pdf.url}&download=1` : ""} activeSurface="pdf" onSelect={noop} diagnosticCount={0} diagnosticsDisabled />
+          engine={data.pdf?.engine} sizeBytes={data.pdf?.size ?? null} downloadUrl={data.pdf ? `${data.pdf.url}&download=1` : ""} activeSurface="pdf" onSelect={noop} diagnosticCount={0} diagnosticsDisabled />
         <div className="preview-content preview-pdf">{data.pdf ? <Suspense fallback={<div className="pdf-loading-state" role="status"><LoaderCircle className="spin" size={24} /><span>{t("editor.loadingPdf")}</span></div>}><PdfPreview key={data.pdf.url} url={data.pdf.url} loadingMode={data.pdf.loadingMode} target={null} onViewportLocation={noop} /></Suspense>
           : <div className="preview-empty preview-empty-uncompiled" role="status"><span className="preview-empty-icon"><PdfDocumentIcon size={32} /></span><strong>{t("editor.previewEmptyTitle")}</strong><p>{t("viewLinks.noPdf")}</p></div>}</div>
       </section></Panel>}

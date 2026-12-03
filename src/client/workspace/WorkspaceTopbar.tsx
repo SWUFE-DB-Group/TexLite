@@ -1,4 +1,4 @@
-import { BookMarked, Eye, FileClock, GitBranch, Keyboard, LoaderCircle, MessageSquare, PanelLeftClose, PanelLeftOpen, Play, Settings, TerminalSquare, Users, X } from "lucide-react";
+import { BookMarked, Eye, FileClock, GitBranch, Keyboard, MessageSquare, PanelLeftClose, PanelLeftOpen, Settings, TerminalSquare, Users } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { ActiveSession, CollaborationStatus } from "../collaboration";
 import type { Project, SiteConfig } from "../types";
@@ -7,7 +7,8 @@ import { CollaborationPresence, WorkspaceLayoutMenu } from "./WorkspaceChrome";
 import { useTerminalPreferences } from "../terminalPreferences";
 import { WorkspaceTopbarFrame } from "./WorkspaceTopbarFrame";
 import { isMarkdownPath } from "./markdownPreviewUtils";
-import { formatShortcutKey } from "../shortcuts";
+import { LATEX_ENGINES } from "../../shared/latexEngines";
+import { WorkspaceCompileControl } from "./WorkspaceCompileControl";
 
 export interface WorkspaceTopbarProps {
   agentTerminal?: { open: boolean; activeCount: number; toggle: () => void };
@@ -47,6 +48,8 @@ export interface WorkspaceTopbarProps {
   cancelling: boolean;
   onCompile: () => void;
   onCancelCompile: () => void;
+  changingCompileEngine?: boolean;
+  onCompileEngineChange?: (engine: Project["engine"]) => void;
 }
 
 export function WorkspaceTopbar({
@@ -55,7 +58,7 @@ export function WorkspaceTopbar({
   changeWorkspaceLayout, onBack, onShare, showCitationLibrary, citationLibraryOpen,
   onCitationLibrary, onHistory, onGit, canManageGit, formatting, readOnly, collaborationSynced,
   onToggleComments, commentsOpen, unresolvedCommentCount, onToggleSettings,
-  settingsOpen, compileBusy, sharedCompiling, localCompiling, cancelling, onCompile, onCancelCompile, agentTerminal
+  settingsOpen, compileBusy, sharedCompiling, localCompiling, cancelling, onCompile, onCancelCompile, changingCompileEngine = false, onCompileEngineChange, agentTerminal
 }: WorkspaceTopbarProps) {
   const { t } = useTranslation();
   const { showExecutionReminder } = useTerminalPreferences();
@@ -105,8 +108,9 @@ export function WorkspaceTopbar({
       </button>
       <button className={settingsOpen ? "active" : ""} aria-label={t("common.settings")} title={t("common.settings")} onClick={onToggleSettings}><Settings size={15} /><span className="workspace-action-label workspace-action-label-persistent">{t("common.settings")}</span></button>
       <span className="topbar-divider" aria-hidden="true" />
-      {sharedCompiling || localCompiling
-        ? <button className="compile cancel-compile" aria-label={cancelling ? t("compileControls.cancelling") : t("compileControls.cancel")} title={t("compileControls.cancel")} onClick={onCancelCompile} disabled={cancelling || formatting || readOnly || !collaborationSynced}>{cancelling ? <LoaderCircle className="spin" size={15} /> : <X size={15} />}<span className="workspace-action-label workspace-action-label-persistent">{cancelling ? t("compileControls.cancelling") : t("compileControls.cancel")}</span></button>
-        : <button className="compile" aria-label={t("editor.compile", { engine: project.engine })} title={t("editor.compileTooltip")} data-shortcut={formatShortcutKey("S")} onClick={onCompile} disabled={compileBusy || formatting || readOnly || !collaborationSynced}>{compileBusy ? <LoaderCircle className="spin" size={15} /> : <Play size={15} />}<span className="workspace-action-label workspace-action-label-persistent">{t("editor.compileShort")}<span className="compile-engine-label"> · {project.engine}</span></span></button>}
+      <WorkspaceCompileControl workspacePrimary engine={project.engine} engines={site.allowedEngines ?? LATEX_ENGINES}
+        changingEngine={changingCompileEngine} onEngineChange={project.permission === "owner" ? onCompileEngineChange : undefined}
+        busy={compileBusy} compiling={sharedCompiling || localCompiling} cancelling={cancelling} disabled={formatting || readOnly || !collaborationSynced}
+        onCompile={onCompile} onCancelCompile={onCancelCompile} />
   </WorkspaceTopbarFrame>;
 }

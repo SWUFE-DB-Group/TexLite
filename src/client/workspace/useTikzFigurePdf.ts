@@ -3,11 +3,10 @@ import { api } from "../api";
 import { scopedStorageKey } from "../basePath";
 import { readStorage, writeStorage } from "../browserStorage";
 import { errorMessage } from "../errors";
+import { LATEX_ENGINES, type LatexEngine } from "../../shared/latexEngines";
 
 const SAVED_FEEDBACK_MS = 2500;
-const ALL_ENGINES = ["pdflatex", "xelatex", "lualatex"] as const;
-
-export type LatexEngine = (typeof ALL_ENGINES)[number];
+export type { LatexEngine } from "../../shared/latexEngines";
 export type TikzFigurePdfState = { path: string; status: "compiling" } | { path: string; status: "saved"; file: string } | null;
 
 interface UseTikzFigurePdfOptions {
@@ -28,7 +27,7 @@ export function useTikzFigurePdf({ projectId, userId, projectEngine, allowedEngi
   const storageKey = scopedStorageKey(`texlite.tikzPdfEngine:${encodeURIComponent(userId)}:${encodeURIComponent(projectId)}`);
   const [stored, setStored] = useState(() => readStorage(storageKey));
   useEffect(() => setStored(readStorage(storageKey)), [storageKey]);
-  const engines = allowedEngines?.length ? allowedEngines : [...ALL_ENGINES];
+  const engines = allowedEngines?.length ? allowedEngines : [...LATEX_ENGINES];
   const engine = engines.find((item) => item === stored) ?? (projectEngine && engines.includes(projectEngine) ? projectEngine : engines[0]!);
   const setEngine = (next: LatexEngine) => { setStored(next); writeStorage(storageKey, next); };
 

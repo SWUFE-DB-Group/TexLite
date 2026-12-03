@@ -394,7 +394,7 @@ preferred.
 | `latex.latexmk` | `latexmk` | Host command. |
 | `latex.defaultEngine` | `xelatex` | Must appear in the allowed list. |
 | `updates.enabled` | `true` | Background release checks and administrator dashboard reminders. Set to `false` for offline deployments. |
-| `latex.allowedEngines` | `pdflatex`, `xelatex`, `lualatex` | Engines offered in the editor. All entries must be installed. |
+| `latex.allowedEngines` | `pdflatex`, `xelatex`, `lualatex` | Engines offered in the editor. All entries must be installed. Engine names in configuration are case-insensitive. |
 | `latex.extraArgs` | `[]` | Additional configured compiler arguments. |
 | `latex.compileTimeoutSeconds` | `600` | Per-job time limit. |
 | `latex.maxCompileJobs` | `10` | Global concurrent LaTeX-process limit. |

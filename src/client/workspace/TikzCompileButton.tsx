@@ -1,6 +1,7 @@
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { Check, ChevronDown, FileOutput, LoaderCircle } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { LATEX_ENGINE_LABELS } from "../../shared/latexEngines";
 import type { LatexEngine, TikzFigurePdfState } from "./useTikzFigurePdf";
 
 interface TikzCompileButtonProps {
@@ -23,13 +24,13 @@ export function TikzCompileButton({ state, disabled, engine, engines, onEngineCh
     </button>
     <DropdownMenu.Root modal={false}>
       <DropdownMenu.Trigger asChild>
-        <button type="button" className="tikz-engine-trigger" disabled={compiling} aria-label={t("editor.tikz.chooseEngine")} title={t("editor.tikz.chooseEngine")}>{engine}<ChevronDown size={12} aria-hidden /></button>
+        <button type="button" className="tikz-engine-trigger" disabled={compiling} aria-label={t("editor.tikz.chooseEngine")} title={t("editor.tikz.chooseEngine")}>{LATEX_ENGINE_LABELS[engine]}<ChevronDown size={12} aria-hidden /></button>
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content className="file-actions-menu" align="end" sideOffset={5} collisionPadding={8}>
           <DropdownMenu.RadioGroup value={engine} onValueChange={(value) => onEngineChange(value as LatexEngine)}>
             {engines.map((item) => <DropdownMenu.RadioItem key={item} value={item}>
-              <span className="tikz-engine-check"><DropdownMenu.ItemIndicator><Check size={14} aria-hidden /></DropdownMenu.ItemIndicator></span>{item}
+              <span className="tikz-engine-check"><DropdownMenu.ItemIndicator><Check size={14} aria-hidden /></DropdownMenu.ItemIndicator></span>{LATEX_ENGINE_LABELS[item]}
             </DropdownMenu.RadioItem>)}
           </DropdownMenu.RadioGroup>
         </DropdownMenu.Content>

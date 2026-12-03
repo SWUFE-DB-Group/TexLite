@@ -707,9 +707,10 @@ export class CollaborationService {
     room.doc.transact(() => room.meta.set("dictionaryRevision", randomUUID()), META_ORIGIN);
   }
 
-  signalChktexSetting(projectId: string): void {
+  signalCompilerSettings(projectId: string): void {
     const room = this.rooms.get(projectId);
     if (!room) return;
+    // Reuse the settings invalidation key already understood by older clients.
     room.doc.transact(() => room.meta.set("chktexSettingsRevision", randomUUID()), META_ORIGIN);
   }
 

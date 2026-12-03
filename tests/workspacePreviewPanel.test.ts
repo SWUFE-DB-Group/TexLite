@@ -29,6 +29,12 @@ function render(overrides: Partial<WorkspacePreviewPanelProps> = {}): string {
 }
 
 describe("uncompiled PDF preview", () => {
+  it("places the producing engine before the PDF size and timestamp", async () => {
+    await i18n.changeLanguage("en");
+    const html = render({ pdfEngine: "xelatex", pdfSizeBytes: 2048, pdfCompiledLabel: "12/03 14:30" });
+    expect(html).toContain("<small>XeLaTeX · 2.0 KB · Updated 12/03 14:30</small>");
+  });
+
   it("places on-demand font diagnostics before recovery", () => {
     const html = render({ previewTab: "diagnostics", diagnosticTab: "fonts" });
     expect(html.indexOf(i18n.t("editor.pdfFonts.tab"))).toBeLessThan(html.indexOf(i18n.t("editor.clean")));

@@ -1193,21 +1193,21 @@ Standalone document.
       const created = await app.inject({ method: "POST", url: "/api/projects", headers: { cookie }, payload: { name: "Final compiler warnings" } });
       const url = "/api/projects/" + created.json().project.id + "/compile";
       const compiled = await app.inject({ method: "POST", url, headers: { cookie } });
-      expect(compiled.json()).toMatchObject({ ok: true, log: expect.stringContaining("Citation 'resolved'"),
+      expect(compiled.json()).toMatchObject({ ok: true, pdfEngine: "pdflatex", log: expect.stringContaining("Citation 'resolved'"),
         diagnostics: { warnings: [{ message: "Persistent warning." }], errors: [] } });
       const latest = await app.inject({ method: "GET", url: url + "/latest", headers: { cookie } });
       expect(latest.json().latestRun).toMatchObject({ id: compiled.json().runId, log: compiled.json().log, diagnostics: compiled.json().diagnostics });
       const skipped = await app.inject({ method: "POST", url, headers: { cookie } });
-      expect(skipped.json()).toMatchObject({ ok: true, skipped: true, log: compiled.json().log, diagnostics: compiled.json().diagnostics });
+      expect(skipped.json()).toMatchObject({ ok: true, skipped: true, pdfEngine: "pdflatex", log: compiled.json().log, diagnostics: compiled.json().diagnostics });
 
       const updated = await app.inject({ method: "PUT", url: url.replace(/compile$/, "file"), headers: { cookie },
         payload: { path: "main.tex", content: "\\documentclass{article}\n% fail this compile\n\\begin{document}\nHi\n\\end{document}" } });
       expect(updated.statusCode).toBe(200);
       const failed = await app.inject({ method: "POST", url, headers: { cookie } });
-      expect(failed.json()).toMatchObject({ ok: false, pdfUrl: null,
+      expect(failed.json()).toMatchObject({ ok: false, pdfUrl: null, pdfEngine: null,
         diagnostics: { warnings: [], errors: [{ message: "Failed fixture." }] } });
       const reopened = await app.inject({ method: "GET", url: url + "/latest", headers: { cookie } });
-      expect(reopened.json()).toMatchObject({ pdfUrl: compiled.json().pdfUrl,
+      expect(reopened.json()).toMatchObject({ pdfUrl: compiled.json().pdfUrl, pdfEngine: "pdflatex",
         latestRun: { id: failed.json().runId, diagnostics: failed.json().diagnostics } });
     } finally {
       config.latexmk = originalLatexmk;
@@ -3222,6 +3222,8 @@ Second version.
     });
     const pdf = path.join(snapshot.outputDir, "main.pdf");
     fs.writeFileSync(pdf, "%PDF-1.4\nretained\n");
+    // Attribute the actual PDF even if the project's engine or the latest run differs.
+    fs.writeFileSync(path.join(snapshot.outputDir, "main.log"), "This is LuaHBTeX, Version 1.24.0\n");
     publishCompileArtifacts(config, projectId, snapshot, {
       ok: true, log: "Successful compile", diagnostics: { warnings: [], errors: [] }, pdfPath: pdf, synctexPath: null
     });
@@ -3232,6 +3234,7 @@ Second version.
     expect(latestCompile.json()).toMatchObject({
       hasPdf: true,
       pdfUrl: `/api/projects/${projectId}/pdf?mainFile=main.tex&run=${successfulRunId}`,
+      pdfEngine: "lualatex",
       latestRun: { id: failedRunId, status: "failed", log: "Latest compile failed" }
     });
     const retainedPdf = await app.inject({

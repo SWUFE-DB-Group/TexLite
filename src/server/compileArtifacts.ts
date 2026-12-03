@@ -6,6 +6,7 @@ import { outputRoot, resolveSourcePath, safeRelativePath, texFileStem } from "./
 import { isMainDocumentCandidateSync } from "./latexRoot.js";
 import { MAX_TEXT_PREVIEW_BYTES } from "./limits.js";
 import { withBasePath } from "../shared/basePath.js";
+import type { LatexEngine } from "../shared/latexEngines.js";
 
 export type PdfLoadingMode = "full" | "range";
 
@@ -45,6 +46,28 @@ export function compileRunPdf(
   const output = path.join(outputRoot(config, projectId), ".texlite", "runs", runId, "output");
   const pdf = path.join(output, `${texFileStem(mainFile)}.pdf`);
   return regularFileStat(pdf) ? { path: pdf, version: runId } : null;
+}
+
+/** Read the engine banner from this PDF's immutable final TeX log. The
+ * configured engine can differ (e.g. after a settings change or a latexmkrc). */
+export async function compiledPdfEngine(pdfPath: string | null | undefined): Promise<LatexEngine | null> {
+  if (!pdfPath) return null;
+  const logPath = `${pdfPath.slice(0, -".pdf".length)}.log`;
+  try {
+    if (!(await fs.promises.lstat(logPath)).isFile()) return null;
+    const handle = await fs.promises.open(logPath, "r");
+    try {
+      const buffer = Buffer.alloc(512);
+      const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+      const banner = /^\uFEFF?This is (pdfTeX|XeTeX|Lua(?:HB)?TeX)(?=[, \t])/.exec(buffer.toString("utf8", 0, bytesRead))?.[1];
+      if (banner === "pdfTeX") return "pdflatex";
+      if (banner === "XeTeX") return "xelatex";
+      if (banner === "LuaTeX" || banner === "LuaHBTeX") return "lualatex";
+    } finally {
+      await handle.close();
+    }
+  } catch { /* Missing diagnostic metadata must not hide a usable PDF. */ }
+  return null;
 }
 
 export function syncArtifacts(

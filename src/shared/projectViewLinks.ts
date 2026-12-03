@@ -1,3 +1,5 @@
+import type { LatexEngine } from "./latexEngines.js";
+
 /** Anonymous reading is a capability, never a user or project membership. */
 export interface ProjectViewLink {
   id: string;
@@ -16,11 +18,11 @@ export interface CreatedProjectViewLink {
 
 export interface SharedProjectData {
   siteName: string;
-  project: { name: string; mainFile: string; engine: "pdflatex" | "xelatex" | "lualatex" };
+  project: { name: string; mainFile: string; engine: LatexEngine };
   outline: Array<{ path: string; line: number; level: number; title: string }>;
   expiresAt: string | null;
   files: Array<{ path: string; type: "file" | "directory"; size?: number }>;
-  pdf: { url: string; size: number; loadingMode: "full" | "range"; compiledAt: string | null } | null;
+  pdf: { url: string; size: number; loadingMode: "full" | "range"; compiledAt: string | null; engine?: LatexEngine | null } | null;
 }
 
 export const viewLinkMessages = {

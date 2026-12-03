@@ -114,6 +114,9 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
   const [agentReviewFocus, setAgentReviewFocus] = useState<{ id: string; nonce: number } | null>(null);
   currentProjectId.current = projectId;
   const [project, setProject] = useState<Project | null>(null);
+  const compileEngineRequest = useRef<AbortController | null>(null);
+  const [changingCompileEngineFor, setChangingCompileEngineFor] = useState<string | null>(null);
+  useEffect(() => () => { compileEngineRequest.current?.abort(); }, [projectId]);
   const updateSharedMemberCount = useCallback((projectId: string, count: number) => {
     setProject((current) => current?.id === projectId && current.sharedMemberCount !== count
       ? { ...current, sharedMemberCount: count } : current);
@@ -344,7 +347,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
     commentsRevision,
     historyWarning,
     dictionaryRevision,
-    chktexSettingsRevision,
+    compilerSettingsRevision,
     localDraftReady,
     permission: collaborationPermission,
     reconnect: reconnectCollaboration,
@@ -624,18 +627,18 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
   }, [dictionaryRevision, projectId]);
 
   useEffect(() => {
-    if (!chktexSettingsRevision) return;
+    if (!compilerSettingsRevision) return;
     const controller = new AbortController();
     void api<{ project: Project }>(`/api/projects/${projectId}`, { signal: controller.signal })
       .then(({ project: currentProject }) => {
         if (controller.signal.aborted) return;
         setProject((current) => current
-          ? { ...current, chktexEnabled: currentProject.chktexEnabled, texFmtConfig: currentProject.texFmtConfig }
+          ? { ...current, engine: currentProject.engine, chktexEnabled: currentProject.chktexEnabled, texFmtConfig: currentProject.texFmtConfig }
           : currentProject);
       })
       .catch((error) => { if (!isAbortError(error)) setError(errorMessage(error)); });
     return () => controller.abort();
-  }, [chktexSettingsRevision, projectId]);
+  }, [compilerSettingsRevision, projectId]);
 
   useEffect(() => {
     if (!project || collaborationStatus !== "connected" || collaborationPermission === project.permission) return;
@@ -1248,7 +1251,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
     return () => window.clearTimeout(timer);
   }, [activeFile, comments, sidePanel, targetMention]);
   const {
-    pdfUrl, pdfIdentity, pdfCompiledAt, pdfSizeBytes, pdfLoadingMode, pdfLoading, compileLog, compileDiagnostics, compileOutcome,
+    pdfUrl, pdfIdentity, pdfCompiledAt, pdfEngine, pdfSizeBytes, pdfLoadingMode, pdfLoading, compileLog, compileDiagnostics, compileOutcome,
     artifacts, artifactPreview, artifactLoading, editorNotice, localCompiling, cancelling, cleaning,
     compile, cancelCompile, cleanCompile, viewArtifact, pdfDisplayed
   } = useProjectCompilation({
@@ -1259,6 +1262,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
     getCurrentMainFile,
     initialLatest: preload?.projectId === projectId ? preload.latestCompile : null,
     collaborationSynced,
+    engineChangePending: () => Boolean(compileEngineRequest.current),
     pdfVisible: previewSurface === "pdf" && workspaceLayout !== "editor-only",
     sharedState: compileState,
     onSharedState: setCompileState,
@@ -1464,6 +1468,37 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
   const sharedCompiling = compileState?.mainFile === activeMainFile
     && (compileState.status === "queued" || compileState.status === "running");
   const compileBusy = localCompiling || sharedCompiling || cleaning;
+  const changeCompileEngine = async (engine: Project["engine"]) => {
+    if (readOnly || compileBusy || compileEngineRequest.current || project.permission !== "owner"
+      || engine === project.engine || (site.allowedEngines && !site.allowedEngines.includes(engine))) return;
+    const previous = project.engine;
+    const controller = new AbortController();
+    compileEngineRequest.current = controller;
+    setChangingCompileEngineFor(projectId);
+    setError("");
+    const endpoint = `/api/projects/${projectId}`;
+    const stillCurrent = () => currentProjectId.current === projectId && !controller.signal.aborted;
+    const applyEngine = (updated: Project) => {
+      if (stillCurrent()) setProject((current) => current?.id === updated.id && current.engine === previous ? { ...current, engine: updated.engine } : current);
+    };
+    try {
+      const { project: updated } = await api<{ project: Project }>(endpoint, {
+        method: "PATCH", signal: controller.signal, body: JSON.stringify({ engine, expectedSettings: { engine: previous } })
+      });
+      applyEngine(updated);
+    } catch (error) {
+      if (!stillCurrent() || isAbortError(error)) return;
+      if (error instanceof ApiError && error.code === "PROJECT_SETTINGS_CONFLICT") {
+        await api<{ project: Project }>(endpoint, { signal: controller.signal }).then(({ project: updated }) => applyEngine(updated)).catch(() => undefined);
+      }
+      if (stillCurrent()) setError(errorMessage(error));
+    } finally {
+      if (compileEngineRequest.current === controller) {
+        compileEngineRequest.current = null;
+        if (stillCurrent()) setChangingCompileEngineFor(null);
+      }
+    }
+  };
   const collaborativeText = activeFile ? collaboration.getText(activeFile) : null;
   const pdfCompiledLabel = pdfCompiledAt ? formatDateTime(pdfCompiledAt, i18n.resolvedLanguage, {
     month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit"
@@ -1694,6 +1729,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
       onToggleSettings={() => setSidePanel(sidePanel === "settings" ? null : "settings")}
       settingsOpen={sidePanel === "settings"} compileBusy={compileBusy} sharedCompiling={sharedCompiling}
       localCompiling={localCompiling} cancelling={cancelling} onCompile={() => void compile()} onCancelCompile={() => void cancelCompile()}
+      changingCompileEngine={changingCompileEngineFor === projectId} onCompileEngineChange={(engine) => void changeCompileEngine(engine)}
     />
     {protocolUpgradeRequired && <div className="workspace-update-banner" role="alert">
       <AlertTriangle size={15} />
@@ -1784,7 +1820,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
         commentsOpen={sidePanel === "comments"} onCommentsHost={setCommentsHost}
         projectId={projectId} activeMainFile={activeMainFile} previewTab={previewSurface} diagnosticTab={diagnosticTab}
         pdfUrl={pdfUrl} pdfLoadingMode={pdfLoadingMode} pdfLoading={pdfLoading} pdfCompiledAt={pdfCompiledAt}
-        pdfSizeBytes={pdfSizeBytes} pdfCompiledLabel={pdfCompiledLabel} pdfTargetLabel={pdfTargetLabel} pdfDownloadUrl={pdfDownloadUrl}
+        pdfSizeBytes={pdfSizeBytes} pdfEngine={pdfEngine} pdfCompiledLabel={pdfCompiledLabel} pdfTargetLabel={pdfTargetLabel} pdfDownloadUrl={pdfDownloadUrl}
         pdfTarget={pdfTarget} pdfViewport={pdfViewport} showPdfOutline={editorPreferences.showPdfOutline} activeFile={activeFile}
         compileBusy={compileBusy} compileLog={compileLog} compileDiagnostics={compileDiagnostics}
         artifacts={artifacts}

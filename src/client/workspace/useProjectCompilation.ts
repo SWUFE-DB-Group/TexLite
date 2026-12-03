@@ -20,6 +20,7 @@ interface UseProjectCompilationOptions {
   getCurrentMainFile?: () => string;
   initialLatest?: Promise<LatestCompileResponse> | null;
   collaborationSynced: boolean;
+  engineChangePending?: () => boolean;
   pdfVisible: boolean;
   sharedState: SharedCompileState | null;
   onSharedState: Dispatch<SetStateAction<SharedCompileState | null>>;
@@ -330,7 +331,7 @@ export function useProjectCompilation(options: UseProjectCompilationOptions) {
 
   /** Resolves with the response this request received, or null when none applies. */
   const compile = async (engine?: Project["engine"]): Promise<CompileResponse | null> => {
-    if (!project || project.permission === "read" || !collaborationSynced) return null;
+    if (!project || project.permission === "read" || !collaborationSynced || (engine === undefined && callbacks.current.engineChangePending?.())) return null;
     const requestedMainFile = callbacks.current.resolveCompileMainFile?.() || currentMainFile();
     const id = targetKey(projectId, requestedMainFile);
     const shared = callbacks.current.sharedState;
@@ -465,7 +466,7 @@ export function useProjectCompilation(options: UseProjectCompilationOptions) {
 
   const visible = selectionVisible ? snapshot : null;
   return {
-    pdfUrl: visible?.pdf?.url ?? "", pdfCompiledAt: visible?.pdf?.compiledAt ?? null,
+    pdfUrl: visible?.pdf?.url ?? "", pdfCompiledAt: visible?.pdf?.compiledAt ?? null, pdfEngine: visible?.pdf?.engine ?? null,
     pdfIdentity: visible?.pdf?.identity ?? null,
     pdfSizeBytes: visible?.pdf?.sizeBytes ?? null, pdfLoadingMode: visible?.pdf?.loadingMode ?? "full",
     pdfLoading: Boolean((initialLoad?.owner === owner && !initialLoad.controller.signal.aborted) || (sharedLoad?.owner === owner && !sharedLoad.controller.signal.aborted)),

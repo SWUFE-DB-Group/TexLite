@@ -6,7 +6,7 @@ import { WorkspaceSyncSeparator } from "./WorkspaceSyncSeparator";
 import { WorkspaceCommentsSlot } from "./WorkspaceCommentsSlot";
 import { WorkspaceMobileSyncButton } from "./WorkspaceMobileSyncButton";
 import type { CompileDiagnostics } from "../compileDiagnostics";
-import type { FileEntry } from "../types";
+import type { FileEntry, Project } from "../types";
 import type { PdfTarget } from "../PdfPreview";
 import { PdfDocumentIcon } from "../PdfDocumentIcon";
 import { WorkspacePreviewHeader } from "./WorkspacePreviewHeader";
@@ -44,6 +44,7 @@ export interface WorkspacePreviewPanelProps {
   pdfLoadingMode: "full" | "range";
   pdfLoading: boolean;
   pdfCompiledAt: string | null;
+  pdfEngine?: Project["engine"] | null;
   pdfSizeBytes: number | null;
   pdfCompiledLabel: string;
   pdfTargetLabel: string;
@@ -82,7 +83,7 @@ export interface WorkspacePreviewPanelProps {
 
 export function WorkspacePreviewPanel({
   commentsOpen = false, onCommentsHost, mobileSync = false,
-  projectId, activeMainFile, previewTab, diagnosticTab, pdfUrl, pdfLoadingMode, pdfLoading, pdfCompiledAt, pdfSizeBytes,
+  projectId, activeMainFile, previewTab, diagnosticTab, pdfUrl, pdfLoadingMode, pdfLoading, pdfCompiledAt, pdfEngine, pdfSizeBytes,
   pdfCompiledLabel, pdfTargetLabel, pdfDownloadUrl, pdfTarget, pdfViewport, showPdfOutline, activeFile, compileBusy, compileLog,
   compileDiagnostics, artifacts, artifactPreview, artifactLoading, cleaning, readOnly,
   collaborationSynced, workspaceLayout, showSyncResize, selectPreviewTab, changeWorkspaceLayout,
@@ -122,7 +123,7 @@ export function WorkspacePreviewPanel({
         disabled={shownMarkdown.source === null} onClick={showMarkdownInSource} />}
         <WorkspaceCommentsSlot open={commentsOpen} onHost={onCommentsHost} />
       <section className="preview-panel">
-        <WorkspacePreviewHeader mainFile={activeMainFile} targetLabel={pdfTargetLabel} compiledAt={pdfCompiledAt} compiledLabel={pdfCompiledLabel} sizeBytes={pdfSizeBytes}
+        <WorkspacePreviewHeader mainFile={activeMainFile} targetLabel={pdfTargetLabel} compiledAt={pdfCompiledAt} compiledLabel={pdfCompiledLabel} engine={pdfEngine} sizeBytes={pdfSizeBytes}
           downloadUrl={pdfDownloadUrl} activeSurface={previewTab} onSelect={selectPreviewTab} diagnosticCount={warnings.length + errors.length} markdownFile={markdown?.path} compiling={compileBusy} />
         {previewTab === "diagnostics" && <div className="preview-subtabs" role="tablist" aria-label={t("editor.outputTabs")}>
           <button role="tab" aria-selected={diagnosticTab === "log"} className={diagnosticTab === "log" ? "active" : ""} onClick={() => selectPreviewTab("log")}><Logs size={13} />{t("editor.log")}</button>

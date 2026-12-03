@@ -17,6 +17,7 @@ import { useSuccessNotice } from "../SuccessNotice";
 import { SaveButton } from "../SaveButton";
 import type { WritingCheckOverview } from "../writingIssues";
 import { WritingCheckResults } from "./WritingCheckResults";
+import { LATEX_ENGINES, LATEX_ENGINE_LABELS } from "../../shared/latexEngines";
 
 function BrowserToolStatus({ name, state, label, reloadLabel, onReload, compact = false }: {
   name: string; state: ClientToolRuntimeState; label: string; reloadLabel: string; onReload: () => void; compact?: boolean;
@@ -86,6 +87,12 @@ export function ProjectSettings({ onClose, project, projectId, site, files, dict
   useEffect(() => setAppearancePreferences(editorPreferences), [editorPreferences]);
   useEffect(() => setTerminalDraft(terminalPreferences), [terminalPreferences]);
   useEffect(() => {
+    const previous = savedCompilerSettings.current.engine;
+    if (previous === project.engine) return;
+    setEngine((draft) => draft === previous ? project.engine : draft);
+    savedCompilerSettings.current = { ...savedCompilerSettings.current, engine: project.engine };
+  }, [project.engine]);
+  useEffect(() => {
     const nextTexFmtConfig = project.texFmtConfig ?? DEFAULT_TEX_FMT_CONFIG;
     if (savedCompilerSettings.current.texFmtConfig === nextTexFmtConfig) return;
     setTexFmtConfig((current) => current === savedCompilerSettings.current.texFmtConfig ? nextTexFmtConfig : current);
@@ -135,7 +142,7 @@ export function ProjectSettings({ onClose, project, projectId, site, files, dict
   }, [projectId, files, settingsTab]);
   const displayedMainFileOptions = mainFileOptions ?? [project.mainFile];
   const invalidCurrentMainFile = mainFileOptions !== null && !mainFileOptions.includes(mainFile);
-  const engineOptions = site.allowedEngines ?? ["pdflatex", "xelatex", "lualatex"];
+  const engineOptions = site.allowedEngines ?? LATEX_ENGINES;
   const engineAvailable = engineOptions.includes(engine);
   const saveCompilerSettings = async () => {
     if (compilerSaveRef.current) return;
@@ -311,8 +318,8 @@ export function ProjectSettings({ onClose, project, projectId, site, files, dict
       <label>{t("projectSettings.mainFile")}<select disabled={!canManage || savingCompiler || mainFileOptions === null || mainFileOptions.length === 0} value={mainFile} onChange={(event) => setMainFile(event.target.value)}>{invalidCurrentMainFile && <option value={mainFile} disabled>{t("projectSettings.invalidMainFileOption", { path: mainFile })}</option>}{displayedMainFileOptions.map((filePath) => <option value={filePath} key={filePath}>{filePath}</option>)}</select></label>
       <label>{t(rcEnabled && rcFiles.length > 0 && site.allowProjectLatexmkrc !== false ? "projectSettings.defaultEngine" : "projectSettings.engine")}
         <select disabled={!canManage || savingCompiler} value={engineAvailable ? engine : ""} onChange={(event) => setEngine(event.target.value as Project["engine"])}>
-          {!engineAvailable && <option value="" disabled>{engine} · {t("projectSettings.toolStatus.unavailable")}</option>}
-          {engineOptions.map((item) => <option key={item} value={item}>{item}</option>)}
+          {!engineAvailable && <option value="" disabled>{LATEX_ENGINE_LABELS[engine]} · {t("projectSettings.toolStatus.unavailable")}</option>}
+          {engineOptions.map((item) => <option key={item} value={item}>{LATEX_ENGINE_LABELS[item]}</option>)}
         </select>
       </label>
       <div className="editor-preference compiler-check-option"><label className="editor-checkbox"><input type="checkbox" disabled={!canManage || savingCompiler} checked={chktexEnabled} onChange={(event) => setChktexEnabled(event.target.checked)} /><FileCheck2 size={15} /><span>{t("chktex.enabled")}</span></label><p className="field-hint">{t("chktex.description")} <a href="https://www.nongnu.org/chktex/" target="_blank" rel="noreferrer">ChkTeX</a></p></div>

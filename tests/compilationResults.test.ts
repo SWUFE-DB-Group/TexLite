@@ -15,11 +15,14 @@ const owner = (restore = true) => new CompilationResults({ projectId: "paper", m
 describe("compilation result ownership", () => {
   it("keeps latest-run and retained-PDF identities distinct after a failed compile", () => {
     const state = owner();
-    const response = { ...latest("failed", false), pdfUrl: "/pdf?run=successful" };
+    const response = { ...latest("failed", false), pdfUrl: "/pdf?run=successful", pdfEngine: "xelatex" as const };
     const received = state.receiveLatest(response, "initial")!;
     expect(received.snapshot.run).toMatchObject({ identity: { projectId: "paper", mainFile: "main.tex", runId: "failed" }, outcome: "failed" });
-    expect(received.snapshot.pdf).toMatchObject({ identity: { projectId: "paper", mainFile: "main.tex", runId: "successful" }, loadingMode: "range" });
+    expect(received.snapshot.pdf).toMatchObject({ identity: { projectId: "paper", mainFile: "main.tex", runId: "successful" }, loadingMode: "range", engine: "xelatex" });
     expect(received.focusPdf).toBe(false);
+    state.beginCompile();
+    expect(state.receiveLocal(result("another-failure", false))?.snapshot.pdf?.engine).toBe("xelatex");
+    expect(state.receiveLocal(result("new-pdf"))?.snapshot.pdf?.engine).toBeNull();
   });
 
   it.each([true, false])("does not let bootstrap replace a local completion (ok=%s)", (ok) => {

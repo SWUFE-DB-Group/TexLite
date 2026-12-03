@@ -75,6 +75,26 @@ describe("project collaboration", () => {
     } finally { peers.forEach((peer) => peer.destroy()); }
   });
 
+  it("broadcasts a project engine change without starting a compile", async () => {
+    const headers = { cookie: adminCookie };
+    const created = await app.inject({ method: "POST", url: "/api/projects", headers, payload: { name: "Shared compile settings" } });
+    const { id, engine } = created.json().project;
+    const url = `/api/projects/${id}`;
+    const peer = await TestPeer.connect(app, id, adminCookie, { id: adminId, username: "admin", name: "Administrator" });
+    try {
+      const meta = peer.doc.getMap("texlite:meta");
+      const previousRevision = meta.get("chktexSettingsRevision");
+      const response = await app.inject({ method: "PATCH", url, headers, payload: { engine: "lualatex", expectedSettings: { engine } } });
+      expect(response.statusCode, response.body).toBe(200);
+      expect(response.json().project.engine).toBe("lualatex");
+      await waitFor(() => meta.get("chktexSettingsRevision") !== previousRevision);
+      expect(db.prepare("SELECT id FROM compile_runs WHERE project_id = ?").all(id)).toEqual([]);
+      const stale = await app.inject({ method: "PATCH", url, headers, payload: { engine: "xelatex", expectedSettings: { engine } } });
+      expect(stale.statusCode).toBe(409);
+      expect((await app.inject({ method: "GET", url, headers })).json().project.engine).toBe("lualatex");
+    } finally { peer.destroy(); }
+  });
+
   it("closes idle collaboration at session expiry without waiting for a client message", async () => {
     const created = await app.inject({ method: "POST", url: "/api/projects", headers: { cookie: adminCookie }, payload: { name: "Expiring collaboration" } });
     const cookie = await login(app, "admin", "administrator password");

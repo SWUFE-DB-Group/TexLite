@@ -740,7 +740,7 @@
     "demoteTitle": "移除管理员权限", "demoteDescription": "确定将 @{{username}} 降为普通用户吗？其将无法再管理用户。", "demoteConfirm": "设为普通用户",
     "denyProjectCreationTitle": "移除项目创建权限", "denyProjectCreationDescription": "确定移除 @{{username}} 创建新项目的权限吗？其已有项目访问权限不受影响。", "denyProjectCreationConfirm": "移除权限"
   },
-  "compileControls": { "cancel": "取消编译", "cancelling": "正在取消…", "cancelled": "编译已取消。" },
+  "compileControls": { "settings": "编译配置", "withEngine": "使用 {{engine}} 编译", "ownerOnly": "只有项目所有者可以切换编译引擎。", "cancel": "取消编译", "cancelling": "正在取消…", "cancelled": "编译已取消。" },
   "footer": { "tagline": "面向小型研究团队的自托管 LaTeX 协作平台", "copyright": "© {{year}}" },
   "completions": {
     "projectCommand": "项目命令", "projectCommandArgs_one": "项目命令（{{count}} 个参数）", "projectCommandArgs_other": "项目命令（{{count}} 个参数）", "projectMacro": "项目宏", "expl3Command": "Expl3 项目命令", "mathOperator": "项目数学算子",

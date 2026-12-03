@@ -218,6 +218,15 @@ describe("configuration", () => {
     expect(() => loadConfig()).toThrow(/latex\.allowedEngines.*xelatex/);
   });
 
+  it("normalizes LaTeX engine casing in configuration and rejects case-only duplicates", () => {
+    const configPath = path.join(root, "texlite.config.json");
+    process.env.TEXLITE_CONFIG = configPath;
+    fs.writeFileSync(configPath, JSON.stringify({ latex: { defaultEngine: "XeLaTeX", allowedEngines: ["PDFLATEX", "xelatex", "LuaLaTeX"] } }));
+    expect(loadConfig()).toMatchObject({ defaultEngine: "xelatex", allowedEngines: ["pdflatex", "xelatex", "lualatex"] });
+    fs.writeFileSync(configPath, JSON.stringify({ latex: { defaultEngine: "XeLaTeX", allowedEngines: ["XeLaTeX", "xelatex"] } }));
+    expect(() => loadConfig()).toThrow(/latex\.allowedEngines.*duplicate/);
+  });
+
   it("reports a data path that is a file", () => {
     const blocked = path.join(root, "not-a-directory");
     fs.writeFileSync(blocked, "file");

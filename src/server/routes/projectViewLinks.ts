@@ -13,7 +13,7 @@ import { requireViewLink, viewCookieName, viewLinkJson, type ViewLinkRow } from 
 import { decryptViewLinkToken, encryptViewLinkToken } from "../viewLinkTokens.js";
 import { listProjectFilesAsync, resolveSourcePath, safeRelativePath } from "../files.js";
 import { isTextContent, MAX_TEXT_EDITOR_BYTES, resourceFileKind } from "../../shared/fileTypes.js";
-import { availablePdf, pdfLoadingMode } from "../compileArtifacts.js";
+import { availablePdf, compiledPdfEngine, pdfLoadingMode } from "../compileArtifacts.js";
 import { withBasePath } from "../../shared/basePath.js";
 import { parseByteRange } from "../byteRange.js";
 import type { SharedProjectData } from "../../shared/projectViewLinks.js";
@@ -120,12 +120,13 @@ export function registerProjectViewLinkRoutes(app: FastifyInstance, { db, config
           try { size = (await fs.promises.stat(pdf.path)).size; }
           catch (error) { if (!missingFile(error)) throw error; }
         }
+        const engine = size === null ? null : await compiledPdfEngine(pdf?.path);
         requireViewLink(db, request);
         const run = pdf ? db.prepare("SELECT finished_at FROM compile_runs WHERE id = ? AND project_id = ? AND status = 'succeeded'")
           .get(pdf.version, row.project_id) as { finished_at: string | null } | undefined : undefined;
         return { siteName: config.siteName, outline, project: { name: project.name, mainFile: project.main_file, engine: project.engine }, expiresAt: row.expires_at,
           files: files.map(({ path, type, size }) => ({ path, type, ...(size !== undefined ? { size } : {}) })),
-          pdf: pdf && size !== null ? { size, compiledAt: run?.finished_at ?? null, loadingMode: pdfLoadingMode(config, size),
+          pdf: pdf && size !== null ? { size, engine, compiledAt: run?.finished_at ?? null, loadingMode: pdfLoadingMode(config, size),
             url: withBasePath(config.basePath, `/api/shared/${row.id}/pdf?version=${encodeURIComponent(pdf.version)}`) } : null };
       }, { preflight: () => { requireViewLink(db, request); } });
     });

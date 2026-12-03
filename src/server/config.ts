@@ -3,9 +3,9 @@ import path from "node:path";
 import { defaultDataDirectory, packageClientDirectory, resolveConfigPath } from "./runtimePaths.js";
 import { normalizeBasePath, ROOT_BASE_PATH } from "../shared/basePath.js";
 import { DEFAULT_DRAWIO_EDITOR_URL, parseDrawioEditorUrl } from "../shared/drawio.js";
+import { LATEX_ENGINES, isLatexEngine as isEngine, type LatexEngine } from "../shared/latexEngines.js";
 
-export const LATEX_ENGINES = ["pdflatex", "xelatex", "lualatex"] as const;
-export type LatexEngine = typeof LATEX_ENGINES[number];
+export { LATEX_ENGINES, isEngine, type LatexEngine };
 export const PDF_LOADING_STRATEGIES = ["auto", "full", "range"] as const;
 export type PdfLoadingStrategy = typeof PDF_LOADING_STRATEGIES[number];
 
@@ -105,15 +105,15 @@ export function loadConfig(configPathOverride?: string): Config {
   const clientDir = resolveConfiguredPath("TEXLITE_CLIENT_DIR", configuredClientDir, configDirectory);
 
   const configuredEngine: unknown = setting("latex.defaultEngine", process.env.TEXLITE_DEFAULT_ENGINE, fileConfig.latex?.defaultEngine, CONFIG_DEFAULTS.defaultEngine);
-  if (!isEngine(configuredEngine)) {
+  const defaultEngine = configuredLatexEngine(configuredEngine);
+  if (!defaultEngine) {
     throw configurationError("latex.defaultEngine", `must be one of ${LATEX_ENGINES.join(", ")}; received ${displayValue(configuredEngine)}`);
   }
-  const defaultEngine = configuredEngine;
 
   const configuredAllowed = fileConfig.latex?.allowedEngines;
   const allowedEngines = configuredAllowed === undefined
     ? [...LATEX_ENGINES]
-    : configuredAllowed.map((engine) => engine as LatexEngine);
+    : configuredAllowed.map((engine) => configuredLatexEngine(engine)!);
   if (!allowedEngines.includes(defaultEngine)) {
     throw configurationError("latex.allowedEngines", `must include the configured default engine “${defaultEngine}”`);
   }
@@ -301,8 +301,9 @@ function resolveBasePath(fileConfig: FileConfig): string {
   return basePath;
 }
 
-export function isEngine(value: unknown): value is LatexEngine {
-  return typeof value === "string" && (LATEX_ENGINES as readonly string[]).includes(value);
+function configuredLatexEngine(value: unknown): LatexEngine | null {
+  const normalized = typeof value === "string" ? value.toLowerCase() : null;
+  return isEngine(normalized) ? normalized : null;
 }
 
 function isPdfLoadingStrategy(value: unknown): value is PdfLoadingStrategy {
@@ -365,7 +366,7 @@ function validateFileConfig(config: FileConfig): void {
 
   const latex = optionalSection(config.latex, "latex");
   optionalString(latex?.latexmk, "latex.latexmk", { min: 1, max: 256 });
-  if (latex && Object.prototype.hasOwnProperty.call(latex, "defaultEngine") && !isEngine(latex.defaultEngine)) {
+  if (latex && Object.prototype.hasOwnProperty.call(latex, "defaultEngine") && !configuredLatexEngine(latex.defaultEngine)) {
     throw configurationError("latex.defaultEngine", `must be one of ${LATEX_ENGINES.join(", ")}; received ${displayValue(latex.defaultEngine)}`);
   }
   optionalInteger(latex?.compileTimeoutSeconds, "latex.compileTimeoutSeconds", CONFIG_LIMITS.compileTimeoutSeconds);
@@ -374,8 +375,8 @@ function validateFileConfig(config: FileConfig): void {
     if (!Array.isArray(latex.allowedEngines) || latex.allowedEngines.length === 0) {
       throw configurationError("latex.allowedEngines", `must be a non-empty list containing only ${LATEX_ENGINES.join(", ")}`);
     }
-    const engines = latex.allowedEngines;
-    if (engines.some((engine) => !isEngine(engine))) {
+    const engines = latex.allowedEngines.map(configuredLatexEngine);
+    if (engines.includes(null)) {
       throw configurationError("latex.allowedEngines", `must contain only ${LATEX_ENGINES.join(", ")}`);
     }
     if (new Set(engines).size !== engines.length) {

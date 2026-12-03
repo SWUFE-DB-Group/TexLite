@@ -1,8 +1,8 @@
+import { LATEX_ENGINES, LATEX_ENGINE_LABELS } from "./latexEngines.js";
+
 export const COMPILER_VERSION_TOOLS = [
   { id: "texlive", name: "TeX Live" },
-  { id: "pdflatex", name: "pdfLaTeX" },
-  { id: "xelatex", name: "XeLaTeX" },
-  { id: "lualatex", name: "LuaLaTeX" },
+  ...LATEX_ENGINES.map((id) => ({ id, name: LATEX_ENGINE_LABELS[id] })),
   { id: "latexmk", name: "latexmk" },
   { id: "bibtex", name: "BibTeX" },
   { id: "biber", name: "Biber" },

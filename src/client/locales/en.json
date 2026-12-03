@@ -752,7 +752,7 @@
     "demoteTitle": "Remove administrator access", "demoteDescription": "Make @{{username}} a regular user? They will no longer be able to manage users.", "demoteConfirm": "Make user",
     "denyProjectCreationTitle": "Remove project creation", "denyProjectCreationDescription": "Remove @{{username}}’s permission to create new projects? Their existing project access is unchanged.", "denyProjectCreationConfirm": "Remove permission"
   },
-  "compileControls": { "cancel": "Cancel compile", "cancelling": "Cancelling…", "cancelled": "Compilation cancelled." },
+  "compileControls": { "settings": "Compile settings", "withEngine": "Compile with {{engine}}", "ownerOnly": "Only the project owner can change the compiler.", "cancel": "Cancel compile", "cancelling": "Cancelling…", "cancelled": "Compilation cancelled." },
   "footer": { "tagline": "Self-hosted LaTeX collaboration for small research teams", "copyright": "© {{year}}" },
   "completions": {
     "projectCommand": "Project command", "projectCommandArgs_one": "Project command ({{count}} argument)", "projectCommandArgs_other": "Project command ({{count}} arguments)", "projectMacro": "Project macro",

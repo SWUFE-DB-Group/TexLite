@@ -1877,6 +1877,9 @@
     "denyProjectCreationConfirm": "移除權限"
   },
   "compileControls": {
+    "settings": "編譯設定",
+    "withEngine": "使用 {{engine}} 編譯",
+    "ownerOnly": "只有專案擁有者可以切換編譯引擎。",
     "cancel": "取消編譯",
     "cancelling": "正在取消…",
     "cancelled": "編譯已取消。"
