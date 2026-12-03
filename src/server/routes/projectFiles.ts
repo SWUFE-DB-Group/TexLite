@@ -585,17 +585,18 @@ export function registerProjectFileRoutes(app: FastifyInstance, context: Project
           throw error;
         }
         const replacing = overwrite === "1";
-        if (fs.existsSync(absolute) && fs.statSync(absolute).isDirectory()) {
+        const existed = fs.existsSync(absolute);
+        if (existed && fs.statSync(absolute).isDirectory()) {
           return apiError(reply, 409, "PATH_EXISTS", { path: relative });
         }
-        if (!replacing && fs.existsSync(absolute)) {
+        if (!replacing && existed) {
           return apiError(reply, 409, "FILE_EXISTS", { path: relative });
         }
         const uploadedBytes = isCollaborativeTextFile(relative) && byteLength <= maxCollaborativeFileBytes(config)
           ? fs.readFileSync(tmpPath) : null;
         const collaborativeText = uploadedBytes !== null && isTextContent(uploadedBytes);
         let previousContent: string | null = null;
-        if (replacing && collaborativeText && fs.existsSync(absolute)) {
+        if (replacing && collaborativeText && existed) {
           // runWrite() has flushed any live Yjs edits before entering this
           // callback. Prefer the room's text so comment anchors are based on
           // exactly what collaborators last saved, then fall back to disk for
@@ -627,7 +628,7 @@ export function registerProjectFileRoutes(app: FastifyInstance, context: Project
           }
           collaboration.updateFile(id, relative, content, user.id);
         } else {
-          if (collaboration.fileContent(id, relative) !== null) collaboration.removePath(id, relative);
+          if (existed && isCollaborativeTextFile(relative)) collaboration.removePath(id, relative);
           collaboration.invalidateSourceTree(id, relative);
         }
         recordHistory(id, user.id, "file", [relative]);

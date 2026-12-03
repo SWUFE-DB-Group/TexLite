@@ -305,6 +305,11 @@ const databaseMigrations: readonly DatabaseMigration[] = [
     if (missingColumn(db, "users", "show_project_counts")) {
       db.exec("ALTER TABLE users ADD COLUMN show_project_counts INTEGER NOT NULL DEFAULT 1 CHECK (show_project_counts IN (0, 1))");
     }
+  } },
+  { version: 32, name: "retire_agent_review_for_removed_source", apply: (db) => {
+    if (missingColumn(db, "project_edit_segments", "agent_review_retired")) {
+      db.exec("ALTER TABLE project_edit_segments ADD COLUMN agent_review_retired INTEGER NOT NULL DEFAULT 0");
+    }
   } }
 ];
 

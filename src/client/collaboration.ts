@@ -39,7 +39,8 @@ const {
   Maintenance: MESSAGE_MAINTENANCE,
   Permission: MESSAGE_PERMISSION,
   CompileStates: MESSAGE_COMPILE_STATES,
-  FormatLease: MESSAGE_FORMAT_LEASE
+  FormatLease: MESSAGE_FORMAT_LEASE,
+  AgentReview: MESSAGE_AGENT_REVIEW
 } = CollaborationMessageType;
 const FORMAT_LEASE_REQUEST_TIMEOUT_MS = 60_000;
 const WRITABLE_DRAFT_MARKER_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
@@ -160,6 +161,7 @@ export class ProjectCollaboration {
   ) => void>();
   private readonly protocolUpgradeListeners = new Set<() => void>();
   private readonly compileStateListeners = new Set<() => void>();
+  private readonly agentReviewListeners = new Set<() => void>();
   private readonly flushRequests = new Map<string, {
     resolve: (receipt: CollaborationSaveReceipt) => void;
     reject: (error: Error) => void;
@@ -336,6 +338,7 @@ export class ProjectCollaboration {
       encoding.writeVarUint(acknowledgement, MESSAGE_PROTOCOL);
       encoding.writeVarString(acknowledgement, epoch);
       encoding.writeVarUint(acknowledgement, COLLABORATION_PROTOCOL_VERSION);
+      encoding.writeVarUint(acknowledgement, 1); // Supports agent review invalidations.
       socket.send(encoding.toUint8Array(acknowledgement));
       const sync = encoding.createEncoder();
       encoding.writeVarUint(sync, MESSAGE_SYNC);
@@ -385,6 +388,9 @@ export class ProjectCollaboration {
       }
       this.authoritativeCompileStates = states;
       this.notifyCompileStateListeners();
+    };
+    this.provider.messageHandlers[MESSAGE_AGENT_REVIEW] = () => {
+      for (const listener of this.agentReviewListeners) listener();
     };
     this.provider.messageHandlers[MESSAGE_FORMAT_LEASE] = (_encoder, decoder) => {
       const status = decoding.readVarString(decoder);
@@ -486,6 +492,11 @@ export class ProjectCollaboration {
   onCompileStates(listener: () => void): () => void {
     this.compileStateListeners.add(listener);
     return () => this.compileStateListeners.delete(listener);
+  }
+
+  onAgentReview(listener: () => void): () => void {
+    this.agentReviewListeners.add(listener);
+    return () => this.agentReviewListeners.delete(listener);
   }
 
   get synced(): boolean {
@@ -781,6 +792,7 @@ export class ProjectCollaboration {
     this.draftResetFailureListeners.clear();
     this.protocolUpgradeListeners.clear();
     this.compileStateListeners.clear();
+    this.agentReviewListeners.clear();
     this.rejectFormatLeaseRequests(new Error("Collaboration connection closed"));
     this.clearFormatLeaseStates();
     this.formatLeaseListeners.clear();

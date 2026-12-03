@@ -53,7 +53,8 @@ const {
   Maintenance: MESSAGE_MAINTENANCE,
   Permission: MESSAGE_PERMISSION,
   CompileStates: MESSAGE_COMPILE_STATES,
-  FormatLease: MESSAGE_FORMAT_LEASE
+  FormatLease: MESSAGE_FORMAT_LEASE,
+  AgentReview: MESSAGE_AGENT_REVIEW
 } = CollaborationMessageType;
 /**
  * Increment this when a wire-level collaboration change cannot be decoded by
@@ -96,6 +97,7 @@ interface Connection {
   sessionTimer: NodeJS.Timeout | null;
   awarenessClientId: number | null;
   protocolVerified: boolean;
+  wantsAgentReview: boolean;
   protocolTimer: NodeJS.Timeout | null;
 }
 
@@ -189,7 +191,8 @@ export class CollaborationService {
   constructor(
     private readonly config: Config,
     private readonly db: DatabaseConnection,
-    private readonly onPersist?: (event: CollaborationPersistEvent) => void
+    private readonly onPersist?: (event: CollaborationPersistEvent) => void,
+    private readonly onRemovePath?: (projectId: string, filePath: string) => void
   ) {
     // Avatar SVGs are served separately; do not copy one on every editing message.
     this.userByIdStatement = db.prepare<[string], UserRow>(`SELECT id, username, display_name, avatar_style, password_hash,
@@ -607,14 +610,17 @@ export class CollaborationService {
   }
 
   removePath(projectId: string, filePathInput: string): void {
-    this.externalSources.get(projectId)?.written([filePathInput]);
+    const filePath = safeRelativePath(filePathInput).replace(/\/$/, "");
+    this.externalSources.get(projectId)?.written([filePath]);
+    this.onRemovePath?.(projectId, filePath);
     const room = this.rooms.get(projectId);
     if (!room) {
       this.invalidateProject(projectId);
       return;
     }
-    const filePath = safeRelativePath(filePathInput);
     const removed = [...room.allowedPaths].filter((candidate) => candidate === filePath || candidate.startsWith(`${filePath}/`));
+    room.pendingEditSegments = room.pendingEditSegments.filter((edit) =>
+      edit.filePath !== filePath && !edit.filePath.startsWith(`${filePath}/`));
     room.doc.transact(() => {
       for (const candidate of removed) {
         replaceText(this.trackedText(room, candidate), "");
@@ -649,6 +655,20 @@ export class CollaborationService {
     const room = this.rooms.get(projectId);
     if (!room) return;
     room.doc.transact(() => room.meta.set("commentsRevision", randomUUID()), META_ORIGIN);
+  }
+
+  /** An invalidation only, never the review contents or another user's activity. */
+  signalAgentReview(projectId: string, authors: ReadonlySet<string>): void {
+    const room = this.rooms.get(projectId);
+    if (!room || !authors.size) return;
+    const encoder = encoding.createEncoder();
+    encoding.writeVarUint(encoder, MESSAGE_AGENT_REVIEW);
+    const packet = encoding.toUint8Array(encoder);
+    const now = Date.now();
+    for (const connection of room.connections) {
+      if (connection.wantsAgentReview && authors.has(connection.user.id) && connection.session.expiresAt > now
+        && this.lookupProjectAccess(projectId, connection.user)) send(connection.socket, packet);
+    }
   }
 
   /** Refresh visible identities without disconnecting editors or touching source. */
@@ -1107,7 +1127,8 @@ export class CollaborationService {
     }
     const session = { id: sessionId, expiresAt: Date.parse(active.expires_at) };
     const connection: Connection = {
-      socket, user: account, session, sessionTimer: null, awarenessClientId: null, protocolVerified: false, protocolTimer: null
+      socket, user: account, session, sessionTimer: null, awarenessClientId: null, protocolVerified: false,
+      wantsAgentReview: false, protocolTimer: null
     };
     room.connections.add(connection);
     socket.binaryType = "arraybuffer";
@@ -1296,6 +1317,7 @@ export class CollaborationService {
       }
       if (!connection.protocolVerified) {
         connection.protocolVerified = true;
+        connection.wantsAgentReview = decoding.hasContent(decoder) && decoding.readVarUint(decoder) === 1;
         if (connection.protocolTimer) clearTimeout(connection.protocolTimer);
         connection.protocolTimer = null;
         this.sanitizeCompileStates(room);

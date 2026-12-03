@@ -19,7 +19,9 @@ export const CollaborationMessageType = {
   CompileStates: 8,
   // Ephemeral per-file formatter leases, intentionally outside Yjs state.
   // State packets may append the remaining lease duration in milliseconds.
-  FormatLease: 9
+  FormatLease: 9,
+  // Sent only to the edit author, and only to clients that opt in on handshake.
+  AgentReview: 10
 } as const;
 
 /** Increment only for an incompatible collaboration wire change. */

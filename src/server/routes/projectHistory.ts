@@ -113,7 +113,7 @@ export function registerProjectHistoryRoutes(app: FastifyInstance, context: Proj
     // Everything below is synchronous, so no autosave can interleave with it.
     return await projectMutations.runSnapshot(id, () => {
       const paths = (db.prepare(`SELECT DISTINCT file_path FROM project_edit_segments
-        WHERE project_id = ? AND author_id = ? AND has_agent = 1 ORDER BY file_path LIMIT ?`)
+        WHERE project_id = ? AND author_id = ? AND has_agent = 1 AND agent_review_retired = 0 ORDER BY file_path LIMIT ?`)
         .all(id, user.id, MAX_AGENT_CHANGE_FILES) as Array<{ file_path: string }>).map((row) => row.file_path);
       // A running agent's newest write may not have reached the edit chain yet.
       // Its file would not match the chain's end and look as if it had no changes.

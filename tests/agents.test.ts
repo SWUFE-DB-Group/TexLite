@@ -6,6 +6,8 @@ import { EventEmitter } from "node:events";
 import { Socket } from "node:net";
 import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
+import * as decoding from "lib0/decoding";
+import * as encoding from "lib0/encoding";
 import type { WebSocket } from "ws";
 import type { FastifyInstance } from "fastify";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -16,6 +18,7 @@ import { claudeAdapter } from "../src/server/agents/adapters/claude.js";
 import { agyAdapter } from "../src/server/agents/adapters/agy.js";
 import type { AgentAdapter } from "../src/server/agents/adapters/types.js";
 import { AGENT_IDS, AGENT_LABELS, agentInputChunks, parseAgentClientMessage, type AgentId, type AgentTask, type AgentServerMessage } from "../src/shared/agentProtocol.js";
+import { COLLABORATION_PROTOCOL_VERSION, CollaborationMessageType } from "../src/shared/collaborationProtocol.js";
 import { agentMessages } from "../src/shared/agentMessages.js";
 import { agentUiMessages } from "../src/client/agents/messages.js";
 import { agentTaskRoot, mergeAgentText } from "../src/server/agents/workspaces.js";
@@ -1615,6 +1618,59 @@ describe("agent HTTP and WebSocket permissions", () => {
     expect((await app!.inject({ url: `/api/projects/${projectId}/agent-changes`, headers: { cookie: cookies.editorCookie } })).json()).toEqual({ files: [] });
     expect((await app!.inject({ url: `/api/projects/${projectId}/agent-changes`, headers: { cookie: cookies.adminCookie } })).statusCode).toBe(404);
     expect((await app!.inject({ url: `/api/projects/${projectId}/agent-changes` })).statusCode).toBe(401);
+
+    // A newly created file at the same path with identical contents has no
+    // relation to the old review, even with no live collaboration room.
+    const fileRoute = `/api/projects/${projectId}/file`;
+    expect((await app!.inject({ method: "DELETE", url: `${fileRoute}?path=notes.txt`, headers: { cookie: cookies.editorCookie } })).statusCode).toBe(200);
+    expect((await app!.inject({ method: "POST", url: fileRoute, headers: { cookie: cookies.editorCookie },
+      payload: { path: "notes.txt", content: "Agent notes.\n" } })).statusCode).toBe(201);
+    const after = (await app!.inject({ url: `/api/projects/${projectId}/agent-changes`, headers: { cookie: cookies.ownerCookie } })).json();
+    expect(after.files).toEqual([own.files[0]]);
+    expect(db.prepare("SELECT has_agent, agent_review_retired FROM project_edit_segments WHERE project_id = ? AND file_path = 'notes.txt'").get(projectId))
+      .toEqual({ has_agent: 1, agent_review_retired: 1 });
+    expect((await versions()).find((v) => v.hasAgent)?.changedPaths).toContain("notes.txt");
+  });
+
+  it("invalidates review in the task author's other sessions after durable writes, not in collaborators or old clients", async () => {
+    const { ownerCookie, editorCookie } = await httpApp();
+    db.prepare("UPDATE agent_policy SET allowed = '[\"codex\"]' WHERE id = 1").run();
+    const connect = async (cookie: string, supportsReview: boolean) => {
+      const ready = deferred<void>();
+      const messages: number[] = [];
+      const socket = await app!.injectWS(`/api/collaboration/${projectId}`, { headers: { cookie } }, { onInit: (peer) => {
+        peer.on("message", (payload: Buffer) => {
+          const decoder = decoding.createDecoder(payload);
+          const type = decoding.readVarUint(decoder);
+          messages.push(type);
+          if (type === CollaborationMessageType.Protocol) {
+            const ack = encoding.createEncoder();
+            encoding.writeVarUint(ack, type);
+            encoding.writeVarString(ack, decoding.readVarString(decoder));
+            encoding.writeVarUint(ack, COLLABORATION_PROTOCOL_VERSION);
+            if (supportsReview) encoding.writeVarUint(ack, 1);
+            peer.send(encoding.toUint8Array(ack));
+          } else if (type === CollaborationMessageType.CompileStates) ready.resolve();
+        });
+      } });
+      await ready.promise;
+      return { socket, messages };
+    };
+    const peers = await Promise.all([connect(ownerCookie, true), connect(ownerCookie, true), connect(ownerCookie, false), connect(editorCookie, true)]);
+    const counts = () => peers.map(({ messages }) => messages.filter((message) => message === CollaborationMessageType.AgentReview).length);
+    const request = (url: string, method: "GET" | "POST", payload?: object) => app!.inject({ url, method, headers: { cookie: ownerCookie }, payload });
+    try {
+      const created = await request(`/api/projects/${projectId}/agent-tasks`, "POST", { agentId: "codex" });
+      expect(created.statusCode).toBe(201);
+      const task = created.json().task as AgentTask;
+      expect((await request(`/api/agent-tasks/${task.id}/start`, "POST")).statusCode).toBe(200);
+      fs.appendFileSync(workingFile(task), "\nA short task edited this source.\n");
+      expect((await request(`/api/agent-tasks/${task.id}/stop`, "POST")).statusCode).toBe(200);
+      await vi.waitFor(() => expect(counts()).toEqual([1, 1, 0, 0]));
+      const review = await request(`/api/projects/${projectId}/agent-changes`, "GET");
+      expect(review.json().files).toEqual([expect.objectContaining({ path: "main.tex" })]);
+      expect(counts()).toEqual([1, 1, 0, 0]);
+    } finally { for (const { socket } of peers) socket.terminate(); }
   });
 
   it("includes an agent's newest write in its reviewable changes before the next source scan", async () => {

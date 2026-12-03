@@ -4,6 +4,7 @@ import { scopedStorageKey } from "../basePath";
 import { errorMessage } from "../errors";
 import type { AgentChange, AgentChangeFile } from "../../shared/agentProtocol";
 import { isLocalStorageEvent, readStorageJson, writeStorageJson } from "../browserStorage";
+import type { ProjectCollaboration } from "../collaboration";
 
 /** A change still to review, with the file it belongs to. */
 export interface PendingAgentChange extends AgentChange {
@@ -21,18 +22,19 @@ export interface AgentChangeReview {
   refresh: () => void;
   /** Ask for a refresh shortly, for example when an editor holds unsaved text. */
   refreshSoon: () => void;
+  forgetPath: (path: string) => void;
   markReviewed: (change: AgentChange) => void;
   markAllReviewed: () => void;
 }
 
 /** While one of the user's agent tasks runs, its new changes appear this quickly. */
 const RUNNING_POLL_MS = 4_000;
+const INVALIDATION_DELAY_MS = 250;
+const FOCUS_REFRESH_COOLDOWN_MS = 5_000;
 const SOON_DELAY_MS = 2_000;
 /** "Soon" refreshes allowed per window, so an editor that never matches cannot loop. */
 const MAX_SOON_REFRESHES = 3;
 const SOON_WINDOW_MS = 30_000;
-/** Marks kept in this browser; beyond this the oldest ones with no current change go first. */
-const MAX_REVIEW_MARKS = 2_000;
 
 function storageKey(userId: string, projectId: string): string {
   return scopedStorageKey(`texlite-agent-review:${encodeURIComponent(userId)}:${encodeURIComponent(projectId)}`);
@@ -49,27 +51,12 @@ function writeReviewed(key: string, reviewed: ReadonlySet<string>): void {
 }
 
 /**
- * Absence from one result does not mean a change is gone: a file can briefly
- * not match its edit chain. Ids are never reused, so a leftover mark is harmless
- * and only the size limit removes marks, never one for a change still listed.
- */
-export function limitReviewed(reviewed: ReadonlySet<string>, present: ReadonlySet<string>, limit = MAX_REVIEW_MARKS): ReadonlySet<string> {
-  let excess = reviewed.size - limit;
-  if (excess <= 0) return reviewed;
-  const kept = new Set<string>();
-  for (const id of reviewed) {
-    if (excess > 0 && !present.has(id)) excess -= 1;
-    else kept.add(id);
-  }
-  return kept;
-}
-
-/**
  * The user's own coding-agent changes in a project, for manual review. The
  * server maps them to the current sources on each request; which ones were
  * reviewed is remembered only in this browser, per user and project.
  */
-export function useAgentChanges(userId: string, projectId: string, agentRunning: boolean): AgentChangeReview {
+export function useAgentChanges(userId: string, projectId: string, agentRunning: boolean,
+  collaboration?: Pick<ProjectCollaboration, "onAgentReview" | "provider">): AgentChangeReview {
   const key = storageKey(userId, projectId);
   const [files, setFiles] = useState<AgentChangeFile[]>([]);
   const [reviewed, setReviewed] = useState<ReadonlySet<string>>(() => readReviewed(key));
@@ -77,32 +64,52 @@ export function useAgentChanges(userId: string, projectId: string, agentRunning:
   const [error, setError] = useState("");
   const controller = useRef<AbortController | null>(null);
   const soonTimer = useRef<number | undefined>(undefined);
+  const invalidationTimer = useRef<number | undefined>(undefined);
   const soonBudget = useRef({ windowStart: 0, used: 0 });
-  const requesting = useRef(false);
+  const invalidated = useRef(false);
+  const lastRequestedAt = useRef(-Infinity);
 
-  const refresh = useCallback(() => {
-    controller.current?.abort();
+  const refresh = useCallback(function loadReview() {
+    window.clearTimeout(invalidationTimer.current);
+    invalidationTimer.current = undefined;
+    if (controller.current && !controller.current.signal.aborted) {
+      invalidated.current = true;
+      return;
+    }
+    invalidated.current = false;
     const current = new AbortController();
     controller.current = current;
-    requesting.current = true;
+    lastRequestedAt.current = Date.now();
     setLoading(true);
     void api<{ files: AgentChangeFile[] }>(`/api/projects/${encodeURIComponent(projectId)}/agent-changes`, { signal: current.signal })
       .then((result) => {
         if (current.signal.aborted) return;
         setFiles(result.files);
         setError("");
-        const present = new Set(result.files.flatMap((file) => file.changes.flatMap((change) => change.ids)));
-        setReviewed((previous) => {
-          const kept = limitReviewed(previous, present);
-          if (kept !== previous) writeReviewed(key, kept);
-          return kept;
-        });
       })
       .catch((reason: unknown) => {
         if (!current.signal.aborted) setError(errorMessage(reason));
       })
-      .finally(() => { if (controller.current === current) { requesting.current = false; setLoading(false); } });
-  }, [projectId, key]);
+      .finally(() => {
+        if (controller.current !== current) return;
+        controller.current = null;
+        if (!current.signal.aborted && invalidated.current && document.visibilityState !== "hidden") loadReview();
+        else setLoading(false);
+      });
+  }, [projectId]);
+
+  const invalidate = useCallback(() => {
+    invalidated.current = true;
+    if (document.visibilityState === "hidden" || invalidationTimer.current !== undefined) return;
+    invalidationTimer.current = window.setTimeout(() => { invalidationTimer.current = undefined; refresh(); }, INVALIDATION_DELAY_MS);
+  }, [refresh]);
+
+  const forgetPath = useCallback((path: string) => {
+    setFiles((current) => current.filter((file) => file.path !== path && !file.path.startsWith(`${path}/`)));
+    // A response computed before the deletion must not restore these notices.
+    controller.current?.abort();
+    invalidate();
+  }, [invalidate]);
 
   const refreshSoon = useCallback(() => {
     if (soonTimer.current !== undefined) return;
@@ -118,26 +125,44 @@ export function useAgentChanges(userId: string, projectId: string, agentRunning:
     setReviewed(readReviewed(key));
     setFiles([]);
     refresh();
-    const onTasks = () => refresh();
-    window.addEventListener("texlite:agent-tasks", onTasks);
+    const refreshOnFocus = () => {
+      if (document.visibilityState !== "hidden"
+        && (invalidated.current || Date.now() - lastRequestedAt.current >= FOCUS_REFRESH_COOLDOWN_MS)) invalidate();
+    };
+    window.addEventListener("texlite:agent-tasks", invalidate);
+    window.addEventListener("focus", refreshOnFocus);
+    document.addEventListener("visibilitychange", refreshOnFocus);
     // Another tab of this browser reviewed something.
     const onStorage = (event: StorageEvent) => {
       if (isLocalStorageEvent(event) && (event.key === key || event.key === null)) setReviewed(readReviewed(key));
     };
     window.addEventListener("storage", onStorage);
     return () => {
-      window.removeEventListener("texlite:agent-tasks", onTasks);
+      window.removeEventListener("texlite:agent-tasks", invalidate);
+      window.removeEventListener("focus", refreshOnFocus);
+      document.removeEventListener("visibilitychange", refreshOnFocus);
       window.removeEventListener("storage", onStorage);
       controller.current?.abort();
+      controller.current = null;
       window.clearTimeout(soonTimer.current);
       soonTimer.current = undefined;
+      window.clearTimeout(invalidationTimer.current);
+      invalidationTimer.current = undefined;
     };
-  }, [key, refresh]);
+  }, [key, refresh, invalidate]);
+
+  useEffect(() => {
+    if (!collaboration) return;
+    const onSync = (synced: boolean) => { if (synced) invalidate(); };
+    const stop = collaboration.onAgentReview(invalidate);
+    collaboration.provider.on("sync", onSync);
+    return () => { stop(); collaboration.provider.off("sync", onSync); };
+  }, [collaboration, invalidate]);
 
   useEffect(() => {
     if (!agentRunning) return;
     // A slow response is left to finish; replacing it each time would never show a result.
-    const timer = window.setInterval(() => { if (document.visibilityState !== "hidden" && !requesting.current) refresh(); }, RUNNING_POLL_MS);
+    const timer = window.setInterval(() => { if (document.visibilityState !== "hidden" && !controller.current) refresh(); }, RUNNING_POLL_MS);
     return () => window.clearInterval(timer);
   }, [agentRunning, refresh]);
 
@@ -151,6 +176,8 @@ export function useAgentChanges(userId: string, projectId: string, agentRunning:
   }, [files, unreviewed]);
 
   const mark = useCallback((ids: readonly string[]) => setReviewed((previous) => {
+    // A bounded scan or a temporary mismatch with the source can omit a
+    // still-valid ID. Never evict its mark based on a response's contents.
     const next = new Set([...readReviewed(key), ...previous, ...ids]);
     writeReviewed(key, next);
     return next;
@@ -163,6 +190,7 @@ export function useAgentChanges(userId: string, projectId: string, agentRunning:
     error,
     refresh,
     refreshSoon,
+    forgetPath,
     markReviewed: useCallback((change: AgentChange) => mark(change.ids), [mark]),
     markAllReviewed: useCallback(() => mark(files.flatMap((file) => file.changes.flatMap((change) => change.ids))), [mark, files])
   };

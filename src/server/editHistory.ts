@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { DatabaseConnection } from "./db.js";
 import { CONFIG_DEFAULTS } from "./config.js";
-import { safeRelativePath } from "./files.js";
+import { escapeGlobPattern, safeRelativePath } from "./files.js";
 import type { AgentChange } from "../shared/agentProtocol.js";
 import { collectAgentChanges, type AgentChangeStep } from "./agentChanges.js";
 import type { SelectionHistoryAuthor, SelectionHistoryEntry, SelectionHistoryResult } from "../shared/historyProtocol.js";
@@ -55,6 +55,8 @@ export interface EditHistorySegmentInput {
    * is never shared by agent and direct edits, so this is exact per segment.
    */
   hasAgent?: boolean;
+  /** This source was removed while the edit was in the retry queue. */
+  agentReviewRetired?: boolean;
   beforeHash: string;
   afterHash: string;
   createdAt: string;
@@ -152,13 +154,13 @@ export class ProjectEditHistoryService {
       else segments.push({ segment, stepsJson, stepsBytes });
     }
     const insert = this.db.prepare(`INSERT INTO project_edit_segments
-      (id, project_id, file_path, author_id, kind, has_agent, before_hash, after_hash, steps_json, created_at, updated_at, steps_bytes)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+      (id, project_id, file_path, author_id, kind, has_agent, before_hash, after_hash, steps_json, created_at, updated_at, steps_bytes, agent_review_retired)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
     this.db.transaction(() => {
       for (const { segment, stepsJson, stepsBytes } of segments) {
         insert.run(
           randomUUID(), projectId, segment.filePath, segment.authorId, segment.kind, segment.hasAgent ? 1 : 0,
-          segment.beforeHash, segment.afterHash, stepsJson, segment.createdAt, segment.updatedAt, stepsBytes
+          segment.beforeHash, segment.afterHash, stepsJson, segment.createdAt, segment.updatedAt, stepsBytes, segment.agentReviewRetired ? 1 : 0
         );
       }
       for (const segment of skipped) this.recordRetentionBoundary(projectId, segment.filePath, segment.afterHash, segment.updatedAt);
@@ -178,6 +180,18 @@ export class ProjectEditHistoryService {
     this.db.transaction(() => {
       this.db.prepare("DELETE FROM project_edit_segments WHERE project_id = ?").run(projectId);
       this.db.prepare("DELETE FROM project_edit_history_boundaries WHERE project_id = ?").run(projectId);
+    })();
+  }
+
+  /** Keep historical attribution but never apply these review marks to a new file at the same path. */
+  retireAgentReviewPaths(projectId: string, filePath: string): Set<string> {
+    const withinPath = "project_id = ? AND agent_review_retired = 0 AND (file_path = ? OR file_path GLOB ?)";
+    const pathArgs = [projectId, filePath, `${escapeGlobPattern(filePath)}/*`];
+    return this.db.transaction(() => {
+      const authors = this.db.prepare(`SELECT DISTINCT author_id FROM project_edit_segments
+        WHERE ${withinPath} AND has_agent = 1 AND author_id IS NOT NULL`).all(...pathArgs) as Array<{ author_id: string }>;
+      this.db.prepare(`UPDATE project_edit_segments SET agent_review_retired = 1 WHERE ${withinPath}`).run(...pathArgs);
+      return new Set(authors.map((row) => row.author_id));
     })();
   }
 
@@ -342,7 +356,8 @@ export class ProjectEditHistoryService {
     // Browsers poll this while a task runs. The chain's shape and the source
     // decide the result, and reading them avoids parsing every stored edit.
     const shape = this.db.prepare(`SELECT COUNT(*) AS total, MAX(rowid) AS newest
-      FROM project_edit_segments WHERE project_id = ? AND file_path = ?`).get(projectId, filePath) as { total: number; newest: number | null };
+      FROM project_edit_segments WHERE project_id = ? AND file_path = ? AND agent_review_retired = 0`)
+      .get(projectId, filePath) as { total: number; newest: number | null };
     const cacheKey = JSON.stringify([projectId, filePath, userId]);
     const signature = `${shape.total}:${shape.newest}:${hashText(currentSource)}`;
     const cached = this.agentChangeCache.get(cacheKey);
@@ -359,7 +374,7 @@ export class ProjectEditHistoryService {
 
   private mapAgentChanges(projectId: string, filePath: string, currentSource: string, userId: string): AgentChange[] {
     const rows = (this.db.prepare(`SELECT id, author_id, has_agent, before_hash, after_hash, steps_json
-      FROM project_edit_segments WHERE project_id = ? AND file_path = ?
+      FROM project_edit_segments WHERE project_id = ? AND file_path = ? AND agent_review_retired = 0
       ORDER BY updated_at DESC, rowid DESC LIMIT ?`)
       .all(projectId, filePath, MAX_AGENT_CHANGE_CHAIN_SEGMENTS) as Array<Pick<EditHistoryRow,
         "id" | "author_id" | "has_agent" | "before_hash" | "after_hash" | "steps_json">>).reverse();

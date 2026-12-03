@@ -132,7 +132,15 @@ export async function buildApp(
   const failedSnapshots = new Set<string>();
   const failedEdits = new Map<string, "retrying" | "incomplete">();
   const signalHistory = (id: string) => collaboration.setHistoryWarning(id, failedSnapshots.has(id) || failedEdits.has(id));
-  const editRetry = new EditHistoryRetry((id, edits) => editHistory.record(id, edits),
+  const signalAgentReview = (id: string, authors: ReadonlySet<string>) => {
+    // Notification is best-effort; never retry an already committed history batch.
+    try { collaboration.signalAgentReview(id, authors); }
+    catch (err) { app.log.warn({ err, projectId: id }, "Could not notify agent review sessions"); }
+  };
+  const editRetry = new EditHistoryRetry((id, edits) => {
+    editHistory.record(id, edits);
+    signalAgentReview(id, new Set(edits.filter((edit) => edit.hasAgent && !edit.agentReviewRetired).map((edit) => edit.authorId)));
+  },
     (id) => Boolean(db.prepare("SELECT 1 FROM projects WHERE id = ?").get(id)),
     (id, state, error) => {
       if (state === "discarded") {
@@ -171,6 +179,10 @@ export async function buildApp(
     // autosave that persists it carries the flag of its edit segments.
     recordHistory(projectId, userId, "autosave", paths, { hasAgent: edits.some((edit) => edit.hasAgent) });
     metrics.record("collaboration.persist", durationMs + performance.now() - started);
+  }, (id, filePath) => {
+    const affected = editHistory.retireAgentReviewPaths(id, filePath);
+    editRetry.retireAgentReviewPaths(id, filePath);
+    signalAgentReview(id, affected);
   });
   const projectMutations = new ProjectMutationCoordinator(collaboration);
   const projectDeletionCleanup = new ProjectDeletionCleanup(db, (id) =>

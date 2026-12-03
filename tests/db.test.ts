@@ -14,6 +14,28 @@ function migrationConfig(root: string, databasePath: string): Config {
 }
 
 describe("database migrations", () => {
+  it("keeps existing agent reviews eligible on upgrade and preserves retirement across reopening", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "texlite-retired-review-migration-"));
+    const config = migrationConfig(root, path.join(root, "texlite.db"));
+    let database = openDatabase(config);
+    try {
+      database.exec(`ALTER TABLE project_edit_segments DROP COLUMN agent_review_retired;
+        DELETE FROM texlite_schema_migrations WHERE version = 32;
+        INSERT INTO users (id, username, display_name, password_hash, role, created_at) VALUES ('owner', 'owner', 'Owner', 'hash', 'user', '2026-11-03');
+        INSERT INTO projects (id, owner_id, name, main_file, engine, created_at, updated_at) VALUES ('p', 'owner', 'Paper', 'main.tex', 'pdflatex', '2026-11-03', '2026-11-03');
+        INSERT INTO project_edit_segments (id, project_id, file_path, author_id, kind, has_agent, before_hash, after_hash, steps_json, created_at, updated_at)
+          VALUES ('s', 'p', 'main.tex', 'owner', 'edit', 1, 'a', 'b', '[]', '2026-11-03', '2026-11-03');`);
+      database.close(); database = openDatabase(config);
+      const read = () => database.prepare("SELECT has_agent, agent_review_retired FROM project_edit_segments WHERE id = 's'").get();
+      expect(read()).toEqual({ has_agent: 1, agent_review_retired: 0 });
+      database.prepare("UPDATE project_edit_segments SET agent_review_retired = 1 WHERE id = 's'").run();
+      const applied = database.prepare("SELECT * FROM texlite_schema_migrations WHERE version = 32").get();
+      database.close(); database = openDatabase(config);
+      expect(read()).toEqual({ has_agent: 1, agent_review_retired: 1 });
+      expect(database.prepare("SELECT * FROM texlite_schema_migrations WHERE version = 32").get()).toEqual(applied);
+    } finally { database.close(); fs.rmSync(root, { recursive: true, force: true }); }
+  });
+
   it("defaults project counts on for existing accounts and preserves changes across reopening", () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "texlite-project-counts-migration-"));
     const config = migrationConfig(root, path.join(root, "texlite.db"));
@@ -24,7 +46,7 @@ describe("database migrations", () => {
       const read = (id: string) => database.prepare("SELECT show_project_counts FROM users WHERE id = ?").pluck().get(id);
       insertUser("fresh");
       expect(read("fresh")).toBe(1);
-      database.exec("ALTER TABLE users DROP COLUMN show_project_counts; DELETE FROM texlite_schema_migrations WHERE version = 31;");
+      database.exec("ALTER TABLE users DROP COLUMN show_project_counts; DELETE FROM texlite_schema_migrations WHERE version >= 31;");
       database.close(); database = openDatabase(config);
       expect(read("fresh")).toBe(1);
       database.prepare("UPDATE users SET show_project_counts = 0 WHERE id = 'fresh'").run();
@@ -636,7 +658,8 @@ describe("database migrations", () => {
           { version: 28, name: "track_agent_native_session_storage" },
           { version: 29, name: "track_agent_recovery_snapshot" },
           { version: 30, name: "track_github_repository_creation" },
-          { version: 31, name: "add_user_project_count_preference" }
+          { version: 31, name: "add_user_project_count_preference" },
+          { version: 32, name: "retire_agent_review_for_removed_source" }
         ]);
 
       // The old untracked migration copied this tag at every startup. Once
@@ -683,7 +706,8 @@ describe("database migrations", () => {
           { version: 28, name: "track_agent_native_session_storage" },
           { version: 29, name: "track_agent_recovery_snapshot" },
           { version: 30, name: "track_github_repository_creation" },
-          { version: 31, name: "add_user_project_count_preference" }
+          { version: 31, name: "add_user_project_count_preference" },
+          { version: 32, name: "retire_agent_review_for_removed_source" }
         ]);
 
       migrated.prepare("INSERT INTO sessions (id, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)")
@@ -723,7 +747,7 @@ describe("database migrations", () => {
 
       database = openDatabase(config);
       expect(database.prepare("SELECT COUNT(*) AS count FROM user_tags").get()).toEqual({ count: 0 });
-      expect(database.prepare("SELECT version FROM texlite_schema_migrations").all()).toEqual(Array.from({ length: 31 }, (_, i) => ({ version: i + 1 })));
+      expect(database.prepare("SELECT version FROM texlite_schema_migrations").all()).toEqual(Array.from({ length: 32 }, (_, i) => ({ version: i + 1 })));
       expect(database.prepare("SELECT last_modified_by FROM projects WHERE id = 'project-1'").get())
         .toEqual({ last_modified_by: null });
       expect(database.prepare("SELECT main_file FROM compile_runs WHERE id = 'run-1'").get())
@@ -852,7 +876,7 @@ describe("database migrations", () => {
 
       const migrated = openDatabase(config);
       try {
-        expect(migrated.prepare("SELECT version FROM texlite_schema_migrations").all()).toEqual(Array.from({ length: 31 }, (_, i) => ({ version: i + 1 })));
+        expect(migrated.prepare("SELECT version FROM texlite_schema_migrations").all()).toEqual(Array.from({ length: 32 }, (_, i) => ({ version: i + 1 })));
       } finally {
         migrated.close();
       }

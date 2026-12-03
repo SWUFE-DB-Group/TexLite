@@ -11,6 +11,10 @@ export interface FileEntry {
   mtimeMs?: number;
 }
 
+export function escapeGlobPattern(value: string): string {
+  return value.replace(/[*?[]/g, "[$&]");
+}
+
 export function projectRoot(config: Config, projectId: string): string {
   return path.join(config.projectsDir, projectId);
 }

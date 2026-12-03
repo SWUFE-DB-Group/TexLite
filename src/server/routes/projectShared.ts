@@ -16,9 +16,7 @@ export const now = (): string => new Date().toISOString();
 export function escapeLikePattern(value: string): string {
   return value.replace(/[\\%_]/g, "\\$&");
 }
-export function escapeGlobPattern(value: string): string {
-  return value.replace(/[*?[]/g, "[$&]");
-}
+export { escapeGlobPattern } from "../files.js";
 export function text(value: unknown, max = 200): string {
   if (typeof value !== "string" || !value.trim() || value.length > max) {
     throw new ValidationError();

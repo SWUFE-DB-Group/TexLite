@@ -72,6 +72,21 @@ describe("edit history retry", () => {
     retry.dispose();
   });
 
+  it("preserves queued edit attribution without restoring review notices for a removed path", () => {
+    vi.useFakeTimers();
+    const record = vi.fn().mockImplementationOnce(() => { throw new Error("temporary database failure"); });
+    const retry = new EditHistoryRetry(record, () => true, () => undefined);
+    const old = { ...segment("old"), filePath: "chapter/main.tex", hasAgent: true };
+    const unrelated = { ...segment("keep"), filePath: "chapters/main.tex", hasAgent: true };
+    const replacement = { ...old, afterHash: "replacement" };
+    retry.save("project", [old, unrelated]);
+    retry.retireAgentReviewPaths("project", "chapter");
+    retry.save("project", [replacement]);
+    vi.advanceTimersByTime(5_000);
+    expect(record).toHaveBeenLastCalledWith("project", [{ ...old, agentReviewRetired: true }, unrelated, replacement]);
+    retry.dispose();
+  });
+
   it("drops a pending retry when its project was deleted", () => {
     vi.useFakeTimers();
     const record = vi.fn(() => { throw new Error("database unavailable"); });

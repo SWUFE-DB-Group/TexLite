@@ -9,7 +9,9 @@ import { LatexEditor } from "../src/client/LatexEditor";
 import { defaultEditorPreferences } from "../src/client/editorPreferences";
 import { agentChangeMarks } from "../src/client/agents/agentChangeMarks";
 import { AgentChangesReview } from "../src/client/agents/AgentChangesReview";
-import { limitReviewed, useAgentChanges, type AgentChangeReview, type PendingAgentChange } from "../src/client/agents/useAgentChanges";
+import { useAgentChanges, type AgentChangeReview, type PendingAgentChange } from "../src/client/agents/useAgentChanges";
+import type { ProjectCollaboration } from "../src/client/collaboration";
+import { deferred } from "./helpers/deferred";
 import { sourceHash } from "../src/client/sourceHash";
 import type { AgentChange, AgentChangeFile } from "../src/shared/agentProtocol";
 
@@ -149,7 +151,7 @@ describe("agent change review bar", () => {
     ...change(id, "A stronger"), path, line, sourceHash: "h", ...extra
   });
   const review = (changes: PendingAgentChange[]): AgentChangeReview => ({
-    pending: changes, forFile: () => null, loading: false, error: "", refresh: vi.fn(), refreshSoon: vi.fn(),
+    pending: changes, forFile: () => null, loading: false, error: "", refresh: vi.fn(), refreshSoon: vi.fn(), forgetPath: vi.fn(),
     markReviewed: vi.fn(), markAllReviewed: vi.fn()
   });
   const button = (label: string) => host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)
@@ -206,8 +208,9 @@ describe("agent change review bar", () => {
 
 describe("agent change review state", () => {
   let current: AgentChangeReview;
-  function Probe({ userId }: { userId: string }) {
-    current = useAgentChanges(userId, "paper", false);
+  type ReviewConnection = Pick<ProjectCollaboration, "provider" | "onAgentReview">;
+  function Probe({ userId, collaboration }: { userId: string; collaboration?: ReviewConnection }) {
+    current = useAgentChanges(userId, "paper", false, collaboration);
     return null;
   }
   const files = (changes: AgentChange[]): { files: AgentChangeFile[] } => ({ files: [{ path: "main.tex", sourceHash: "h", changes }] });
@@ -251,11 +254,58 @@ describe("agent change review state", () => {
     expect(current.pending.map((item) => item.id)).toEqual(["a", "b"]);
   });
 
-  it("limits stored marks by dropping the oldest without a current change", () => {
-    const present = new Set(["old-live"]);
-    const reviewed = new Set(["old-live", "gone-1", "gone-2", "gone-3"]);
-    expect([...limitReviewed(reviewed, present, 2)]).toEqual(["old-live", "gone-3"]);
-    expect(limitReviewed(reviewed, present, 4)).toBe(reviewed);
+  it("does not re-notify a reviewed ID when a large result briefly omits it", async () => {
+    const changes = Array.from({ length: 2_001 }, (_, i) => change(String(i), "End"));
+    vi.mocked(api).mockResolvedValueOnce(files(changes)).mockResolvedValueOnce(files(changes.slice(1))).mockResolvedValue(files(changes));
+    await act(async () => root.render(createElement(Probe, { userId: "alice" })));
+    await act(async () => current.markAllReviewed());
+    await act(async () => current.refresh());
+    await act(async () => root.render(null));
+    await act(async () => root.render(createElement(Probe, { userId: "alice" })));
+    expect(current.pending).toEqual([]);
+  });
+
+  it("refreshes after persisted edits or reconnect even when there was never a locally active task", async () => {
+    vi.useFakeTimers();
+    try {
+      const onAgentReview = vi.fn((_listener: () => void) => () => undefined);
+      const on = vi.fn((_event: string, _listener: (status: boolean) => void) => undefined);
+      const collaboration: ReviewConnection = { onAgentReview, provider: { on, off: vi.fn() } as unknown as ReviewConnection["provider"] };
+      const first = deferred<{ files: AgentChangeFile[] }>();
+      vi.mocked(api).mockResolvedValueOnce({ files: [] }).mockReturnValueOnce(first.promise).mockResolvedValueOnce(files([change("second", "End")]));
+      await act(async () => root.render(createElement(Probe, { userId: "alice", collaboration })));
+      const signal = onAgentReview.mock.calls[0][0];
+      await act(async () => { signal(); signal(); await vi.advanceTimersByTimeAsync(250); });
+      expect(api).toHaveBeenCalledTimes(2);
+      await act(async () => { signal(); await vi.advanceTimersByTimeAsync(250); });
+      expect(api).toHaveBeenCalledTimes(2);
+      await act(async () => first.resolve(files([change("first", "End")])));
+      expect(current.pending.map((item) => item.id)).toEqual(["second"]);
+      expect(api).toHaveBeenCalledTimes(3);
+      vi.mocked(api).mockResolvedValue(files([change("after-reconnect", "End")]));
+      await act(async () => { on.mock.calls[0][1](true); await vi.advanceTimersByTimeAsync(250); });
+      expect(current.pending.map((item) => item.id)).toEqual(["after-reconnect"]);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("clears a deleted folder immediately and ignores an older in-flight response", async () => {
+    vi.useFakeTimers();
+    try {
+      const removed = { path: "chapters/old.tex", sourceHash: "old", changes: [change("old", "End")] };
+      const visible = files([change("keep", "End")]);
+      const beforeDelete = { files: [...visible.files, removed] };
+      const stale = deferred<{ files: AgentChangeFile[] }>();
+      vi.mocked(api).mockResolvedValueOnce(beforeDelete).mockReturnValueOnce(stale.promise).mockResolvedValue(visible);
+      await act(async () => root.render(createElement(Probe, { userId: "alice" })));
+      await act(async () => current.refresh());
+      await act(async () => current.forgetPath("chapters"));
+      expect(current.pending.map((item) => item.id)).toEqual(["keep"]);
+      await act(async () => stale.resolve(beforeDelete));
+      expect(current.pending.map((item) => item.id)).toEqual(["keep"]);
+      await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+      expect(api).toHaveBeenCalledTimes(3);
+      expect(current.forFile(removed.path)).toBeNull();
+    } finally { vi.useRealTimers(); }
   });
 
   it("keeps asking for fresh results over time but not in a tight loop", async () => {

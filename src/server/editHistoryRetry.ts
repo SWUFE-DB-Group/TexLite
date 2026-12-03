@@ -30,6 +30,15 @@ export class EditHistoryRetry {
   }
 
   clear(id: string): void { this.pending.delete(id); }
+
+  retireAgentReviewPaths(id: string, filePath: string): void {
+    const batch = this.pending.get(id);
+    if (!batch) return;
+    batch.edits = batch.edits.map((edit) => edit.filePath === filePath || edit.filePath.startsWith(`${filePath}/`)
+      ? { ...edit, agentReviewRetired: true } : edit);
+    batch.bytes = Buffer.byteLength(JSON.stringify(batch.edits));
+  }
+
   dispose(): void { clearTimeout(this.timer); this.pending.clear(); }
 
   private enqueue(id: string, edits: EditHistorySegmentInput[], attempts: number, error?: unknown): void {

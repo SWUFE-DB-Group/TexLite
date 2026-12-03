@@ -105,7 +105,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
   const finishAgentPaste = useCallback((id: number) => setAgentPasteRequest((current) => current?.id === id ? null : current), []);
   // The user's own coding-agent changes, reviewed manually in the agent panel
   // and highlighted in the editor until marked reviewed.
-  const agentChanges = useAgentChanges(user.id, projectId, agentAccess.activeCount > 0);
+  const agentChanges = useAgentChanges(user.id, projectId, agentAccess.activeCount > 0, collaboration);
   const [activeAgentChangeId, setActiveAgentChangeId] = useState<string | null>(null);
   /** Scroll the editor to a change without taking keyboard focus from the agent panel. */
   const [agentChangeReveal, setAgentChangeReveal] = useState<{ id: string; path: string; nonce: number } | null>(null);
@@ -672,6 +672,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
     }
     if (filesEvent.kind === "delete" && filesEvent.path) {
       cursorMemory.remove(filesEvent.path);
+      agentChanges.forgetPath(filesEvent.path);
       setDrawioPath((current) => current && pathContains(filesEvent.path!, current) ? null : current);
       setSelectedFolder((current) => current && pathContains(filesEvent.path!, current) ? null : current);
       setSelectedFile((current) => pathContains(filesEvent.path!, current) ? "" : current);
@@ -1028,7 +1029,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
     onActiveFile: setActiveFile,
     onActiveMainFile: setActiveMainFile,
     onPathMoved: cursorMemory.move,
-    onPathDeleted: cursorMemory.remove,
+    onPathDeleted: (path) => { cursorMemory.remove(path); agentChanges.forgetPath(path); },
     beforeOpenFile: () => drawioEditor.current?.confirmClose() ?? Promise.resolve(true),
     getDrawioLockToken: () => drawioEditor.current?.getLockToken(),
     onDrawioOpen: () => setWorkspaceLayout("editor-only")
