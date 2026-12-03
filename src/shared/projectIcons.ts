@@ -9,8 +9,6 @@ export const projectIconNames = [
   "file-text",
   "book-open",
   "notebook-pen",
-  "book-marked",
-  "scroll-text",
   "library",
   "graduation-cap",
   "presentation",
@@ -18,7 +16,6 @@ export const projectIconNames = [
   "folder-kanban",
   "microscope",
   "flask-conical",
-  "test-tube-diagonal",
   "atom",
   "dna",
   "telescope",
@@ -27,58 +24,54 @@ export const projectIconNames = [
   "languages",
   "university",
   "code-2",
-  "file-code-2",
   "database",
   "server",
   "network",
   "circuit-board",
-  "brain",
   "brain-circuit",
   "bot",
   "shield-check",
   "workflow",
   "sigma",
-  "calculator",
-  "chart-no-axes-combined",
   "line-chart",
   "bar-chart-3",
   "pie-chart",
   "chart-scatter",
   "file-spreadsheet",
-  "file-chart-column-increasing",
   "lightbulb",
   "rocket",
   "target",
   "sparkles",
   "file-pen-line",
-  "file-stack",
   "folder",
-  "folder-open",
-  "folder-archive",
   "archive",
   "bookmark",
   "newspaper",
-  "notepad-text",
-  "sticky-note",
-  "pen-tool",
   "quote",
   "list-tree",
-  "file-search",
-  "beaker",
-  "test-tubes",
-  "folder-git-2",
   "git-branch",
   "terminal",
-  "braces",
-  "regex",
   "cpu",
-  "hard-drive",
   "cloud",
   "users-round",
   "calendar-days"
 ] as const;
 
 export type ProjectIconName = typeof projectIconNames[number];
+
+export const projectIconColors = ["green", "teal", "blue", "indigo", "purple", "rose", "amber", "slate"] as const;
+export type PresetProjectIconColor = typeof projectIconColors[number];
+export type ProjectIconColor = PresetProjectIconColor | `#${string}`;
+export const defaultProjectIconColor = "green";
+export const projectIconSwatches = {
+  green: "#263a33", teal: "#17645e", blue: "#315b8a", indigo: "#484c8a",
+  purple: "#614577", rose: "#85445b", amber: "#845023", slate: "#4b596a"
+} as const satisfies Record<PresetProjectIconColor, string>;
+export interface ProjectIconUpdate { icon?: string | null; iconColor?: ProjectIconColor }
+
+export function isProjectIconColor(value: unknown): value is ProjectIconColor {
+  return typeof value === "string" && ((projectIconColors as readonly string[]).includes(value) || /^#[0-9a-f]{6}$/i.test(value));
+}
 
 const projectIconNameSet = new Set<string>(projectIconNames);
 

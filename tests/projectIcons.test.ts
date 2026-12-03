@@ -37,8 +37,8 @@ describe("project icon catalog", () => {
     await expect(icons.lucideIconSvg("not-a-texlite-icon")).resolves.toBeNull();
   });
 
-  it("keeps the curated catalog nonempty, unique and valid without fixing its contents", () => {
-    expect(projectIconNames.length).toBeGreaterThan(0);
+  it("keeps the 49 curated presets unique and valid", () => {
+    expect(projectIconNames).toHaveLength(49);
     expect(new Set(projectIconNames).size).toBe(projectIconNames.length);
     for (const name of projectIconNames) {
       expect(normalizeLucideIconName(name), name).toBe(name);
@@ -46,6 +46,12 @@ describe("project icon catalog", () => {
     }
     expect(isProjectIconName("not-an-icon")).toBe(false);
     expect(isProjectIconName(null)).toBe(false);
+  });
+
+  it.each(["book-marked", "file-code-2", "test-tubes"])("keeps retired preset %s available by name", async (name) => {
+    expect(isProjectIconName(name)).toBe(false);
+    expect(resolveLucideIconName(name)).toBe(name);
+    expect(await lucideIconSvg(name)).toMatch(/^<svg\b/);
   });
 
   it("accepts official Lucide slugs without widening the curated picker", () => {

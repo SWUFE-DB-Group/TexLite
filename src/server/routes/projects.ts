@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { randomUUID } from "node:crypto";
+import { randomInt, randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { currentUser, requireUser } from "../auth.js";
 import { maxCollaborativeFileBytes, type CollaborationService } from "../collaboration.js";
@@ -20,6 +20,7 @@ import { apiError, contentDisposition, httpError } from "../http.js";
 import { DEFAULT_TEX_FMT_CONFIG, MAX_TEX_FMT_CONFIG_LENGTH } from "../../shared/texFmt.js";
 import { isMainDocumentCandidate } from "../latexRoot.js";
 import { lucideIconSvg, resolveLucideIconName } from "../lucideIcons.js";
+import { isProjectIconColor, projectIconColors } from "../../shared/projectIcons.js";
 import type { LatexCompletionService } from "../latexCompletion.js";
 import type { ProjectMutationCoordinator } from "../projectMutations.js";
 import type { ProjectOutlineService } from "../projectOutline.js";
@@ -67,6 +68,10 @@ export function registerProjectCatalogRoutes(app: FastifyInstance, context: Proj
   const { config, db, collaboration, projectMutations, latexCompletions, projectOutlines, harper, chktex, recordHistory } = context;
   const projectPreviews = new ProjectPreviewService(config);
   const templateCache = new ProjectTemplateCache(path.join(config.dataDir, "tmp", "template-cache"), config.maxUploadBytes);
+  const addProject = db.prepare(`INSERT INTO projects
+    (id, owner_id, last_modified_by, name, main_file, latexmkrc, engine, icon, icon_color, chktex_enabled, tex_fmt_config, created_at, updated_at)
+    VALUES (@id, @owner_id, @last_modified_by, @name, @main_file, @latexmkrc, @engine, @icon, @icon_color, @chktex_enabled, @tex_fmt_config, @created_at, @updated_at)`);
+  const randomIconColor = () => projectIconColors[randomInt(projectIconColors.length)]!;
   const requireProjectCreator = (request: FastifyRequest): UserRow => {
     const creator = currentUser(request, db, true);
     if (!creator) throw httpError(401, "AUTH_REQUIRED");
@@ -80,7 +85,8 @@ export function registerProjectCatalogRoutes(app: FastifyInstance, context: Proj
     signal?.throwIfAborted();
     const project: ProjectRow = {
       id: randomUUID(), owner_id: user.id, last_modified_by: user.id, name: text(name, 120),
-      main_file: "", latexmkrc: null, engine: config.defaultEngine, icon: null, chktex_enabled: 0, tex_fmt_config: DEFAULT_TEX_FMT_CONFIG, created_at: now(), updated_at: now()
+      main_file: "", latexmkrc: null, engine: config.defaultEngine, icon: null, icon_color: randomIconColor(),
+      chktex_enabled: 0, tex_fmt_config: DEFAULT_TEX_FMT_CONFIG, created_at: now(), updated_at: now()
     };
     try {
       fs.mkdirSync(sourceRoot(config, project.id), { recursive: true, mode: 0o700 });
@@ -91,9 +97,7 @@ export function registerProjectCatalogRoutes(app: FastifyInstance, context: Proj
       // and the database commit.
       signal?.throwIfAborted();
       requireProjectCreator(request);
-      db.prepare(`INSERT INTO projects (id, owner_id, last_modified_by, name, main_file, latexmkrc, engine, chktex_enabled, tex_fmt_config, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)`)
-        .run(project.id, project.owner_id, project.last_modified_by, project.name, project.main_file, project.engine, project.chktex_enabled, project.tex_fmt_config, project.created_at, project.updated_at);
+      addProject.run(project);
     } catch (error) {
       try { removeProjectDirectory(config, project.id); }
       catch (cleanupError) { request.log.error({ err: cleanupError, projectId: project.id }, "Failed to clean up project import"); }
@@ -322,12 +326,12 @@ export function registerProjectCatalogRoutes(app: FastifyInstance, context: Proj
     }
     const project: ProjectRow = {
       id: randomUUID(), owner_id: user.id, last_modified_by: user.id, name: text(body?.name, 120),
-      main_file: "main.tex", latexmkrc: null, engine: config.defaultEngine, icon: null, chktex_enabled: 0, tex_fmt_config: DEFAULT_TEX_FMT_CONFIG, created_at: now(), updated_at: now()
+      main_file: "main.tex", latexmkrc: null, engine: config.defaultEngine, icon: null, icon_color: randomIconColor(),
+      chktex_enabled: 0, tex_fmt_config: DEFAULT_TEX_FMT_CONFIG, created_at: now(), updated_at: now()
     };
     createProjectFiles(config, project.id);
     try {
-      db.prepare(`INSERT INTO projects (id, owner_id, last_modified_by, name, main_file, latexmkrc, engine, chktex_enabled, tex_fmt_config, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-        .run(project.id, project.owner_id, project.last_modified_by, project.name, project.main_file, project.latexmkrc, project.engine, project.chktex_enabled, project.tex_fmt_config, project.created_at, project.updated_at);
+      addProject.run(project);
     } catch (error) {
       removeProjectDirectory(config, project.id);
       throw error;
@@ -372,7 +376,8 @@ export function registerProjectCatalogRoutes(app: FastifyInstance, context: Proj
     const requestedName = typeof body?.name === "string" && body.name.trim() ? body.name : `${source.name.slice(0, 115)} (1)`;
     const project: ProjectRow = {
       id: randomUUID(), owner_id: user.id, last_modified_by: user.id, name: text(requestedName, 120),
-      main_file: source.main_file, latexmkrc: source.latexmkrc, engine: source.engine, icon: source.icon, chktex_enabled: source.chktex_enabled, tex_fmt_config: source.tex_fmt_config, created_at: now(), updated_at: now()
+      main_file: source.main_file, latexmkrc: source.latexmkrc, engine: source.engine, icon: source.icon, icon_color: source.icon_color,
+      chktex_enabled: source.chktex_enabled, tex_fmt_config: source.tex_fmt_config, created_at: now(), updated_at: now()
     };
     const checkSource = () => {
       if (!accessibleProject(db, source.id, requireProjectCreator(request))) throw httpError(404, "PROJECT_NOT_FOUND");
@@ -386,9 +391,7 @@ export function registerProjectCatalogRoutes(app: FastifyInstance, context: Proj
         preflight: checkSource
       });
       checkSource();
-      db.prepare(`INSERT INTO projects (id, owner_id, last_modified_by, name, main_file, latexmkrc, engine, icon, chktex_enabled, tex_fmt_config, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-        .run(project.id, project.owner_id, project.last_modified_by, project.name, project.main_file, project.latexmkrc, project.engine, project.icon, project.chktex_enabled, project.tex_fmt_config, project.created_at, project.updated_at);
+      addProject.run(project);
     } catch (error) {
       removeProjectDirectory(config, project.id);
       throw error;
@@ -422,14 +425,21 @@ export function registerProjectCatalogRoutes(app: FastifyInstance, context: Proj
     const { id } = request.params as { id: string };
     const project = accessibleProject(db, id, user);
     if (!project || project.permission !== "owner") return apiError(reply, 403, "PROJECT_OWNER_ONLY");
-    const body = (request.body ?? {}) as { icon?: unknown };
-    const icon = body.icon === null ? null : resolveLucideIconName(body.icon);
-    if (body.icon !== null && !icon) {
-      return apiError(reply, 400, "PROJECT_ICON_INVALID");
+    const body = (request.body ?? {}) as { icon?: unknown; iconColor?: unknown };
+    if (body.icon === undefined && body.iconColor === undefined) return apiError(reply, 400, "PROJECT_ICON_INVALID");
+    let icon = project.icon;
+    let iconColor = project.icon_color;
+    if (body.icon !== undefined) {
+      icon = body.icon === null ? null : resolveLucideIconName(body.icon);
+      if (body.icon !== null && !icon) return apiError(reply, 400, "PROJECT_ICON_INVALID");
     }
-    const changedAt = now();
-    const updated = db.prepare("UPDATE projects SET icon = ?, updated_at = ?, last_modified_by = ? WHERE id = ? AND owner_id = ?")
-      .run(icon, changedAt, user.id, id, user.id);
+    if (body.iconColor !== undefined) {
+      const color = typeof body.iconColor === "string" && body.iconColor.startsWith("#") ? body.iconColor.toLowerCase() : body.iconColor;
+      if (!isProjectIconColor(color)) return apiError(reply, 400, "PROJECT_ICON_COLOR_INVALID");
+      iconColor = color;
+    }
+    const updated = db.prepare("UPDATE projects SET icon = ?, icon_color = ?, updated_at = ?, last_modified_by = ? WHERE id = ? AND owner_id = ?")
+      .run(icon, iconColor, now(), user.id, id, user.id);
     if (!updated.changes) return apiError(reply, 403, "PROJECT_OWNER_ONLY");
     return {
       project: projectJson(

@@ -123,6 +123,7 @@ export function projectJson(project: ProjectRow & {
     latexmkrc: project.latexmkrc,
     engine: project.engine,
     icon: project.icon,
+    iconColor: project.icon_color,
     chktexEnabled: Boolean(project.chktex_enabled),
     texFmtConfig: typeof project.tex_fmt_config === "string" ? project.tex_fmt_config : DEFAULT_TEX_FMT_CONFIG,
     permission: project.permission,

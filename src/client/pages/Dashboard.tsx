@@ -22,6 +22,7 @@ import { formatDateTime } from "../dateTime";
 import { PROJECT_DELETION_DURATION_MS, useDeletionTransitions } from "../useDeletionTransitions";
 import { useAgentAccess } from "../agents/useAgentAccess";
 import { DEFAULT_PROJECT_PAGE_SIZE, type ProjectActivityScope } from "../../shared/projectCatalog";
+import type { ProjectIconUpdate } from "../../shared/projectIcons";
 import { readStorage, writeStorage } from "../browserStorage";
 
 const projectKey = (project: Project) => project.id;
@@ -315,10 +316,10 @@ export function Dashboard({ site, user, initialData, onDataChange, onUser, onPro
     refresh();
   };
 
-  const saveProjectIcon = async (projectId: string, icon: string | null) => {
+  const saveProjectIcon = async (projectId: string, changes: ProjectIconUpdate) => {
     const result = await api<{ project: Project }>(`/api/projects/${projectId}/icon`, {
       method: "PATCH",
-      body: JSON.stringify({ icon })
+      body: JSON.stringify(changes)
     });
     setProjects((current) => {
       const updated = current.map((project) => project.id === result.project.id ? result.project : project);
@@ -554,7 +555,7 @@ export function Dashboard({ site, user, initialData, onDataChange, onUser, onPro
         ))}
         {view === "list" && displayedProjects.length > 0 && <div className="project-list-header" aria-hidden="true">
           <span className="project-list-header-avatar" />
-          <span>{t("projects.title")}</span>
+          <span className="project-list-header-name">{t("projects.title")}</span>
           <span>{t("projects.owner")}</span>
           <span className="project-list-header-created">{t("projects.created")}</span>
           <span className="project-list-header-modified">{t("projects.modified")}</span>

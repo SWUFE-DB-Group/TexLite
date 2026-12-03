@@ -14,13 +14,31 @@ function migrationConfig(root: string, databasePath: string): Config {
 }
 
 describe("database migrations", () => {
+  it("preserves the existing project icon, defaults its color, and retains custom color after reopening", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "texlite-project-icon-color-"));
+    const config = migrationConfig(root, path.join(root, "texlite.db"));
+    let database = openDatabase(config);
+    try {
+      database.exec(`ALTER TABLE projects DROP COLUMN icon_color;
+        DELETE FROM texlite_schema_migrations WHERE version = 36;
+        INSERT INTO users (id, username, display_name, password_hash, role, created_at) VALUES ('owner', 'owner', 'Owner', 'hash', 'user', '2026-10-01');
+        INSERT INTO projects (id, owner_id, name, icon, created_at, updated_at) VALUES ('old', 'owner', 'Old project', 'file-text', '2026-10-01', '2026-10-01');`);
+      database.close(); database = openDatabase(config);
+      const icon = () => database.prepare("SELECT icon, icon_color FROM projects WHERE id = 'old'").get();
+      expect(icon()).toEqual({ icon: "file-text", icon_color: "green" });
+      database.prepare("UPDATE projects SET icon_color = '#f1d8ab' WHERE id = 'old'").run();
+      database.close(); database = openDatabase(config);
+      expect(icon()).toEqual({ icon: "file-text", icon_color: "#f1d8ab" });
+    } finally { database.close(); fs.rmSync(root, { recursive: true, force: true }); }
+  });
+
   it("removes old duplicate project snapshots without removing named or distinct recovery points", () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "texlite-snapshot-dedup-"));
     const config = migrationConfig(root, path.join(root, "texlite.db"));
     let database = openDatabase(config);
     try {
       expect(database.prepare("SELECT 1 FROM texlite_schema_migrations WHERE version = 35").get()).toBeDefined();
-      database.exec(`DELETE FROM texlite_schema_migrations WHERE version = 35;
+      database.exec(`DELETE FROM texlite_schema_migrations WHERE version >= 35;
         INSERT INTO users (id, username, display_name, password_hash, role, created_at) VALUES ('owner', 'owner', 'Owner', 'hash', 'user', '2026-10-01');
         INSERT INTO projects (id, owner_id, name, main_file, engine, created_at, updated_at) VALUES ('p', 'owner', 'Paper', 'main.tex', 'pdflatex', '2026-10-01', '2026-10-01');`);
       const add = database.prepare(`INSERT INTO project_history_versions
@@ -771,7 +789,8 @@ describe("database migrations", () => {
           { version: 32, name: "retire_agent_review_for_removed_source" },
           { version: 33, name: "remember_comment_reply_submissions" },
           { version: 34, name: "remove_stale_unread_comment_mentions" },
-          { version: 35, name: "remove_redundant_history_snapshots" }
+          { version: 35, name: "remove_redundant_history_snapshots" },
+          { version: 36, name: "add_project_icon_color" }
         ]);
 
       // The old untracked migration copied this tag at every startup. Once
@@ -822,7 +841,8 @@ describe("database migrations", () => {
           { version: 32, name: "retire_agent_review_for_removed_source" },
           { version: 33, name: "remember_comment_reply_submissions" },
           { version: 34, name: "remove_stale_unread_comment_mentions" },
-          { version: 35, name: "remove_redundant_history_snapshots" }
+          { version: 35, name: "remove_redundant_history_snapshots" },
+          { version: 36, name: "add_project_icon_color" }
         ]);
 
       migrated.prepare("INSERT INTO sessions (id, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)")
@@ -862,7 +882,7 @@ describe("database migrations", () => {
 
       database = openDatabase(config);
       expect(database.prepare("SELECT COUNT(*) AS count FROM user_tags").get()).toEqual({ count: 0 });
-      expect(database.prepare("SELECT version FROM texlite_schema_migrations").all()).toEqual(Array.from({ length: 35 }, (_, i) => ({ version: i + 1 })));
+      expect(database.prepare("SELECT version FROM texlite_schema_migrations").all()).toEqual(Array.from({ length: 36 }, (_, i) => ({ version: i + 1 })));
       expect(database.prepare("SELECT last_modified_by FROM projects WHERE id = 'project-1'").get())
         .toEqual({ last_modified_by: null });
       expect(database.prepare("SELECT main_file FROM compile_runs WHERE id = 'run-1'").get())
@@ -991,7 +1011,7 @@ describe("database migrations", () => {
 
       const migrated = openDatabase(config);
       try {
-        expect(migrated.prepare("SELECT version FROM texlite_schema_migrations").all()).toEqual(Array.from({ length: 35 }, (_, i) => ({ version: i + 1 })));
+        expect(migrated.prepare("SELECT version FROM texlite_schema_migrations").all()).toEqual(Array.from({ length: 36 }, (_, i) => ({ version: i + 1 })));
       } finally {
         migrated.close();
       }

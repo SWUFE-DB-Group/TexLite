@@ -117,6 +117,7 @@ export const zhHantMessages: Record<ServerErrorCode, string> = {
   PROJECT_DELETE_FORBIDDEN: "只有專案擁有者可以刪除專案。",
   PROJECT_EDIT_FORBIDDEN: "你沒有此專案的編輯權限。",
   PROJECT_ICON_INVALID: "請輸入已安裝的有效 Lucide 圖示短名稱。",
+  PROJECT_ICON_COLOR_INVALID: "請選擇預設色彩，或使用六位十六進位色碼。",
   PROJECT_NOT_FOUND: "專案不存在或你已無法存取。",
   PROJECT_OWNER_ONLY: "只有專案擁有者可以執行此操作。",
   PROJECT_SETTINGS_CONFLICT: "專案設定已在其他工作階段中更改。請重新整理專案頁面後再儲存。",

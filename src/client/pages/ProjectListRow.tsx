@@ -67,6 +67,7 @@ export function ProjectListRow({
   >
     <ProjectIconAvatar
       icon={project.icon}
+      color={project.iconColor}
       projectName={project.name}
       title={project.name}
       editable={project.permission === "owner"}

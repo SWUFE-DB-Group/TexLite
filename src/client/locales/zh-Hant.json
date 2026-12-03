@@ -352,6 +352,9 @@
     "clearFile": "清除已選檔案"
   },
   "projectIcons": {
+    "color": "圖示色彩", "customColor": "自訂色彩",
+    "hue": "色相", "saturation": "飽和度", "brightness": "明度", "hexColor": "十六進位色碼",
+    "colors": { "green": "墨綠", "teal": "青綠", "blue": "藍色", "indigo": "靛藍", "purple": "紫色", "rose": "玫瑰紅", "amber": "琥珀", "slate": "藍灰" },
     "title": "選擇專案圖示",
     "description": "為 {{project}} 選擇圖示，僅擁有者可修改。",
     "change": "修改專案圖示",
@@ -376,14 +379,6 @@
       "notebook-pen": {
         "name": "筆記",
         "keywords": "筆記 寫作 草稿"
-      },
-      "book-marked": {
-        "name": "書籤",
-        "keywords": "書籤 文獻 閱讀"
-      },
-      "scroll-text": {
-        "name": "卷軸",
-        "keywords": "卷軸 文字 稿件 檔案"
       },
       "library": {
         "name": "文獻庫",
@@ -412,10 +407,6 @@
       "flask-conical": {
         "name": "實驗",
         "keywords": "實驗 化學 實驗室 燒瓶"
-      },
-      "test-tube-diagonal": {
-        "name": "化學",
-        "keywords": "化學 檢驗 實驗室 實驗"
       },
       "atom": {
         "name": "物理",
@@ -457,10 +448,6 @@
         "name": "程式碼",
         "keywords": "程式碼 程式設計 軟體 開發"
       },
-      "file-code-2": {
-        "name": "原始碼",
-        "keywords": "原始碼 程式 檔案 軟體"
-      },
       "database": {
         "name": "資料庫",
         "keywords": "資料 資料庫 儲存"
@@ -476,10 +463,6 @@
       "circuit-board": {
         "name": "工程",
         "keywords": "工程 電路 硬體 電子"
-      },
-      "brain": {
-        "name": "思考",
-        "keywords": "思考 認知 心智"
       },
       "brain-circuit": {
         "name": "人工智慧",
@@ -509,17 +492,9 @@
         "name": "數學",
         "keywords": "數學 公式 統計 西格瑪"
       },
-      "calculator": {
-        "name": "計算",
-        "keywords": "計算 算術 數學"
-      },
       "function-square": {
         "name": "函式",
         "keywords": "函式 數學 公式"
-      },
-      "chart-no-axes-combined": {
-        "name": "分析",
-        "keywords": "分析 圖表 資料"
       },
       "line-chart": {
         "name": "趨勢",
@@ -545,10 +520,6 @@
         "name": "表格",
         "keywords": "表格 資料 電子表格 工作簿"
       },
-      "file-chart-column-increasing": {
-        "name": "報告",
-        "keywords": "報告 圖表 資料 結果"
-      },
       "lightbulb": {
         "name": "想法",
         "keywords": "想法 創意 靈感"
@@ -573,21 +544,9 @@
         "name": "稿件",
         "keywords": "稿件 草稿 寫作 論文 文件"
       },
-      "file-stack": {
-        "name": "檔案集合",
-        "keywords": "檔案 堆疊 文件 集合"
-      },
       "folder": {
         "name": "資料夾",
         "keywords": "資料夾 目錄 檔案"
-      },
-      "folder-open": {
-        "name": "開啟資料夾",
-        "keywords": "資料夾 目錄 檔案 開啟"
-      },
-      "folder-archive": {
-        "name": "封存檔案",
-        "keywords": "資料夾 封存 檔案 儲存"
       },
       "archive": {
         "name": "封存",
@@ -605,18 +564,6 @@
         "name": "報刊",
         "keywords": "報刊 論文 出版 文章"
       },
-      "notepad-text": {
-        "name": "記事本",
-        "keywords": "筆記 記事本 寫作 想法"
-      },
-      "sticky-note": {
-        "name": "便籤",
-        "keywords": "便籤 提醒 想法"
-      },
-      "pen-tool": {
-        "name": "寫作",
-        "keywords": "寫作 筆 作者 編輯"
-      },
       "quote": {
         "name": "引文",
         "keywords": "引文 引用 參考 文字"
@@ -624,18 +571,6 @@
       "list-tree": {
         "name": "大綱",
         "keywords": "大綱 結構 章節 清單 樹"
-      },
-      "file-search": {
-        "name": "搜尋文件",
-        "keywords": "搜尋 文件 研究 檔案"
-      },
-      "beaker": {
-        "name": "燒杯",
-        "keywords": "燒杯 化學 實驗室 科學"
-      },
-      "test-tubes": {
-        "name": "試管",
-        "keywords": "試管 實驗室 實驗 科學"
       },
       "syringe": {
         "name": "醫學",
@@ -657,10 +592,6 @@
         "name": "路線",
         "keywords": "路線 路徑 交通 地理"
       },
-      "folder-git-2": {
-        "name": "Git 儲存庫",
-        "keywords": "Git 儲存庫 版本控制 原始碼"
-      },
       "git-branch": {
         "name": "分支",
         "keywords": "Git 分支 版本控制"
@@ -673,14 +604,6 @@
         "name": "終端",
         "keywords": "終端 命令 Shell 開發"
       },
-      "braces": {
-        "name": "語法",
-        "keywords": "語法 程式碼 程式設計 大括號"
-      },
-      "regex": {
-        "name": "正規表示式",
-        "keywords": "正規表示式 搜尋 程式碼"
-      },
       "binary": {
         "name": "二進位",
         "keywords": "二進位 位 資料 計算"
@@ -688,10 +611,6 @@
       "cpu": {
         "name": "計算裝置",
         "keywords": "CPU 處理器 計算 硬體"
-      },
-      "hard-drive": {
-        "name": "儲存",
-        "keywords": "儲存 磁碟 驅動器 資料"
       },
       "cloud": {
         "name": "雲",

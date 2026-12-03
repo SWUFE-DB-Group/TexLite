@@ -1,6 +1,7 @@
 import type { ProjectActivityScope, ProjectCatalogCounts, ProjectOwnershipScope, ProjectSourcePreview } from "../shared/projectCatalog";
 import type { HistoryVersion } from "../shared/historyProtocol";
 import type { LatexEngine } from "../shared/latexEngines";
+import type { ProjectIconColor } from "../shared/projectIcons";
 
 export type {
   HistoryReason, HistoryStats, HistoryVersion, SelectionHistoryAuthor, SelectionHistoryEntry, SelectionHistoryResult
@@ -56,6 +57,7 @@ export interface Project {
   engine: LatexEngine;
   /** A server-validated Lucide icon slug, or null to display the project initial. */
   icon: string | null;
+  iconColor?: ProjectIconColor;
   /** Shared project setting: run the optional host ChkTeX checker after edits. */
   chktexEnabled: boolean;
   /** Shared project setting: TOML options for browser-side tex-fmt formatting. */

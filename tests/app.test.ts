@@ -20,6 +20,7 @@ import { ProjectMutationCoordinator } from "../src/server/projectMutations.js";
 import { DrawioLocks } from "../src/server/drawioLocks.js";
 import { captureCompileSnapshot, publishCompileArtifacts } from "../src/server/compiler.js";
 import * as metricSummaries from "../src/server/metrics.js";
+import { projectIconColors } from "../src/shared/projectIcons.js";
 import { useFakeTexTools } from "./texTools";
 
 useFakeTexTools();
@@ -1718,13 +1719,15 @@ fs.writeFileSync(args.find((arg) => arg.startsWith("-outdir=")).slice(8) + "/arc
   it("stores a validated shared project icon and restricts changes to its owner", async () => {
     const created = await app.inject({ method: "POST", url: "/api/projects", headers: { cookie }, payload: { name: "Icon catalog" } });
     const projectId = created.json().project.id as string;
+    const other = (await app.inject({ method: "POST", url: "/api/projects", headers: { cookie }, payload: { name: "Independent icon color" } })).json().project;
     expect(created.json().project.icon).toBeNull();
+    expect(projectIconColors).toContain(created.json().project.iconColor);
 
     const saved = await app.inject({
-      method: "PATCH", url: `/api/projects/${projectId}/icon`, headers: { cookie }, payload: { icon: "brain-circuit" }
+      method: "PATCH", url: `/api/projects/${projectId}/icon`, headers: { cookie }, payload: { icon: "brain-circuit", iconColor: "teal" }
     });
     expect(saved.statusCode).toBe(200);
-    expect(saved.json().project).toMatchObject({ id: projectId, icon: "brain-circuit" });
+    expect(saved.json().project).toMatchObject({ id: projectId, icon: "brain-circuit", iconColor: "teal" });
     expect((await app.inject({ method: "GET", url: `/api/projects/${projectId}`, headers: { cookie } })).json().project.icon)
       .toBe("brain-circuit");
 
@@ -1732,7 +1735,18 @@ fs.writeFileSync(args.find((arg) => arg.startsWith("-outdir=")).slice(8) + "/arc
       method: "PATCH", url: `/api/projects/${projectId}/icon`, headers: { cookie }, payload: { icon: "alarm-clock-minus" }
     });
     expect(advanced.statusCode).toBe(200);
-    expect(advanced.json().project).toMatchObject({ id: projectId, icon: "alarm-clock-minus" });
+    expect(advanced.json().project).toMatchObject({ id: projectId, icon: "alarm-clock-minus", iconColor: "teal" });
+    const recolored = await app.inject({
+      method: "PATCH", url: `/api/projects/${projectId}/icon`, headers: { cookie }, payload: { iconColor: "#FFE090" }
+    });
+    expect(recolored.statusCode, recolored.body).toBe(200);
+    expect(recolored.json().project).toMatchObject({ id: projectId, icon: "alarm-clock-minus", iconColor: "#ffe090" });
+    expect((await app.inject({ method: "GET", url: `/api/projects/${other.id}`, headers: { cookie } })).json().project.iconColor).toBe(other.iconColor);
+    const invalidColor = await app.inject({
+      method: "PATCH", url: `/api/projects/${projectId}/icon`, headers: { cookie }, payload: { iconColor: "url(example)" }
+    });
+    expect(invalidColor.statusCode).toBe(400);
+    expect(invalidColor.json()).toMatchObject({ code: "PROJECT_ICON_COLOR_INVALID" });
     const advancedSvg = await app.inject({ method: "GET", url: "/api/project-icons/alarm-clock-minus", headers: { cookie } });
     expect(advancedSvg.statusCode).toBe(200);
     expect(advancedSvg.headers["content-type"]).toContain("image/svg+xml");
@@ -1768,11 +1782,11 @@ fs.writeFileSync(args.find((arg) => arg.startsWith("-outdir=")).slice(8) + "/arc
     const login = await loginEstablishedUser(app, { method: "POST", url: "/api/auth/login", payload: { username, password: "editor-password" } });
     const editorCookie = sessionCookie(login.headers);
     const forbidden = await app.inject({
-      method: "PATCH", url: `/api/projects/${projectId}/icon`, headers: { cookie: editorCookie }, payload: { icon: "database" }
+      method: "PATCH", url: `/api/projects/${projectId}/icon`, headers: { cookie: editorCookie }, payload: { iconColor: "blue" }
     });
     expect(forbidden.statusCode).toBe(403);
-    expect((await app.inject({ method: "GET", url: `/api/projects/${projectId}`, headers: { cookie } })).json().project.icon)
-      .toBe("alarm-clock-minus");
+    expect((await app.inject({ method: "GET", url: `/api/projects/${projectId}`, headers: { cookie: editorCookie } })).json().project)
+      .toMatchObject({ icon: "alarm-clock-minus", iconColor: "#ffe090" });
   });
 
   it("duplicates project sources without copying collaboration or build output", async () => {
@@ -1787,7 +1801,7 @@ Copied source.
     await app.inject({ method: "PUT", url: `/api/projects/${source.id}/file`, headers: { cookie }, payload: { path: "assets/data.txt", content: "resource" } });
     await app.inject({ method: "PUT", url: `/api/projects/${source.id}/file`, headers: { cookie }, payload: { path: ".latexmkrc", content: "$silent = 1;\n" } });
     await app.inject({ method: "PATCH", url: `/api/projects/${source.id}`, headers: { cookie }, payload: { latexmkrc: ".latexmkrc", engine: "xelatex" } });
-    await app.inject({ method: "PATCH", url: `/api/projects/${source.id}/icon`, headers: { cookie }, payload: { icon: "file-text" } });
+    await app.inject({ method: "PATCH", url: `/api/projects/${source.id}/icon`, headers: { cookie }, payload: { icon: "file-text", iconColor: "#ffccaa" } });
     await app.inject({
       method: "POST", url: `/api/projects/${source.id}/comments`, headers: { cookie },
       payload: { path: "main.tex", startOffset: 0, endOffset: 0, content: "Source-only comment" }
@@ -1796,7 +1810,7 @@ Copied source.
     const duplicated = await app.inject({ method: "POST", url: `/api/projects/${source.id}/duplicate`, headers: { cookie }, payload: {} });
     expect(duplicated.statusCode, duplicated.body).toBe(201);
     const copy = duplicated.json().project;
-    expect(copy).toMatchObject({ name: "Duplicate source (1)", ownerUsername: "admin", mainFile: "main.tex", latexmkrc: ".latexmkrc", engine: "xelatex", icon: "file-text" });
+    expect(copy).toMatchObject({ name: "Duplicate source (1)", ownerUsername: "admin", mainFile: "main.tex", latexmkrc: ".latexmkrc", engine: "xelatex", icon: "file-text", iconColor: "#ffccaa" });
     expect(copy.id).not.toBe(source.id);
     const copiedMain = await app.inject({ method: "GET", url: `/api/projects/${copy.id}/file?path=main.tex`, headers: { cookie } });
     expect(copiedMain.json().content).toBe(sourceContent);
@@ -3266,6 +3280,7 @@ Second version.
     });
     expect(imported.statusCode, imported.body).toBe(201);
     const project = imported.json().project;
+    expect(projectIconColors).toContain(project.iconColor);
     expect(project).toMatchObject({ name: "Imported Paper", mainFile: "main.tex" });
     const files = await app.inject({ method: "GET", url: `/api/projects/${project.id}/files`, headers: { cookie } });
     expect(files.json().files.map((file: { path: string }) => file.path)).toEqual(expect.arrayContaining(["draft.tex", "main.tex", "refs.bib"]));

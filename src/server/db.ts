@@ -4,6 +4,7 @@ import type { Config } from "./config.js";
 import { commentMentionNames } from "../shared/commentMentionTokens.js";
 import { foldUsername } from "../shared/usernames.js";
 import { parseManifest, sameRecoveryState, type HistoryManifest } from "./historyManifest.js";
+import type { ProjectIconColor } from "../shared/projectIcons.js";
 
 export type DatabaseConnection = Database.Database;
 
@@ -33,6 +34,7 @@ export interface ProjectRow {
   latexmkrc: string | null;
   engine: "pdflatex" | "xelatex" | "lualatex";
   icon: string | null;
+  icon_color: ProjectIconColor;
   chktex_enabled: number;
   tex_fmt_config: string;
   created_at: string;
@@ -327,7 +329,13 @@ const databaseMigrations: readonly DatabaseMigration[] = [
     CREATE INDEX IF NOT EXISTS comment_reply_submissions_author ON comment_reply_submissions(author_id);`);
   } },
   { version: 34, name: "remove_stale_unread_comment_mentions", apply: removeStaleUnreadCommentMentions },
-  { version: 35, name: "remove_redundant_history_snapshots", apply: removeRedundantHistorySnapshots }
+  { version: 35, name: "remove_redundant_history_snapshots", apply: removeRedundantHistorySnapshots },
+  { version: 36, name: "add_project_icon_color", apply: (db) => {
+    if (!missingColumn(db, "projects", "icon_color")) return;
+    db.exec(`ALTER TABLE projects ADD COLUMN icon_color TEXT NOT NULL DEFAULT 'green'
+      CHECK (icon_color IN ('green', 'teal', 'blue', 'indigo', 'purple', 'rose', 'amber', 'slate')
+        OR (length(icon_color) = 7 AND substr(icon_color, 1, 1) = '#' AND substr(icon_color, 2) NOT GLOB '*[^0-9a-f]*'))`);
+  } }
 ];
 
 /** Repair duplicate recovery points written before net autosave changes were tracked. */

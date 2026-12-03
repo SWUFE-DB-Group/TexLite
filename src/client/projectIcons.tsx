@@ -5,17 +5,11 @@ import {
   Archive,
   Atom,
   BarChart3,
-  Beaker,
-  BookMarked,
   BookOpen,
   Bookmark,
   Bot,
-  Brain,
   BrainCircuit,
-  Braces,
-  Calculator,
   CalendarDays,
-  ChartNoAxesCombined,
   ChartScatter,
   CircuitBoard,
   Cloud,
@@ -24,22 +18,14 @@ import {
   Database,
   Dna,
   Earth,
-  FileChartColumnIncreasing,
-  FileCode2,
   FilePenLine,
-  FileSearch,
   FileSpreadsheet,
-  FileStack,
   FileText,
   FlaskConical,
   Folder,
-  FolderArchive,
-  FolderGit2,
   FolderKanban,
-  FolderOpen,
   GitBranch,
   GraduationCap,
-  HardDrive,
   Image,
   Languages,
   Library,
@@ -50,37 +36,28 @@ import {
   Microscope,
   Network,
   Newspaper,
-  NotepadText,
   NotebookPen,
-  PenTool,
   PieChart,
   Presentation,
   Quote,
-  Regex,
   Rocket,
-  ScrollText,
   Server,
   ShieldCheck,
   Sigma,
   Sparkles,
-  StickyNote,
   Target,
   Telescope,
   Terminal,
-  TestTubeDiagonal,
-  TestTubes,
   University,
   UsersRound,
   Workflow
 } from "lucide-react";
-import { isProjectIconName, normalizeLucideIconName, projectIconNames, type ProjectIconName } from "../shared/projectIcons.js";
+import { defaultProjectIconColor, isProjectIconColor, isProjectIconName, normalizeLucideIconName, projectIconNames, projectIconSwatches, type PresetProjectIconColor, type ProjectIconColor, type ProjectIconName } from "../shared/projectIcons.js";
 
 const icons: Record<ProjectIconName, LucideIcon> = {
   "file-text": FileText,
   "book-open": BookOpen,
   "notebook-pen": NotebookPen,
-  "book-marked": BookMarked,
-  "scroll-text": ScrollText,
   library: Library,
   "graduation-cap": GraduationCap,
   presentation: Presentation,
@@ -88,7 +65,6 @@ const icons: Record<ProjectIconName, LucideIcon> = {
   "folder-kanban": FolderKanban,
   microscope: Microscope,
   "flask-conical": FlaskConical,
-  "test-tube-diagonal": TestTubeDiagonal,
   atom: Atom,
   dna: Dna,
   telescope: Telescope,
@@ -97,52 +73,34 @@ const icons: Record<ProjectIconName, LucideIcon> = {
   languages: Languages,
   university: University,
   "code-2": Code2,
-  "file-code-2": FileCode2,
   database: Database,
   server: Server,
   network: Network,
   "circuit-board": CircuitBoard,
-  brain: Brain,
   "brain-circuit": BrainCircuit,
   bot: Bot,
   "shield-check": ShieldCheck,
   workflow: Workflow,
   sigma: Sigma,
-  calculator: Calculator,
-  "chart-no-axes-combined": ChartNoAxesCombined,
   "line-chart": LineChart,
   "bar-chart-3": BarChart3,
   "pie-chart": PieChart,
   "chart-scatter": ChartScatter,
   "file-spreadsheet": FileSpreadsheet,
-  "file-chart-column-increasing": FileChartColumnIncreasing,
   lightbulb: Lightbulb,
   rocket: Rocket,
   target: Target,
   sparkles: Sparkles,
   "file-pen-line": FilePenLine,
-  "file-stack": FileStack,
   folder: Folder,
-  "folder-open": FolderOpen,
-  "folder-archive": FolderArchive,
   archive: Archive,
   bookmark: Bookmark,
   newspaper: Newspaper,
-  "notepad-text": NotepadText,
-  "sticky-note": StickyNote,
-  "pen-tool": PenTool,
   quote: Quote,
   "list-tree": ListTree,
-  "file-search": FileSearch,
-  beaker: Beaker,
-  "test-tubes": TestTubes,
-  "folder-git-2": FolderGit2,
   "git-branch": GitBranch,
   terminal: Terminal,
-  braces: Braces,
-  regex: Regex,
   cpu: Cpu,
-  "hard-drive": HardDrive,
   cloud: Cloud,
   "users-round": UsersRound,
   "calendar-days": CalendarDays
@@ -172,8 +130,24 @@ export function ProjectIconGlyph({ icon, fallback, size = 18 }: {
   return <span aria-hidden="true">{fallback}</span>;
 }
 
+export function projectIconHex(color: ProjectIconColor): string {
+  return color.startsWith("#") ? color : projectIconSwatches[color as PresetProjectIconColor];
+}
+
+export function projectIconTone(value: ProjectIconColor | undefined): CSSProperties {
+  const hex = projectIconHex(isProjectIconColor(value) ? value : defaultProjectIconColor);
+  const [r, g, b] = [1, 3, 5].map((i) => {
+    const channel = Number.parseInt(hex.slice(i, i + 2), 16) / 255;
+    return channel <= .04045 ? channel / 12.92 : ((channel + .055) / 1.055) ** 2.4;
+  });
+  // Pick whichever of black and white has higher contrast with this color.
+  const foreground = .2126 * r + .7152 * g + .0722 * b > Math.sqrt(.0525) - .05 ? "#000" : "#fff";
+  return { "--project-icon-bg": hex, "--project-icon-fg": foreground } as CSSProperties;
+}
+
 export function ProjectIconAvatar({
   icon,
+  color,
   projectName,
   editable = false,
   onEdit,
@@ -182,6 +156,7 @@ export function ProjectIconAvatar({
   className = ""
 }: {
   icon?: string | null;
+  color?: ProjectIconColor;
   projectName: string;
   editable?: boolean;
   onEdit?: () => void;
@@ -191,8 +166,9 @@ export function ProjectIconAvatar({
 }) {
   const content = <ProjectIconGlyph icon={icon} fallback={projectInitial(projectName)} />;
   const classes = `project-icon-avatar${editable ? " editable" : ""}${className ? ` ${className}` : ""}`;
+  const style = projectIconTone(color);
   if (editable && onEdit) {
-    return <button type="button" className={classes} title={editLabel} aria-label={editLabel} onClick={onEdit}>{content}</button>;
+    return <button type="button" className={classes} style={style} title={editLabel} aria-label={editLabel} onClick={onEdit}>{content}</button>;
   }
-  return <span className={classes} title={title} aria-hidden="true">{content}</span>;
+  return <span className={classes} style={style} title={title} aria-hidden="true">{content}</span>;
 }
