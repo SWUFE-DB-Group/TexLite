@@ -31,6 +31,7 @@ export function UserMenu({ user, onGitHub, onSignOut, onUserChange, onProjectCou
   const content = useRef<HTMLDivElement>(null);
   const languageId = useId();
   const name = user.displayName || user.username;
+  const githubStatus = t(user.githubTokenConfigured ? "account.githubConnected" : "account.githubDisconnected");
   const signOut = async () => {
     if (pending.current) return;
     pending.current = true;
@@ -67,7 +68,8 @@ export function UserMenu({ user, onGitHub, onSignOut, onUserChange, onProjectCou
         <div className="user-menu-profile">
           <UserAvatar userId={user.id} name={name} username={user.username} avatarStyle={user.avatarStyle} className="user-menu-avatar" />
           <div><strong>{name}</strong><span>@{user.username}</span></div>
-          <button type="button" className="user-menu-github" aria-label={t("account.openGithubSettings")} data-tooltip={t("account.githubTitle")}
+          <button type="button" className="user-menu-github" data-connected={Boolean(user.githubTokenConfigured)}
+            aria-label={`${t("account.openGithubSettings")} · ${githubStatus}`} data-tooltip={githubStatus}
             onClick={() => { openingGitHub.current = true; setOpen(false); onGitHub(); }}><GitHubIcon size={19} /></button>
         </div>
         <div className="user-menu-settings">

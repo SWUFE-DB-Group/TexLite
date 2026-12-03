@@ -204,6 +204,8 @@
     "menu": "User menu for {{name}}",
     "openGithubSettings": "Open account settings and GitHub integration",
     "githubTitle": "GitHub integration",
+    "githubConnected": "GitHub connected",
+    "githubDisconnected": "GitHub not connected",
     "githubDescription": "Connect GitHub and set the commit author identity used for project backups.",
     "githubEncryption": "The token is verified with GitHub, stored encrypted and never shown again."
   },

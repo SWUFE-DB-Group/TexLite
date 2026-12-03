@@ -30,8 +30,11 @@ export function publicUser(user: UserRow): PublicUser {
 }
 
 /** Account preferences belong to the signed-in user, not the user directory. */
-export function accountUser(user: UserRow): PublicUser & { showProjectCounts: boolean } {
-  return { ...publicUser(user), showProjectCounts: user.show_project_counts !== 0 };
+export function accountUser(user: UserRow, db: DatabaseConnection): PublicUser & { showProjectCounts: boolean; githubTokenConfigured: boolean } {
+  const githubTokenConfigured = Boolean(db.prepare(
+    "SELECT 1 FROM user_github_settings WHERE user_id = ? AND token_ciphertext IS NOT NULL"
+  ).get(user.id));
+  return { ...publicUser(user), showProjectCounts: user.show_project_counts !== 0, githubTokenConfigured };
 }
 
 const requestUserCache = new WeakMap<FastifyRequest, UserRow | null>();

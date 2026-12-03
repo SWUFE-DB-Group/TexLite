@@ -21,7 +21,7 @@ export function registerAvatarRoutes(app: FastifyInstance, { db, collaboration }
       .get(style, svg, user.id) as UserRow | undefined;
     if (!updated) return apiError(reply, 401, "AUTH_REQUIRED");
     collaboration.updateUserAvatar(updated);
-    return { user: accountUser(updated) };
+    return { user: accountUser(updated, db) };
   });
 
   app.get("/api/users/:id/avatar.svg", async (request, reply) => {

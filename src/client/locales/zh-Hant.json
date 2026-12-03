@@ -240,6 +240,8 @@
     "menu": "{{name}} 的使用者選單",
     "openGithubSettings": "開啟帳號設定和 GitHub 整合",
     "githubTitle": "GitHub 整合",
+    "githubConnected": "已連結 GitHub",
+    "githubDisconnected": "未連結 GitHub",
     "githubDescription": "連結 GitHub，並設定專案備份所使用的提交作者身分。",
     "githubEncryption": "存取權杖經 GitHub 驗證後會加密儲存，不再顯示明文。"
   },

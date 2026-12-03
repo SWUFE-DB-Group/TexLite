@@ -2310,6 +2310,7 @@ Another UniqueTerm appears here.
     const created = await app.inject({ method: "POST", url: "/api/projects", headers: { cookie }, payload: { name: "Git error diagnostics" } });
     const projectId = created.json().project.id as string;
     const localizedHeaders = { cookie, "accept-language": "zh-CN" };
+    const getMe = () => app.inject({ method: "GET", url: "/api/me", headers: { cookie } });
 
     try {
       githubFailure = { pathSuffix: "/user", status: 401, message: "Bad credentials" };
@@ -2320,12 +2321,17 @@ Another UniqueTerm appears here.
       expect(invalidToken.json().error).toContain("无效、已过期或权限不足");
       expect((await app.inject({ method: "GET", url: "/api/account/github", headers: { cookie } })).json().status)
         .toEqual({ tokenConfigured: false, githubLogin: null, gitUsername: "admin", gitEmail: "admin@texlite.com" });
+      expect((await getMe()).json().user.githubTokenConfigured).toBe(false);
 
       githubFailure = null;
       const configured = await app.inject({
         method: "PUT", url: "/api/account/github", headers: localizedHeaders, payload: { token: "github_pat_valid_test_token_1234567890" }
       });
       expect(configured.statusCode).toBe(200);
+      expect((await getMe()).json().user.githubTokenConfigured).toBe(true);
+      const directory = await app.inject({ method: "GET", url: "/api/admin/users?search=admin", headers: { cookie } });
+      expect(directory.json().users.find((user: { username: string }) => user.username === "admin"))
+        .not.toHaveProperty("githubTokenConfigured");
 
       githubFailure = { pathSuffix: "/user/repos", status: 403, message: "Resource not accessible by personal access token" };
       const permissionDenied = await app.inject({
@@ -2338,6 +2344,7 @@ Another UniqueTerm appears here.
       githubFailure = null;
       await app.inject({ method: "DELETE", url: "/api/account/github", headers: { cookie } });
     }
+    expect((await getMe()).json().user.githubTokenConfigured).toBe(false);
   });
 
   it("does not contact GitHub when the local backup branch is ambiguous", async () => {

@@ -19,7 +19,11 @@ interface GitHubAccountStatus {
 
 type AccountTab = "token" | "identity";
 
-export function GitHubAccountDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+export function GitHubAccountDialog({ open, onOpenChange, onTokenConfiguredChange }: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onTokenConfiguredChange?: (configured: boolean) => void;
+}) {
   const { t } = useTranslation();
   const [status, setStatus] = useState<GitHubAccountStatus | null>(null);
   const [tab, setTab] = useState<AccountTab>("token");
@@ -70,6 +74,7 @@ export function GitHubAccountDialog({ open, onOpenChange }: { open: boolean; onO
         method: "PUT", body: JSON.stringify({ token })
       });
       setStatus(result.status); setToken(""); setEditingToken(false); confirmAction("save");
+      onTokenConfiguredChange?.(result.status.tokenConfigured);
     } catch (reason) { setError(errorMessage(reason)); }
     finally { setBusy(""); }
   };
@@ -80,6 +85,7 @@ export function GitHubAccountDialog({ open, onOpenChange }: { open: boolean; onO
     try {
       const result = await api<{ status: GitHubAccountStatus }>("/api/account/github", { method: "DELETE" });
       setStatus(result.status); setToken(""); setEditingToken(false); confirmAction("remove");
+      onTokenConfiguredChange?.(result.status.tokenConfigured);
     } catch (reason) { setError(errorMessage(reason)); }
     finally { setBusy(""); }
   };

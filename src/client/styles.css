@@ -131,7 +131,8 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 .user-menu-profile strong { font-size: 14px; font-weight: 650; }
 .user-menu-profile > div > span { color: var(--ui-muted, #718077); font-size: 11px; }
 .user-menu-github { display: grid; flex: none; place-items: center; width: 32px; height: 32px; border: 1px solid var(--ui-border, #dce4de); border-radius: 8px; background: transparent; color: var(--ui-muted, #60756a); }
-.user-menu-github:hover { color: var(--ui-accent, #176b44); background: var(--ui-accent-bg, #edf6f0); }
+.user-menu-github[data-connected="true"] { color: var(--ui-accent, #176b44); }
+.user-menu-github:hover { background: var(--ui-hover, #e5ece7); }
 .user-menu-settings { display: grid; gap: 17px; padding: 14px 2px 17px; }
 .user-menu-language { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .user-menu-language label, .user-menu-setting-label { display: inline-flex; align-items: center; gap: 9px; }

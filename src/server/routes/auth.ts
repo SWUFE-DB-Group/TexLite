@@ -69,7 +69,7 @@ export function registerAuthRoutes(app: FastifyInstance, context: AuthRouteConte
       secure: isSecure,
       expires
     });
-    return { user: accountUser(user) };
+    return { user: accountUser(user, db) };
   });
 
   app.post("/api/auth/logout", async (request, reply) => {
@@ -87,7 +87,7 @@ export function registerAuthRoutes(app: FastifyInstance, context: AuthRouteConte
   app.get("/api/me", async (request, reply) => {
     const user = requireUser(request, reply, db);
     if (!user) return;
-    return { user: accountUser(user) };
+    return { user: accountUser(user, db) };
   });
 
   app.patch("/api/me/preferences", async (request, reply) => {

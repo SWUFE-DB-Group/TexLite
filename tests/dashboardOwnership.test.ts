@@ -299,6 +299,18 @@ describe("project ownership tabs", () => {
     expect(statusBadges()).toEqual([undefined, "1", "1"]);
   });
 
+  it("indicates the signed-in account's GitHub connection in the avatar menu", async () => {
+    await render();
+    await click(".user-menu-trigger");
+    const github = document.querySelector<HTMLButtonElement>(".user-menu-github")!;
+    expect(github.dataset.connected).toBe("false");
+    expect(github.getAttribute("aria-label")).toContain("GitHub not connected");
+    await render(null, { ...user, githubTokenConfigured: true });
+    expect(github.dataset.connected).toBe("true");
+    expect(github.getAttribute("aria-label")).toContain("GitHub connected");
+    expect(apiMock.mock.calls.some(([url]) => url === "/api/account/github")).toBe(false);
+  });
+
   it("saves the display checkbox through the account API and hides only project filter badges", async () => {
     projects = [makeProject(true, 0), { ...makeProject(true, 1), unreadMentionCount: 3 }];
     archived.add("owned-0");

@@ -37,6 +37,8 @@ export interface User {
   canCreateProjects: boolean;
   /** The signed-in user's preference; shown by default when absent. */
   showProjectCounts?: boolean;
+  /** Only included for the signed-in user; the token was checked when saved. */
+  githubTokenConfigured?: boolean;
   createdAt: string;
   ownedProjects?: number;
 }

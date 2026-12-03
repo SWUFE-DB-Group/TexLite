@@ -202,6 +202,8 @@
     "menu": "{{name}} 的用户菜单",
     "openGithubSettings": "打开账户设置和 GitHub 集成",
     "githubTitle": "GitHub 集成",
+    "githubConnected": "已连接 GitHub",
+    "githubDisconnected": "未连接 GitHub",
     "githubDescription": "连接 GitHub，并设置项目备份所使用的提交作者身份。",
     "githubEncryption": "token 经 GitHub 验证后加密保存，不再显示明文。"
   },

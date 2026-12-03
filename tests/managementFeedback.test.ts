@@ -86,14 +86,16 @@ describe("management action feedback", () => {
   });
 
   it("confirms a validated GitHub token on its save button and keeps validation failures visible", async () => {
+    const onTokenConfiguredChange = vi.fn();
     vi.mocked(api).mockResolvedValueOnce({ status: { tokenConfigured: false, githubLogin: null, gitUsername: "admin", gitEmail: "admin@texlite.com" } });
-    await render(createElement(GitHubAccountDialog, { open: true, onOpenChange: vi.fn() }));
+    await render(createElement(GitHubAccountDialog, { open: true, onOpenChange: vi.fn(), onTokenConfiguredChange }));
     await act(async () => changeText(host.querySelector<HTMLInputElement>('input[type="password"]')!, "example-personal-access-token"));
     const save = host.querySelector<HTMLButtonElement>(".save-button")!;
     vi.mocked(api).mockRejectedValueOnce(new Error("Invalid token"));
     await click(save);
     expect(host.querySelector(".dialog-error")?.textContent).toBe("Invalid token");
     expect(save.querySelector(".save-button-confirmation")).toBeNull();
+    expect(onTokenConfiguredChange).not.toHaveBeenCalled();
     let finish!: (value: unknown) => void;
     vi.mocked(api).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
     await click(save); await click(save);
@@ -103,6 +105,7 @@ describe("management action feedback", () => {
     expect(save.textContent).toBe("Saved");
     expect(save.querySelector(".save-button-confirmation")).not.toBeNull();
     expect(host.querySelector(".git-account")?.textContent).toContain("researcher");
+    expect(onTokenConfiguredChange).toHaveBeenCalledExactlyOnceWith(true);
     expect(host.querySelector(".git-message.success")).toBeNull();
     assertNoBanner();
     await act(async () => vi.advanceTimersByTime(2000));
@@ -110,8 +113,9 @@ describe("management action feedback", () => {
   });
 
   it("collapses token replacement and guidance for connected accounts, but opens setup after disconnecting", async () => {
+    const onTokenConfiguredChange = vi.fn();
     vi.mocked(api).mockResolvedValueOnce({ status: { tokenConfigured: true, githubLogin: "researcher", gitUsername: "admin", gitEmail: "admin@texlite.com" } });
-    await render(createElement(GitHubAccountDialog, { open: true, onOpenChange: vi.fn() }));
+    await render(createElement(GitHubAccountDialog, { open: true, onOpenChange: vi.fn(), onTokenConfiguredChange }));
     const form = () => host.querySelector<HTMLElement>(".git-token-form")!;
     const toggle = host.querySelector<HTMLButtonElement>(".git-token-disclosure")!;
     expect(host.querySelector(".git-account")?.textContent).toContain("researcher");
@@ -128,6 +132,7 @@ describe("management action feedback", () => {
     expect(form().querySelector<HTMLInputElement>("input")!.value).toBe("replacement-personal-access-token");
     vi.mocked(api).mockResolvedValueOnce({ status: { tokenConfigured: false, githubLogin: null, gitUsername: "admin", gitEmail: "admin@texlite.com" } });
     await click(host.querySelector<HTMLButtonElement>(".git-account button")!);
+    expect(onTokenConfiguredChange).toHaveBeenCalledExactlyOnceWith(false);
     expect(form().hidden).toBe(false);
     expect(form().querySelector<HTMLInputElement>("input")!.value).toBe("");
     expect(host.querySelector(".git-token-disclosure")).toBeNull();
