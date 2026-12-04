@@ -1953,6 +1953,15 @@ button.pdf-outline-item:hover, .pdf-outline-close:hover { background: var(--ui-h
 .dialog-overlay { position: fixed; z-index: 100; inset: 0; background: rgb(16 27 21 / .22); animation: fade-in var(--motion-base, 160ms) ease-out; }
 .dialog-content { position: fixed; z-index: 101; top: 50%; left: 50%; width: min(460px, calc(100vw - 32px)); max-height: min(760px, calc(100vh - 40px)); overflow: auto; transform: translate(-50%, -50%); background: var(--ui-raised, white); border: 1px solid var(--ui-border-subtle, #e5eae6); border-radius: 12px; box-shadow: var(--ui-shadow-lg, 0 25px 80px #0004); animation: dialog-in 180ms var(--motion-ease-out, ease-out); }
 .dialog-content.dialog-draggable { transform: translate(calc(-50% + var(--dialog-drag-x, 0px)), calc(-50% + var(--dialog-drag-y, 0px))); animation-name: fade-in; }
+.dialog-overlay.dialog-drawer-overlay { z-index: 102; }
+.dialog-overlay.dialog-drawer-overlay[data-state="closed"] { animation: dialog-drawer-fade-out 150ms ease-in both; }
+.dialog-content.dialog-drawer { z-index: 103; inset: 0 0 0 auto; width: min(720px, 100%); max-width: none; max-height: none; display: flex; flex-direction: column; overflow: hidden; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); border-width: 0 0 0 1px; border-radius: 12px 0 0 12px; transform: none; animation: dialog-drawer-slide-in 240ms var(--motion-ease-out, ease-out); }
+.dialog-content.dialog-drawer[data-state="closed"] { animation: dialog-drawer-slide-out 180ms ease-in both; }
+.dialog-drawer > :is(.dialog-header, .dialog-footer) { flex: none; }
+.dialog-drawer > .dialog-body { min-height: 0; flex: 1 1 auto; overflow: auto; overscroll-behavior: contain; }
+@media (max-width: 720px) {
+  .dialog-content.dialog-drawer { border: 0; border-radius: 0; }
+}
 .dialog-wide { width: min(660px, calc(100vw - 32px)); }
 .dialog-extra-wide { width: min(900px, calc(100vw - 32px)); }
 .dialog-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 20px 22px 14px; border-bottom: 1px solid var(--ui-border, #e5e8e5); }
@@ -2786,6 +2795,39 @@ button.pdf-outline-item:hover, .pdf-outline-close:hover { background: var(--ui-h
 .history-snapshot-attribution strong { color: var(--ui-text, #35443b); font-size: 11px; font-weight: 600; overflow-wrap: anywhere; }
 .history-snapshot-file-count { padding-left: 12px; border-left: 1px solid var(--ui-border, #dce4de); font-size: 11px; }
 .history-snapshot-actions { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 0 0 14px; padding: 8px 0 13px; border-bottom: 1px solid var(--ui-border, #e2e7e3); }
+.history-snapshot-primary-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-inline-start: auto; }
+.history-snapshot-diff-action, .snapshot-diff-more { border: 1px solid var(--ui-border); border-radius: 7px; padding: 6px 10px; background: var(--ui-surface); color: var(--ui-accent); }
+.history-snapshot-diff-action:hover:not(:disabled), .snapshot-diff-more:hover:not(:disabled) { background: var(--ui-hover); }
+.snapshot-diff-info { vertical-align: middle; }
+.snapshot-diff-tool { color: var(--ui-accent); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-weight: 600; }
+.snapshot-diff-form { display: grid; gap: 12px; min-width: 0; }
+.snapshot-diff-form p { margin: 0; overflow-wrap: anywhere; }
+.snapshot-diff-settings { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 10px; }
+.snapshot-diff-settings select { width: 100%; min-width: 0; }
+.snapshot-diff-anchor { color: var(--ui-muted); font-size: 12px; }
+.snapshot-diff-direction { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: stretch; gap: 10px; }
+.snapshot-diff-version { display: grid; align-content: start; gap: 4px; min-width: 0; padding: 10px 12px; border: 1px solid var(--ui-border); border-radius: 8px; background: var(--ui-subtle); overflow-wrap: anywhere; }
+.snapshot-diff-version[data-role="newer"] { border-color: var(--ui-accent-border); background: var(--ui-accent-bg); }
+.snapshot-diff-version-label { display: flex; align-items: center; gap: 6px; color: var(--ui-muted); font-size: 11px; font-weight: 700; }
+.snapshot-diff-version[data-role="newer"] .snapshot-diff-version-label { color: var(--ui-accent); }
+.snapshot-diff-version strong { font-size: 14px; color: var(--ui-text); }
+.snapshot-diff-version time { color: var(--ui-muted); font-size: 11px; }
+.snapshot-diff-arrow { align-self: center; color: var(--ui-accent); }
+.snapshot-diff-more, .snapshot-diff-download { justify-self: start; }
+.snapshot-diff-download { display: inline-flex; align-items: center; gap: 6px; color: var(--ui-accent); font-size: 12px; }
+.snapshot-diff-error details { margin-top: 8px; }
+.snapshot-diff-error pre { max-height: 220px; margin: 8px 0 0; padding: 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.snapshot-diff-preview { height: min(55dvh, 560px); min-width: 0; overflow: hidden; border: 1px solid var(--ui-border); border-radius: 8px; }
+@media (max-width: 520px) {
+  .history-snapshot-actions { flex-wrap: wrap; gap: 8px; }
+  .snapshot-diff-settings { grid-template-columns: minmax(0, 1fr); }
+  .snapshot-diff-direction { gap: 6px; }
+  .snapshot-diff-version { padding: 8px 9px; }
+}
+@media (max-width: 360px) {
+  .snapshot-diff-direction { grid-template-columns: minmax(0, 1fr); }
+  .snapshot-diff-arrow { justify-self: center; transform: rotate(90deg); }
+}
 .history-snapshot-actions button, .history-restore-project, .history-file-list button, .history-file-actions button { -webkit-appearance: none; appearance: none; }
 .history-snapshot-actions button, .history-restore-project { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 32px; white-space: nowrap; }
 .history-delete-action { border: 0; border-radius: 6px; padding: 6px 4px; background: transparent; color: var(--ui-danger, #a3342c); font-size: 11px; font-weight: 600; }
@@ -2846,6 +2888,9 @@ button.pdf-outline-item:hover, .pdf-outline-close:hover { background: var(--ui-h
 @keyframes fade-in { from { opacity: 0; } }
 @keyframes card-in { from { opacity: 0; transform: translateY(8px) scale(.99); } }
 @keyframes dialog-in { from { opacity: 0; transform: translate(-50%, -48.5%) scale(.975); } }
+@keyframes dialog-drawer-slide-in { from { transform: translateX(100%); } }
+@keyframes dialog-drawer-slide-out { to { transform: translateX(100%); } }
+@keyframes dialog-drawer-fade-out { to { opacity: 0; } }
 @keyframes popover-in { from { opacity: 0; transform: translateY(-4px) scale(.975); } to { opacity: 1; transform: translateY(0) scale(1); } }
 @keyframes tooltip-in-above { from { opacity: 0; transform: translate(-50%, calc(-100% + 4px)) scale(.98); } to { opacity: 1; transform: translate(-50%, -100%) scale(1); } }
 @keyframes tooltip-in-below { from { opacity: 0; transform: translate(-50%, -4px) scale(.98); } to { opacity: 1; transform: translate(-50%, 0) scale(1); } }

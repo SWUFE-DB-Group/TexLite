@@ -21,6 +21,7 @@ import { DrawioLocks } from "../src/server/drawioLocks.js";
 import { captureCompileSnapshot, publishCompileArtifacts } from "../src/server/compiler.js";
 import * as metricSummaries from "../src/server/metrics.js";
 import { projectIconColors } from "../src/shared/projectIcons.js";
+import * as snapshotDiff from "../src/server/snapshotDiff.js";
 import { useFakeTexTools } from "./texTools";
 
 useFakeTexTools();
@@ -1947,6 +1948,60 @@ Copied source.
       expect((await app.inject({ method: "PATCH", url, headers: { cookie }, payload: { path: "main.tex", included: false } })).statusCode).toBe(500);
       expect(db.prepare("SELECT * FROM project_history_files WHERE project_id = ? AND path = 'main.tex'").get(projectId)).toBeUndefined();
     } finally { failedRecord.mockRestore(); }
+  });
+
+  it("generates a difference PDF only for two named snapshots and falls back for missing images, not sources", async () => {
+    const makeProject = async (name: string) => (await app.inject({ method: "POST", url: "/api/projects", headers: { cookie }, payload: { name } })).json().project;
+    const { id, ownerId } = await makeProject("Named PDF comparison");
+    const foreign = await makeProject("Foreign PDF comparison");
+    const history = new ProjectHistoryService(config, db);
+    const older = history.list(id)[0];
+    history.setLabel(id, older.id, "Submission");
+    const source = sourceRoot(config, id);
+    fs.mkdirSync(path.join(source, "figures"));
+    fs.writeFileSync(path.join(source, "figures", "retained.pdf"), "snapshot image");
+    history.setFileTracking(id, "figures/retained.pdf", true);
+    fs.writeFileSync(path.join(source, "main.tex"), "Recorded revision");
+    history.record(id, ownerId, "file", ["main.tex", "figures/retained.pdf"]);
+    const newer = history.list(id)[0];
+    fs.writeFileSync(path.join(source, "main.tex"), "Unsnapshotted revision");
+    fs.writeFileSync(path.join(source, "figures", "retained.pdf"), "current replacement");
+    fs.writeFileSync(path.join(source, "figures", "current-only.png"), "current image");
+    fs.writeFileSync(path.join(source, "current-only.tex"), "current source");
+    const payload = { olderId: older.id, olderHash: older.snapshotHash, newerId: newer.id, newerHash: newer.snapshotHash };
+    const request = (body: object = payload, session = cookie) =>
+      app.inject({ method: "POST", url: `/api/projects/${id}/history/diff-pdf`, headers: { cookie: session }, payload: body });
+    let materialized = "";
+    const render = vi.spyOn(snapshotDiff, "renderSnapshotDiff").mockImplementation(async (_config, scratch, _before, _after, style, signal, supplyImages) => {
+      expect(style).toBe("UNDERLINE");
+      materialized = scratch;
+      const newerDir = path.join(scratch, "new");
+      expect(fs.readFileSync(path.join(newerDir, "main.tex"), "utf8")).toBe("Recorded revision");
+      expect(fs.existsSync(path.join(newerDir, "figures", "current-only.png"))).toBe(false);
+      await supplyImages!(newerDir, signal);
+      expect(fs.readFileSync(path.join(newerDir, "figures", "current-only.png"), "utf8")).toBe("current image");
+      expect(fs.readFileSync(path.join(newerDir, "figures", "retained.pdf"), "utf8")).toBe("snapshot image");
+      expect(fs.existsSync(path.join(newerDir, "current-only.tex"))).toBe(false);
+      return Buffer.from("%PDF-1.7\n");
+    });
+    try {
+      expect((await request()).json().code).toBe("HISTORY_DIFF_NAMED_PAIR");
+      history.setLabel(id, newer.id, "Revision");
+      expect((await request(payload, "")).statusCode).toBe(401);
+      expect((await request({ ...payload, olderId: newer.id })).statusCode).toBe(400);
+      expect((await request({ ...payload, olderId: history.list(foreign.id)[0].id })).statusCode).toBe(404);
+      expect((await request({ ...payload, newerHash: "0".repeat(64) })).statusCode).toBe(409);
+      expect((await request({ ...payload, style: "OTHER" })).statusCode).toBe(400);
+      expect(render).not.toHaveBeenCalled();
+      const response = await request();
+      expect(response.statusCode, response.body).toBe(200);
+      expect(response.headers["content-type"]).toBe("application/pdf");
+      expect(response.headers["cache-control"]).toBe("private, no-store");
+      expect(response.body).toBe("%PDF-1.7\n");
+      expect(fs.existsSync(materialized)).toBe(false);
+      expect(fs.readFileSync(path.join(source, "main.tex"), "utf8")).toBe("Unsnapshotted revision");
+      expect((db.prepare("SELECT COUNT(*) AS count FROM compile_runs WHERE project_id = ?").get(id) as { count: number }).count).toBe(0);
+    } finally { render.mockRestore(); }
   });
 
   it("does not restore a snapshot if its safety checkpoint fails", async () => {

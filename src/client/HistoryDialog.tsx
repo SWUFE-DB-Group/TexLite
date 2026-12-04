@@ -2,7 +2,7 @@ import { formatBytes } from "./formatBytes";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  CheckCircle2, ChevronDown, ChevronRight, Clock3, EyeClosed, FileClock, FileCode2, FileText, HardDrive, ListChecks,
+  CheckCircle2, ChevronDown, ChevronRight, Clock3, EyeClosed, FileClock, FileCode2, FileDiff, FileText, HardDrive, ListChecks,
   LoaderCircle, Maximize2, Minimize2, Minus, Plus, RotateCcw, Tag, Trash2
 } from "lucide-react";
 import { ApiError, api, isAbortError } from "./api";
@@ -19,6 +19,7 @@ import { historyTimeline, localDayKey, mergeNewestHistoryPage } from "./historyT
 import { InfoPopover } from "./InfoPopover";
 import { SaveButton } from "./SaveButton";
 import { errorMessage } from "./errors";
+import { SnapshotDiffDialog } from "./SnapshotDiffDialog";
 
 interface HistoryComparison {
   path: string;
@@ -75,6 +76,9 @@ export function HistoryDialog({ open, project, onOpenChange, onBeforeMutation }:
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [error, setError] = useState("");
   const [manageFiles, setManageFiles] = useState(false);
+  const [pdfDiffAnchor, setPdfDiffAnchor] = useState<{ projectId: string; version: HistoryVersion } | null>(null);
+  const [pdfDiffOpen, setPdfDiffOpen] = useState(false);
+  const pdfDiffTrigger = useRef<HTMLButtonElement>(null);
   const [timelineRevision, setTimelineRevision] = useState(0);
   /**
    * Versions whose folded autosave run is open. A run is open while any of its
@@ -104,6 +108,13 @@ export function HistoryDialog({ open, project, onOpenChange, onBeforeMutation }:
   const isOwner = project.permission === "owner";
   const controlsBusy = Boolean(busy) || loadingTimeline || loadingOlder;
   busyRef.current = controlsBusy;
+
+  useEffect(() => {
+    if (!open) {
+      setPdfDiffOpen(false);
+      setPdfDiffAnchor(null);
+    }
+  }, [open]);
 
   useEffect(() => {
     savedNotice.clear();
@@ -605,11 +616,17 @@ export function HistoryDialog({ open, project, onOpenChange, onBeforeMutation }:
                   <span className="history-snapshot-file-count"><FileText size={12} aria-hidden />{t("history.fileCount", { count: detail.version.fileCount })}</span>
                 </div>
               </div>
-              {!isOwner && restoreProjectAction}
             </header>
-            {isOwner && <div className="history-snapshot-actions">
-              <button type="button" className="history-delete-action" disabled={controlsBusy} title={t("history.deleteVersionTitle")} onClick={() => setDeleteTarget(detail.version)}><Trash2 size={14} />{t("history.deleteVersion")}</button>
-              {restoreProjectAction}
+            {canRestore && <div className="history-snapshot-actions">
+              {isOwner && <button type="button" className="history-delete-action" disabled={controlsBusy} title={t("history.deleteVersionTitle")} onClick={() => setDeleteTarget(detail.version)}><Trash2 size={14} />{t("history.deleteVersion")}</button>}
+              <div className="history-snapshot-primary-actions">
+                {detail.version.label && <button type="button" ref={pdfDiffTrigger} className="history-snapshot-diff-action" disabled={controlsBusy}
+                  onClick={() => {
+                    setPdfDiffAnchor({ projectId: project.id, version: detail.version });
+                    setPdfDiffOpen(true);
+                  }}><FileDiff size={14} aria-hidden />{t("history.snapshotDiff.title")}</button>}
+                {restoreProjectAction}
+              </div>
             </div>}
             {canRestore && <div className="history-label">
               <label><Tag size={14} /><input value={label} maxLength={80} aria-label={t("history.labelPlaceholder")} placeholder={t("history.labelPlaceholder")} onChange={(event) => setLabel(event.target.value)} /></label>
@@ -712,6 +729,13 @@ export function HistoryDialog({ open, project, onOpenChange, onBeforeMutation }:
     setTimelineRevision((revision) => revision + 1);
     setComparisonRevision((revision) => revision + 1);
   }} />
+    {open && canRestore && pdfDiffAnchor?.projectId === project.id && <SnapshotDiffDialog projectId={project.id}
+      open={pdfDiffOpen} anchor={pdfDiffAnchor.version} onClose={() => setPdfDiffOpen(false)}
+      onCloseAutoFocus={(event) => {
+        event.preventDefault();
+        setPdfDiffAnchor(null);
+        pdfDiffTrigger.current?.focus({ preventScroll: true });
+      }} />}
     <ConfirmDialog open={Boolean(restoreTarget)} title={restoreTarget?.kind === "project" ? t("history.restoreProjectTitle") : t("history.restoreFileTitle")}
     description={restoreDescription}
     confirmLabel={t("history.restore")} danger onCancel={() => setRestoreTarget(null)} onConfirm={() => void restore()} />

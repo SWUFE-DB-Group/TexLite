@@ -401,6 +401,20 @@ export class ProjectHistoryService {
     }
   }
 
+  /** Copy only the recorded files, without restoring or consulting the live project. */
+  async materializeSnapshot(projectId: string, manifest: HistoryManifest, destination: string, signal: AbortSignal): Promise<void> {
+    for (const [filePath, entry] of Object.entries(manifest.files)) {
+      signal.throwIfAborted();
+      const target = path.join(destination, safeRelativePath(filePath));
+      await fs.promises.mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
+      try {
+        await fs.promises.copyFile(this.objectPath(projectId, entry.digest), target);
+      } catch (error) {
+        this.rethrowHistoryObjectError(error, filePath);
+      }
+    }
+  }
+
   /**
    * Validate a single-file restore before the project enters maintenance.
    * restore() repeats the target check while the exclusive operation is held
@@ -427,6 +441,15 @@ export class ProjectHistoryService {
         OR (older.created_at = selected.created_at AND older.rowid < selected.rowid))
       ORDER BY older.created_at DESC, older.rowid DESC LIMIT 1`).get(versionId, projectId) as { id: string } | undefined;
     return row ? this.version(row.id, projectId) : null;
+  }
+
+  /** Match timeline ordering even when two versions share a timestamp. */
+  isEarlierVersion(projectId: string, olderId: string, newerId: string): boolean {
+    return Boolean(this.db.prepare(`SELECT 1 FROM project_history_versions older
+      JOIN project_history_versions newer ON newer.project_id = older.project_id AND newer.id = ?
+      WHERE older.project_id = ? AND older.id = ?
+        AND (older.created_at < newer.created_at OR (older.created_at = newer.created_at AND older.rowid < newer.rowid))`)
+      .get(newerId, projectId, olderId));
   }
 
   setLabel(projectId: string, versionId: string, label: string | null): { version: HistoryVersion; removed: boolean } | null {

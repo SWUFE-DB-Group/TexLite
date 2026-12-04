@@ -104,6 +104,8 @@ export async function buildApp(
   app.addHook("onClose", async () => { await updates.dispose(); });
   const queue = new CompileQueue(config.maxCompileJobs);
   const compileCoordinator = new ProjectCompileCoordinator(queue);
+  const historyDiffShutdown = new AbortController();
+  app.addHook("preClose", async () => { historyDiffShutdown.abort(); });
   // Windows PM2 uses a bounded IPC shutdown. Do not change when a POSIX
   // instance drains in-flight compile requests.
   if (process.platform === "win32") app.addHook("preClose", async () => { await compileCoordinator.close(); });
@@ -376,6 +378,7 @@ export async function buildApp(
     registerDrawioRoutes(routes, { config, db, collaboration, projectMutations, recordHistory });
     registerProjectReferenceRoutes(routes, { config, db, projectMutations });
     registerProjectHistoryRoutes(routes, { config, db, history, editHistory, projectMutations, recordHistory,
+      compileQueue: queue, shutdownSignal: historyDiffShutdown.signal,
       clearPendingEdits: (id) => { editRetry.clear(id); failedEdits.delete(id); signalHistory(id); },
       scheduleHistoryRetention: (id) => historyRetention.schedule(id) });
     registerProjectGitRoutes(routes, { config, db, collaboration, projectMutations, projectGit, recordHistory });

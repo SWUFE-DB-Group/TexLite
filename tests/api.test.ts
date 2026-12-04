@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { api, apiUpload, ApiError } from "../src/client/api";
+import { api, apiPdf, apiUpload, ApiError } from "../src/client/api";
 import i18n from "../src/client/i18n";
 
 describe("client API session handling", () => {
@@ -73,6 +73,18 @@ describe("client API session handling", () => {
 
     await expect(api("/api/projects/project-1"))
       .rejects.toMatchObject({ name: "Error", status: 200, code: "INVALID_RESPONSE" });
+  });
+
+  it("returns PDF bytes and preserves structured JSON compilation errors", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response("%PDF-1.7", { headers: { "Content-Type": "application/pdf" } }))
+      .mockResolvedValueOnce(Response.json({ code: "HISTORY_DIFF_COMPILE_FAILED", log: "Missing figure" }, { status: 422 }))
+      .mockResolvedValueOnce(new Response("proxy says OK", { headers: { "Content-Type": "text/html" } }));
+    vi.stubGlobal("fetch", fetchMock);
+    const url = "/api/projects/p/history/diff-pdf";
+    expect(await (await apiPdf(url)).text()).toBe("%PDF-1.7");
+    await expect(apiPdf(url)).rejects.toMatchObject({ status: 422, code: "HISTORY_DIFF_COMPILE_FAILED", body: { log: "Missing figure" } });
+    await expect(apiPdf(url)).rejects.toMatchObject({ status: 200, code: "INVALID_RESPONSE" });
   });
 
   it("preserves structured repository visibility conflicts for the setup dialog", async () => {

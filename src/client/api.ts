@@ -33,6 +33,14 @@ function isFormData(body: BodyInit | null | undefined): boolean {
 }
 
 export async function api<T>(url: string, options: ApiRequestInit = {}): Promise<T> {
+  return apiWithDecoder(url, options, "application/json", (response) => response.json() as Promise<T>);
+}
+
+export async function apiPdf(url: string, options: ApiRequestInit = {}): Promise<Blob> {
+  return apiWithDecoder(url, options, "application/pdf", (response) => response.blob());
+}
+
+async function apiWithDecoder<T>(url: string, options: ApiRequestInit, mime: string, decode: (response: Response) => Promise<T>): Promise<T> {
   const { suppressSessionExpired = false, ...requestOptions } = options;
   const headers = new Headers(requestOptions.headers);
   if (!headers.has("Accept-Language")) {
@@ -52,6 +60,15 @@ export async function api<T>(url: string, options: ApiRequestInit = {}): Promise
     throw normalizeNetworkError(error);
   }
   const contentType = response.headers.get("content-type") ?? "";
+  if (response.ok) {
+    if (contentType.includes(mime)) {
+      try { return await decode(response); }
+      catch (error) {
+        if (isAbortError(error)) throw error;
+      }
+    }
+    throw new ApiError(i18n.t("network.invalidResponse"), response.status, "INVALID_RESPONSE");
+  }
   let body: unknown = null;
   if (contentType.includes("application/json")) {
     try {
@@ -60,19 +77,11 @@ export async function api<T>(url: string, options: ApiRequestInit = {}): Promise
       if (isAbortError(error)) throw error;
       throw new ApiError(i18n.t("network.invalidResponse"), response.status, "INVALID_RESPONSE");
     }
-  } else if (response.ok) {
-    // Every endpoint routed through api<T> is JSON. Treat an HTML proxy page
-    // or truncated text response as a recoverable transport failure here,
-    // rather than letting a later property access leak a raw TypeError.
-    throw new ApiError(i18n.t("network.invalidResponse"), response.status, "INVALID_RESPONSE");
   }
-  if (!response.ok) {
-    if (response.status === 401 && !suppressSessionExpired && typeof window !== "undefined") {
-      window.dispatchEvent(new Event("texlite:session-expired"));
-    }
-    throw new ApiError(localizedResponseError(body, response.status), response.status, responseErrorCode(body), body);
+  if (response.status === 401 && !suppressSessionExpired && typeof window !== "undefined") {
+    window.dispatchEvent(new Event("texlite:session-expired"));
   }
-  return body as T;
+  throw new ApiError(localizedResponseError(body, response.status), response.status, responseErrorCode(body), body);
 }
 
 /** Multipart upload helper with byte-level progress reporting (XHR exposes upload progress; fetch does not). */

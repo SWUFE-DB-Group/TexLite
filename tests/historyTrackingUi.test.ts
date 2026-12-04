@@ -2,7 +2,7 @@
 import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { ApiError, api } from "../src/client/api";
+import { ApiError, api, apiPdf } from "../src/client/api";
 import { HistoryFilesManager } from "../src/client/HistoryFilesManager";
 import { HistoryDialog } from "../src/client/HistoryDialog";
 import { formatCommitTime } from "../src/client/diff";
@@ -10,9 +10,10 @@ import i18n from "../src/client/i18n";
 import type { HistoryTrackedFile } from "../src/shared/historyTracking";
 import type { HistoryVersion, HistoryVersionDetail, Project } from "../src/client/types";
 
-vi.mock("../src/client/api", async (original) => ({ ...await original<typeof import("../src/client/api")>(), api: vi.fn() }));
+vi.mock("../src/client/api", async (original) => ({ ...await original<typeof import("../src/client/api")>(), api: vi.fn(), apiPdf: vi.fn() }));
 vi.mock("../src/client/Dialog", () => ({
-  Modal: ({ open, children, footer }: { open: boolean; children: ReactNode; footer?: ReactNode }) => open ? createElement("div", null, children, createElement("div", { className: "dialog-footer" }, footer)) : null,
+  Modal: ({ open, description, children, footer }: { open: boolean; description?: ReactNode; children: ReactNode; footer?: ReactNode }) =>
+    open ? createElement("div", null, description, children, createElement("div", { className: "dialog-footer" }, footer)) : null,
   ConfirmDialog: ({ open, title, description, confirmLabel, onConfirm }: {
     open: boolean; title: string; description: string; confirmLabel: string; onConfirm: () => void;
   }) => open ? createElement("div", { role: "alertdialog" },
@@ -29,6 +30,7 @@ let host: HTMLDivElement;
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.mocked(api).mockReset();
+  vi.mocked(apiPdf).mockReset();
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
 });
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
@@ -60,6 +62,38 @@ it.each(["read", "edit", "owner"] as const)("only shows snapshot file management
   const project = { id: "p", permission } as Project;
   await act(async () => root.render(createElement(HistoryDialog, { open: true, project, onOpenChange: vi.fn(), onBeforeMutation: async () => true })));
   expect(host.querySelector(".dialog-footer .history-manage-files") !== null).toBe(permission !== "read");
+});
+
+it("offers a separate named-snapshot picker and only compiles when explicitly requested", async () => {
+  await i18n.changeLanguage("en");
+  const older: HistoryVersion = { id: "old", snapshotHash: "a".repeat(64), reason: "file", label: "Submission",
+    createdAt: "2026-10-24T00:00:00Z", author: null, hasAgent: false, changedPaths: [], fileCount: 1, totalSize: 12 };
+  const newer = { ...older, id: "new", snapshotHash: "b".repeat(64), label: "Revision", createdAt: "2026-10-25T00:00:00Z" };
+  vi.mocked(api).mockImplementation(async (url) => {
+    if (url === "/api/projects/p/history/new") return { version: newer, files: [], settings: { mainFile: "main.tex", engine: "pdflatex" } } as never;
+    if (url.includes("namedOnly")) return { versions: [newer, older], nextCursor: null } as never;
+    return { versions: [newer, { ...older, label: null }], stats: null, nextCursor: null } as never;
+  });
+  vi.mocked(apiPdf).mockRejectedValue(new ApiError("Compilation failed", 422, "HISTORY_DIFF_COMPILE_FAILED", { log: "File result.png not found" }));
+  await act(async () => root.render(createElement(HistoryDialog, { open: true, project: { id: "p", permission: "edit" } as Project,
+    onOpenChange: vi.fn(), onBeforeMutation: async () => true })));
+  await act(async () => host.querySelector<HTMLButtonElement>(".history-snapshot-diff-action")!.click());
+  expect(host.querySelector("code.snapshot-diff-tool")?.textContent).toBe("latexdiff");
+  const selects = host.querySelectorAll<HTMLSelectElement>(".snapshot-diff-settings select");
+  expect(selects[1].value).toBe("UNDERLINE");
+  expect([...selects[0].options].map((option) => option.value)).toEqual(["", "old"]);
+  await act(async () => { selects[0].value = "old"; selects[0].dispatchEvent(new Event("change", { bubbles: true })); });
+  expect(vi.mocked(apiPdf)).not.toHaveBeenCalled();
+  const direction = host.querySelector(".snapshot-diff-direction")!;
+  expect(direction.getAttribute("aria-label")).toBe("Comparison order");
+  expect([...direction.querySelectorAll(".snapshot-diff-version-label")].map((element) => element.textContent)).toEqual(["Older", "Newer"]);
+  expect([...direction.querySelectorAll(".snapshot-diff-version strong")].map((element) => element.textContent)).toEqual(["Submission", "Revision"]);
+  await act(async () => [...host.querySelectorAll("button")].find((button) => button.textContent === "Generate PDF")!.click());
+  expect(vi.mocked(apiPdf)).toHaveBeenCalledExactlyOnceWith("/api/projects/p/history/diff-pdf", expect.objectContaining({
+    method: "POST", body: JSON.stringify({ olderId: "old", newerId: "new", olderHash: older.snapshotHash, newerHash: newer.snapshotHash, style: "UNDERLINE" })
+  }));
+  expect(host.querySelector(".snapshot-diff-error [role=alert]")?.textContent).toBe("Compilation failed");
+  expect(host.querySelector(".snapshot-diff-error pre")?.textContent).toBe("File result.png not found");
 });
 
 it.each([".gitignore", "build.bat", "scripts/RUN.CMD", "settings.ini", "notes.custom"])("renders recorded text diffs and permits switching comparison modes (%s)", async (filePath) => {

@@ -593,6 +593,7 @@
     "storageBreakdown": "文件 {{objects}} · 元数据 {{metadata}} · 受保护 {{protected}}",
     "title": "历史", "projectSnapshots": "项目快照", "projectSnapshotsButton": "快照", "description": "浏览快照、比较文件并恢复早期版本。", "empty": "尚无项目快照。", "loadOlder": "加载更早快照",
     "namedOnly": "仅显示已命名快照", "emptyNamed": "暂无已命名快照。",
+    "snapshotDiff": {"title":"生成差异 PDF","description":"使用 <tool>latexdiff</tool> 比较两份已命名快照。","imageInfoLabel":"图片来源","imageInfo":"优先使用新版快照保存的图片。缺失的图片默认使用当前项目中的版本。","selected":"所选快照：","other":"对比快照","choose":"请选择另一份已命名快照","noOther":"请为另一份快照命名，然后再比较。","style":"标记样式","styles":{"UNDERLINE":"下划线（默认）","CFONT":"颜色和字体"},"direction":"比较顺序","older":"旧版本","newer":"新版本","generate":"生成 PDF","generating":"正在生成差异 PDF…","log":"查看日志","download":"下载 PDF"},
     "changedCount_one": "{{count}} 个文件有变化", "changedCount_other": "{{count}} 个文件有变化", "fileCount_one": "{{count}} 个文件", "fileCount_other": "{{count}} 个文件", "labelPlaceholder": "为此版本命名", "saveLabel": "保存标签",
     "comparingCurrent": "历史快照与当前文件的比较", "chooseFile": "选择文件后，可与当前源码进行比较。",
     "changedFilesHeading_one": "修改的文件 ({{count}})", "changedFilesHeading_other": "修改的文件 ({{count}})", "noChangedFiles": "此快照没有修改的文件。", "noDifferences": "文件在此快照与当前版本内容相同，没有差异。", "noDifferencesInCommit": "此文件在本次修改中无内容变动。", "currentVersion": "当前版本",

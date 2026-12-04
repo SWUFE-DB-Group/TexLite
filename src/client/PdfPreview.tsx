@@ -8,7 +8,7 @@ import { PdfOutline } from "./PdfOutline";
 import type { PdfOutlineEntry } from "./pdfBookmarks";
 import { formatShortcutKey } from "./shortcuts";
 
-export { preloadPdf, preloadPdfRuntime, type PdfLoadingMode } from "./pdfDocuments";
+export { evictPdfDocument, preloadPdf, preloadPdfRuntime, type PdfLoadingMode } from "./pdfDocuments";
 export type { PdfTarget } from "./pdfViewer";
 
 interface PreviewDocument {

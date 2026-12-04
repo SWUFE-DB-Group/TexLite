@@ -165,8 +165,9 @@ shared browser writing, not a replacement for a personal IDE.
   reviewer with write access can inspect the diff and accept or reject each edit.
 - **Compare and recover earlier work.** Inspect the edit history of a selected
   passage, compare project snapshots, and restore individual files or a project
-  state. Owners can also commit and back up their work to GitHub from the built-in
-  Git panel.
+  state. With `latexdiff` installed, generate a marked-up PDF from two named
+  snapshots. Owners can also commit and back up their work to GitHub from the
+  built-in Git panel.
 - **Start, organize, and share projects.** Start from a blank project, upload a
   ZIP, or import a template by ZIP URL. Organize projects with private tags and
   archives, download project ZIPs, and transfer ownership. Invite collaborators

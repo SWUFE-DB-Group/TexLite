@@ -110,6 +110,16 @@ TexLite runs it on demand, against the selected PDF run or a source PDF copy;
 missing tools do not prevent startup or compilation. Type 3 and non-embedded
 fonts are highlighted for review, not automatically repaired.
 
+Generating a difference PDF from two named snapshots is optional. Install
+`latexdiff` on the host and make it available on `PATH`; the default underline
+style also needs the LaTeX `ulem` package. The **Project snapshots → Generate
+difference PDF** action compares the source retained in the two snapshots and
+uses the newer snapshot's engine. Images missing from the newer snapshot are
+filled in from the current project; those images may differ from the historical
+versions. Track important figures before creating a snapshot to preserve them.
+The comparison marks source edits, not changes inside binary images, and does
+not replace the project's normal compile output.
+
 ### draw.io diagrams
 
 Use **Files → ⋯ → draw.io diagram**, then open the `.drawio` file to edit
