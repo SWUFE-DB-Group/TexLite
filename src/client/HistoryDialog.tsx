@@ -2,7 +2,7 @@ import { formatBytes } from "./formatBytes";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  CheckCircle2, ChevronDown, ChevronRight, Clock3, EyeClosed, FileClock, FileCode2, FileDiff, FileText, HardDrive, ListChecks,
+  CheckCircle2, ChevronDown, ChevronRight, Clock3, EyeClosed, FileClock, FileCode2, FileText, GitCompareArrows, HardDrive, ListChecks,
   LoaderCircle, Maximize2, Minimize2, Minus, Plus, RotateCcw, Tag, Trash2
 } from "lucide-react";
 import { ApiError, api, isAbortError } from "./api";
@@ -633,7 +633,7 @@ export function HistoryDialog({ open, project, onOpenChange, onBeforeMutation }:
                   onClick={() => {
                     setPdfDiffAnchor({ projectId: project.id, version: detail.version });
                     setPdfDiffOpen(true);
-                  }}><FileDiff size={14} aria-hidden />{t("history.snapshotDiff.title")}</button>}
+                  }}><GitCompareArrows size={14} aria-hidden />{t("history.snapshotDiff.title")}</button>}
                 {restoreProjectAction}
               </div>
             </div>}

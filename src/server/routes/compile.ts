@@ -43,7 +43,7 @@ import {
   syncArtifacts
 } from "../compileArtifacts.js";
 import { MAX_TEXT_PREVIEW_BYTES } from "../limits.js";
-import { apiError, contentDisposition, httpError, HttpError } from "../http.js";
+import { apiError, contentDisposition, httpError, HttpError, pdfDownloadTimestamp } from "../http.js";
 
 interface CompileRouteContext {
   config: Config;
@@ -917,8 +917,4 @@ function compileRequestGeneration(
     sourceGeneration,
     extraArgs
   });
-}
-
-function pdfDownloadTimestamp(date = new Date()): string {
-  return date.toISOString().slice(0, 19).replace("T", "-").replaceAll(":", "");
 }

@@ -1,5 +1,5 @@
-import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowRight, Download, FileClock, FileDiff, FileText, LoaderCircle } from "lucide-react";
+import { lazy, Suspense, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { ArrowRight, ChevronRight, Download, FileClock, FileText, GitCompareArrows, Highlighter, Image, LoaderCircle, Sigma, SlidersHorizontal, type LucideIcon } from "lucide-react";
 import { Trans, useTranslation } from "react-i18next";
 import { ApiError, apiPdf, isAbortError } from "./api";
 import { formatDateTime } from "./dateTime";
@@ -7,51 +7,70 @@ import { Modal } from "./Dialog";
 import { errorMessage } from "./errors";
 import { InfoPopover } from "./InfoPopover";
 import { loadPdfPreview } from "./workspacePreload";
-import { defaultSnapshotDiffStyle, isSnapshotDiffStyle, snapshotDiffStyles, type SnapshotDiffStyle } from "../shared/snapshotDiff";
+import {
+  defaultSnapshotDiffOptions, parseSnapshotDiffOptions, snapshotDiffGraphicsModes, snapshotDiffMathModes, snapshotDiffStyles, type SnapshotDiffOptions
+} from "../shared/snapshotDiff";
 
 const PdfPreview = lazy(() => loadPdfPreview().then(({ PdfPreview }) => ({ default: PdfPreview })));
 const ignoreViewport = () => {};
 
-export function DifferencePdfDrawer({ open, endpoint, filename, descriptionKey, infoLabel, info, pair, onClose, onCloseAutoFocus, children }: {
+function LatexdiffLink({ children }: { children?: ReactNode }) {
+  return <a className="snapshot-diff-tool-link" href="https://github.com/ftilmann/latexdiff/" target="_blank" rel="noopener noreferrer">
+    <code className="snapshot-diff-tool">{children}</code>
+  </a>;
+}
+
+export function DifferencePdfDrawer({ open, endpoint, descriptionKey, infoLabel, info, pair, onClose, onCloseAutoFocus, children }: {
   open: boolean;
   endpoint: string;
-  filename: string;
   descriptionKey: "history.snapshotDiff.description" | "git.diffPdf.description";
   infoLabel: string;
   info: string;
   pair: Record<string, unknown> | null;
   onClose: () => void;
   onCloseAutoFocus: (event: Event) => void;
-  children: (state: { busy: boolean; styleSelect: ReactNode }) => ReactNode;
+  children: (state: { busy: boolean }) => ReactNode;
 }) {
   const { t } = useTranslation();
-  const [style, setStyle] = useState<SnapshotDiffStyle>(defaultSnapshotDiffStyle);
+  const boldHintId = useId();
+  const [options, setOptions] = useState<SnapshotDiffOptions>(defaultSnapshotDiffOptions);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ message: string; log: string } | null>(null);
-  const [pdfUrl, setPdfUrl] = useState("");
+  const [pdf, setPdf] = useState<{ url: string; filename: string } | null>(null);
   const generation = useRef<AbortController | null>(null);
-  const body = pair ? JSON.stringify({ ...pair, style }) : null;
+  const body = pair ? JSON.stringify({ ...pair, ...options }) : null;
+  const customized = options.graphicsMarkup !== defaultSnapshotDiffOptions.graphicsMarkup || options.mathMarkup !== defaultSnapshotDiffOptions.mathMarkup;
+  const updateOption = (key: keyof SnapshotDiffOptions, value: string) => {
+    setOptions((current) => parseSnapshotDiffOptions({ ...current, [key]: value }) ?? current);
+  };
+  const renderMarkupOptions = <K extends keyof SnapshotDiffOptions>(key: K, choices: readonly SnapshotDiffOptions[K][]) =>
+    choices.map((option) => {
+      // `auto` is internal: the server omits --graphics-markup for this choice.
+      const label = option === "auto" ? "Automatic" : option;
+      return <option value={option} key={option}>{option === defaultSnapshotDiffOptions[key]
+        ? t("history.snapshotDiff.defaultOption", { label }) : label}</option>;
+    });
 
   useEffect(() => () => { generation.current?.abort(); generation.current = null; }, [open, endpoint]);
-  useEffect(() => { setPdfUrl(""); setError(null); }, [body]);
+  useEffect(() => { setPdf(null); setError(null); }, [body]);
   useEffect(() => {
-    if (!pdfUrl) return;
+    if (!pdf) return;
     return () => {
-      URL.revokeObjectURL(pdfUrl);
-      void loadPdfPreview().then(({ evictPdfDocument }) => evictPdfDocument(pdfUrl, "full"), () => {});
+      URL.revokeObjectURL(pdf.url);
+      void loadPdfPreview().then(({ evictPdfDocument }) => evictPdfDocument(pdf.url, "full"), () => {});
     };
-  }, [pdfUrl]);
+  }, [pdf]);
 
   const generate = async () => {
     if (!body || generation.current) return;
     const controller = new AbortController();
     generation.current = controller;
     setError(null);
-    setPdfUrl("");
+    setPdf(null);
     setBusy(true);
     try {
-      const pdf = await apiPdf(endpoint, { method: "POST", signal: controller.signal, body });
-      if (!controller.signal.aborted) setPdfUrl(URL.createObjectURL(pdf));
+      const { blob, filename } = await apiPdf(endpoint, { method: "POST", signal: controller.signal, body });
+      if (!controller.signal.aborted) setPdf({ url: URL.createObjectURL(blob), filename: filename ?? "latexdiff.pdf" });
     } catch (reason) {
       if (controller.signal.aborted || isAbortError(reason)) return;
       const response = reason instanceof ApiError ? reason.body : null;
@@ -72,37 +91,66 @@ export function DifferencePdfDrawer({ open, endpoint, filename, descriptionKey, 
   const close = () => { cancel(); onClose(); };
 
   return <Modal open={open} variant="drawer" className="snapshot-diff-dialog" title={t("history.snapshotDiff.title")}
-    description={<><Trans i18nKey={descriptionKey} components={{ tool: <code className="snapshot-diff-tool" /> }} />{" "}
+    description={<><Trans i18nKey={descriptionKey} components={{ tool: <LatexdiffLink /> }} />{" "}
       <InfoPopover className="snapshot-diff-info" label={infoLabel} content={info} side="bottom" />
     </>} onOpenChange={(next) => { if (!next) close(); }} onCloseAutoFocus={onCloseAutoFocus}
     footer={<>
       <button type="button" onClick={close}>{t("common.close")}</button>
       {busy ? <button type="button" onClick={cancel}>{t("common.cancel")}</button>
-        : <button type="button" className="primary" disabled={!body} onClick={() => void generate()}><FileDiff size={15} aria-hidden />{t("history.snapshotDiff.generate")}</button>}
+        : <button type="button" className="primary" disabled={!body} onClick={() => void generate()}><GitCompareArrows size={15} aria-hidden />{t("history.snapshotDiff.generate")}</button>}
     </>}>
     <div className="snapshot-diff-form">
-      {children({ busy, styleSelect: <label className="form-field">{t("history.snapshotDiff.style")}
-        <select value={style} disabled={busy} onChange={(event) => {
-          if (isSnapshotDiffStyle(event.target.value)) setStyle(event.target.value);
-        }}>
-          {snapshotDiffStyles.map((option) => <option value={option} key={option}>{t(`history.snapshotDiff.styles.${option}`)}</option>)}
-        </select>
-      </label> })}
+      <div className="snapshot-diff-comparison">{children({ busy })}</div>
+      <div className="snapshot-diff-markup">
+        <label className="form-field">
+          <DifferencePdfFieldLabel icon={Highlighter}>{t("history.snapshotDiff.style")}</DifferencePdfFieldLabel>
+          <select value={options.style} disabled={busy} aria-describedby={options.style === "BOLD" ? boldHintId : undefined}
+            onChange={(event) => updateOption("style", event.target.value)}>
+            {renderMarkupOptions("style", snapshotDiffStyles)}
+          </select>
+        </label>
+        {options.style === "BOLD" && <small className="muted" id={boldHintId}>{t("history.snapshotDiff.boldHint")}</small>}
+        <details className="snapshot-diff-advanced">
+          <summary>
+            <DifferencePdfFieldLabel icon={SlidersHorizontal}>{t("history.snapshotDiff.advanced")}</DifferencePdfFieldLabel>
+            {customized && <span className="snapshot-diff-customized">{t("history.snapshotDiff.customized")}</span>}
+            <ChevronRight className="snapshot-diff-disclosure-arrow" size={15} aria-hidden />
+          </summary>
+          <div className="snapshot-diff-settings">
+            <label className="form-field">
+              <DifferencePdfFieldLabel icon={Image}>{t("history.snapshotDiff.graphicsMarkup")}</DifferencePdfFieldLabel>
+              <select value={options.graphicsMarkup} disabled={busy} onChange={(event) => updateOption("graphicsMarkup", event.target.value)}>
+                {renderMarkupOptions("graphicsMarkup", snapshotDiffGraphicsModes)}
+              </select>
+            </label>
+            <label className="form-field">
+              <DifferencePdfFieldLabel icon={Sigma}>{t("history.snapshotDiff.mathMarkup")}</DifferencePdfFieldLabel>
+              <select value={options.mathMarkup} disabled={busy} onChange={(event) => updateOption("mathMarkup", event.target.value)}>
+                {renderMarkupOptions("mathMarkup", snapshotDiffMathModes)}
+              </select>
+            </label>
+          </div>
+        </details>
+      </div>
       {busy && <div className="git-loading" role="status"><LoaderCircle className="spin" size={16} aria-hidden />{t("history.snapshotDiff.generating")}</div>}
       {error && <div className="snapshot-diff-error">
         <p className="error" role="alert">{error.message}</p>
         {error.log && <details><summary>{t("history.snapshotDiff.log")}</summary><pre className="git-diff">{error.log}</pre></details>}
       </div>}
-      {pdfUrl && <>
-        <a className="snapshot-diff-download" href={pdfUrl} download={filename}><Download size={15} aria-hidden />{t("history.snapshotDiff.download")}</a>
+      {pdf && <>
+        <a className="snapshot-diff-download" href={pdf.url} download={pdf.filename}><Download size={15} aria-hidden />{t("history.snapshotDiff.download")}</a>
         <div className="snapshot-diff-preview">
           <Suspense fallback={<div className="pdf-loading-state" role="status">{t("editor.loadingPdf")}</div>}>
-            <PdfPreview url={pdfUrl} loadingMode="full" target={null} onViewportLocation={ignoreViewport} />
+            <PdfPreview url={pdf.url} loadingMode="full" target={null} onViewportLocation={ignoreViewport} />
           </Suspense>
         </div>
       </>}
     </div>
   </Modal>;
+}
+
+export function DifferencePdfFieldLabel({ icon: Icon, children }: { icon: LucideIcon; children: ReactNode }) {
+  return <span className="snapshot-diff-field-label"><Icon size={14} aria-hidden />{children}</span>;
 }
 
 type Version = { label: string; createdAt: string };

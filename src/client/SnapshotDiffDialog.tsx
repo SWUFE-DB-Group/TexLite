@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { FileClock } from "lucide-react";
 import { api, isAbortError } from "./api";
 import { formatDateTime } from "./dateTime";
-import { DifferencePdfDirection, DifferencePdfDrawer } from "./DifferencePdfDrawer";
+import { DifferencePdfDirection, DifferencePdfDrawer, DifferencePdfFieldLabel } from "./DifferencePdfDrawer";
 import { errorMessage } from "./errors";
 import type { HistoryPage, HistoryVersion } from "../shared/historyProtocol";
 
@@ -63,22 +64,20 @@ export function SnapshotDiffDialog({ open, projectId, anchor, onClose, onCloseAu
     version.createdAt, i18n.resolvedLanguage, { dateStyle: "medium", timeStyle: "short" })}`;
   const candidates = versions.filter((version) => version.id !== anchor.id && version.label);
   const pair = older && newer ? { olderId: older.id, newerId: newer.id, olderHash: older.snapshotHash, newerHash: newer.snapshotHash } : null;
-  return <DifferencePdfDrawer open={open} endpoint={`/api/projects/${projectId}/history/diff-pdf`} filename="snapshot-diff.pdf"
+  return <DifferencePdfDrawer open={open} endpoint={`/api/projects/${projectId}/history/diff-pdf`}
     descriptionKey="history.snapshotDiff.description" infoLabel={t("history.snapshotDiff.imageInfoLabel")} info={t("history.snapshotDiff.imageInfo")}
     pair={pair} onClose={onClose} onCloseAutoFocus={onCloseAutoFocus}>
-    {({ busy, styleSelect }) => <>
-      <div aria-live="polite">
+    {({ busy }) => <>
+      <label className="form-field">
+        <DifferencePdfFieldLabel icon={FileClock}>{t("history.snapshotDiff.other")}</DifferencePdfFieldLabel>
+        <select value={selectedId} disabled={busy || candidates.length === 0} onChange={(event) => setSelectedId(event.target.value)}>
+          <option value="">{t("history.snapshotDiff.choose")}</option>
+          {candidates.map((version) => <option key={version.id} value={version.id}>{formatVersion(version)}</option>)}
+        </select>
+      </label>
+      <div className="snapshot-diff-order" aria-live="polite">
         {older && newer ? <DifferencePdfDirection older={{ label: older.label ?? "", createdAt: older.createdAt }} newer={{ label: newer.label ?? "", createdAt: newer.createdAt }} />
           : <p className="snapshot-diff-anchor"><strong>{t("history.snapshotDiff.selected")}</strong> {formatVersion(anchor)}</p>}
-      </div>
-      <div className="snapshot-diff-settings">
-        <label className="form-field">{t("history.snapshotDiff.other")}
-          <select value={selectedId} disabled={busy || candidates.length === 0} onChange={(event) => setSelectedId(event.target.value)}>
-            <option value="">{t("history.snapshotDiff.choose")}</option>
-            {candidates.map((version) => <option key={version.id} value={version.id}>{formatVersion(version)}</option>)}
-          </select>
-        </label>
-        {styleSelect}
       </div>
       {loading && <p className="muted" role="status">{t("common.loading")}</p>}
       {listError && <p className="error" role="alert">{listError}</p>}

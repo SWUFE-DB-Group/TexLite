@@ -9,6 +9,7 @@ import type { Project } from "../src/client/types";
 import { deferred } from "./helpers/deferred";
 
 vi.mock("../src/client/api", async (original) => ({ ...await original<typeof import("../src/client/api")>(), api: vi.fn(), apiPdf: vi.fn() }));
+vi.mock("../src/client/workspacePreload", () => ({ loadPdfPreview: async () => ({ PdfPreview: () => null, evictPdfDocument: () => {} }) }));
 vi.mock("../src/client/Dialog", () => ({
   Modal: ({ open, className, variant, description, children, footer }: { open: boolean; className?: string; variant?: string; description?: ReactNode; children: ReactNode; footer?: ReactNode }) =>
     open ? createElement("section", { className, "data-variant": variant }, description, children, footer) : null
@@ -54,22 +55,35 @@ it("opens a latexdiff PDF drawer from Git history and requires two different tag
   await act(async () => trigger.click());
   const drawer = host.querySelector('[data-variant="drawer"]')!;
   expect(drawer.querySelector("code.snapshot-diff-tool")?.textContent).toBe("latexdiff");
-  const [tagA, tagB, style] = drawer.querySelectorAll<HTMLSelectElement>("select");
+  expect(drawer.querySelector("code.snapshot-diff-tool")?.closest("a")?.getAttribute("href")).toBe("https://github.com/ftilmann/latexdiff/");
+  const [tagA, tagB, style, graphics, math] = drawer.querySelectorAll<HTMLSelectElement>("select");
   expect(tagA.parentElement?.textContent).toMatch(/^Tag A/);
   expect(tagB.parentElement?.textContent).toMatch(/^Tag B/);
   const generate = [...drawer.querySelectorAll("button")].find((button) => button.textContent === "Generate PDF")!;
   const select = (node: HTMLSelectElement, value: string) => act(async () => { node.value = value; node.dispatchEvent(new Event("change", { bubbles: true })); });
   expect(style.value).toBe("UNDERLINE");
+  expect(graphics.value).toBe("auto");
+  expect(math.value).toBe("coarse");
+  const advanced = drawer.querySelector<HTMLDetailsElement>(".snapshot-diff-advanced")!;
+  expect(advanced.open).toBe(false);
   expect(generate.disabled).toBe(true);
   await select(tagB, older.name);
   expect([...tagA.options].map(({ value }) => value)).toEqual(["", newer.name]);
   await select(tagA, newer.name);
   expect([...drawer.querySelectorAll(".snapshot-diff-version strong")].map((node) => node.textContent)).toEqual([older.name, newer.name]);
+  await select(style, "FONTSTRIKE");
+  await act(async () => advanced.querySelector("summary")!.click());
+  await select(graphics, "both");
+  await select(math, "fine");
   expect(vi.mocked(apiPdf)).not.toHaveBeenCalled();
   await act(async () => generate.click());
   expect(apiPdf).toHaveBeenCalledExactlyOnceWith("/api/projects/p/git/diff-pdf", expect.objectContaining({ method: "POST",
-    body: JSON.stringify({ tagA: { name: newer.name, sha: newer.sha }, tagB: { name: older.name, sha: older.sha }, style: "UNDERLINE" }) }));
+    body: JSON.stringify({ tagA: { name: newer.name, sha: newer.sha }, tagB: { name: older.name, sha: older.sha }, style: "FONTSTRIKE", graphicsMarkup: "both", mathMarkup: "fine" }) }));
   expect(drawer.querySelector(".snapshot-diff-error pre")?.textContent).toBe("Example log");
+  const filename = "论文-latexdiff-2026-12-04-070000.pdf";
+  vi.mocked(apiPdf).mockResolvedValueOnce({ blob: new Blob(["%PDF-1.7"], { type: "application/pdf" }), filename });
+  await act(async () => generate.click());
+  expect(drawer.querySelector<HTMLAnchorElement>(".snapshot-diff-download")?.download).toBe(filename);
 });
 
 it("toggles the current diff without refetching on close, refreshes on reopen and switches cleanly from a commit diff", async () => {

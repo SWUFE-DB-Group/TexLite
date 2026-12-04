@@ -95,10 +95,36 @@ it("offers a separate named-snapshot picker and only compiles when explicitly re
   expect(trigger.disabled).toBe(false);
   await act(async () => trigger.click());
   expect(host.querySelector("code.snapshot-diff-tool")?.textContent).toBe("latexdiff");
-  const selects = host.querySelectorAll<HTMLSelectElement>(".snapshot-diff-settings select");
-  expect(selects[1].value).toBe("UNDERLINE");
-  expect([...selects[0].options].map((option) => option.value)).toEqual(["", "old"]);
-  await act(async () => { selects[0].value = "old"; selects[0].dispatchEvent(new Event("change", { bubbles: true })); });
+  const upstream = host.querySelector<HTMLAnchorElement>(".snapshot-diff-tool-link");
+  expect(upstream?.getAttribute("href")).toBe("https://github.com/ftilmann/latexdiff/");
+  expect(upstream?.target).toBe("_blank");
+  const [snapshot, style, graphics, math] = host.querySelectorAll<HTMLSelectElement>(".snapshot-diff-form select");
+  const select = (node: HTMLSelectElement, value: string) => act(async () => { node.value = value; node.dispatchEvent(new Event("change", { bubbles: true })); });
+  const advanced = host.querySelector<HTMLDetailsElement>(".snapshot-diff-advanced")!;
+  expect(advanced.open).toBe(false);
+  expect([style.value, graphics.value, math.value]).toEqual(["UNDERLINE", "auto", "coarse"]);
+  const optionLabels = () => [style, graphics, math].map((field) => [...field.options].map((option) => option.textContent));
+  const englishLabels = optionLabels();
+  expect(englishLabels).toEqual([
+    ["UNDERLINE (default)", "CFONT", "FONTSTRIKE", "BOLD"],
+    ["Automatic (default)", "new-only", "both", "none"],
+    ["coarse (default)", "whole", "fine", "off"]
+  ]);
+  try {
+    for (const [locale, marker] of [["zh", "（默认）"], ["zh-Hant", "（預設）"]]) {
+      await act(async () => { await i18n.changeLanguage(locale); });
+      expect(optionLabels()).toEqual(englishLabels.map(([label, ...rest]) => [label!.replace(" (default)", marker), ...rest]));
+    }
+  } finally {
+    await act(async () => { await i18n.changeLanguage("en"); });
+  }
+  expect([...snapshot.options].map((option) => option.value)).toEqual(["", "old"]);
+  await select(snapshot, "old");
+  await select(style, "BOLD");
+  expect(document.getElementById(style.getAttribute("aria-describedby")!)?.textContent).toContain("hides deletions");
+  await act(async () => advanced.querySelector("summary")!.click());
+  await select(graphics, "none");
+  await select(math, "whole");
   expect(vi.mocked(apiPdf)).not.toHaveBeenCalled();
   const direction = host.querySelector(".snapshot-diff-direction")!;
   expect(direction.getAttribute("aria-label")).toBe("Comparison order");
@@ -106,7 +132,8 @@ it("offers a separate named-snapshot picker and only compiles when explicitly re
   expect([...direction.querySelectorAll(".snapshot-diff-version strong")].map((element) => element.textContent)).toEqual(["Submission", "Revision"]);
   await act(async () => [...host.querySelectorAll("button")].find((button) => button.textContent === "Generate PDF")!.click());
   expect(vi.mocked(apiPdf)).toHaveBeenCalledExactlyOnceWith("/api/projects/p/history/diff-pdf", expect.objectContaining({
-    method: "POST", body: JSON.stringify({ olderId: "old", newerId: "new", olderHash: older.snapshotHash, newerHash: newer.snapshotHash, style: "UNDERLINE" })
+    method: "POST", body: JSON.stringify({ olderId: "old", newerId: "new", olderHash: older.snapshotHash, newerHash: newer.snapshotHash,
+      style: "BOLD", graphicsMarkup: "none", mathMarkup: "whole" })
   }));
   expect(host.querySelector(".snapshot-diff-error [role=alert]")?.textContent).toBe("Compilation failed");
   expect(host.querySelector(".snapshot-diff-error pre")?.textContent).toBe("File result.png not found");

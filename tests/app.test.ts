@@ -1952,7 +1952,7 @@ Copied source.
 
   it("generates a difference PDF only for two named snapshots and falls back for missing images, not sources", async () => {
     const makeProject = async (name: string) => (await app.inject({ method: "POST", url: "/api/projects", headers: { cookie }, payload: { name } })).json().project;
-    const { id, ownerId } = await makeProject("Named PDF comparison");
+    const { id, ownerId } = await makeProject("论文: 初稿/终稿 (作者's)");
     const foreign = await makeProject("Foreign PDF comparison");
     const history = new ProjectHistoryService(config, db);
     const older = history.list(id)[0];
@@ -1973,8 +1973,8 @@ Copied source.
     const request = (body: object = payload, session = cookie) =>
       app.inject({ method: "POST", url: `/api/projects/${id}/history/diff-pdf`, headers: { cookie: session }, payload: body });
     let materialized = "";
-    const render = vi.spyOn(snapshotDiff, "renderSnapshotDiff").mockImplementation(async (_config, scratch, _before, _after, style, signal, supplyImages) => {
-      expect(style).toBe("UNDERLINE");
+    const render = vi.spyOn(snapshotDiff, "renderSnapshotDiff").mockImplementation(async (_config, scratch, _before, _after, options, signal, supplyImages) => {
+      expect(options).toEqual({ style: "UNDERLINE", graphicsMarkup: "auto", mathMarkup: "coarse" });
       materialized = scratch;
       const newerDir = path.join(scratch, "new");
       expect(fs.readFileSync(path.join(newerDir, "main.tex"), "utf8")).toBe("Recorded revision");
@@ -1995,11 +1995,16 @@ Copied source.
       expect((await request({ ...payload, olderId: history.list(foreign.id)[0].id })).statusCode).toBe(404);
       expect((await request({ ...payload, newerHash: "0".repeat(64) })).statusCode).toBe(409);
       expect((await request({ ...payload, style: "OTHER" })).statusCode).toBe(400);
+      expect((await request({ ...payload, graphicsMarkup: "OTHER" })).statusCode).toBe(400);
       expect(render).not.toHaveBeenCalled();
       const response = await request();
       expect(response.statusCode, response.body).toBe(200);
       expect(response.headers["content-type"]).toBe("application/pdf");
       expect(response.headers["cache-control"]).toBe("private, no-store");
+      const encodedName = response.headers["content-disposition"]?.split("filename*=UTF-8''").at(1);
+      expect(encodedName).toContain("%28");
+      expect(encodedName).toContain("%27");
+      expect(decodeURIComponent(encodedName ?? "")).toMatch(/^论文_ 初稿_终稿 \(作者's\)-latexdiff-\d{4}-\d{2}-\d{2}-\d{6}\.pdf$/);
       expect(response.body).toBe("%PDF-1.7\n");
       expect(fs.existsSync(materialized)).toBe(false);
       expect(fs.readFileSync(path.join(source, "main.tex"), "utf8")).toBe("Unsnapshotted revision");
@@ -2057,12 +2062,12 @@ Copied source.
     const older = { name: "v1", sha: first.json().commit.sha };
     const newer = { name: "v2", sha: second.json().commit.sha };
     let materialized = "";
-    const render = vi.spyOn(snapshotDiff, "renderSnapshotDiff").mockImplementation(async (_config, scratch, before, after, style, signal, supplement) => {
+    const render = vi.spyOn(snapshotDiff, "renderSnapshotDiff").mockImplementation(async (_config, scratch, before, after, options, signal, supplement) => {
       materialized = scratch;
       expect(path.dirname(scratch)).toBe(fs.realpathSync(os.tmpdir()));
       expect(before.settings.mainFile).toBe("main.tex");
       expect(after.settings).toMatchObject({ mainFile: "paper.tex", engine: "pdflatex" });
-      expect(style).toBe("CFONT");
+      expect(options).toEqual({ style: "CFONT", graphicsMarkup: "both", mathMarkup: "fine" });
       const oldDir = path.join(scratch, "old");
       const newDir = path.join(scratch, "new");
       expect(fs.readFileSync(path.join(oldDir, "main.tex"), "utf8")).toBe(source("Older revision"));
@@ -2080,11 +2085,12 @@ Copied source.
       expect((await post("diff-pdf", { tagA: older, tagB: older })).statusCode).toBe(400);
       expect((await post("diff-pdf", { tagA: older, tagB: { ...older, name: "alias" } })).json().code).toBe("GIT_DIFF_TAG_PAIR");
       expect((await post("diff-pdf", { tagA: older, tagB: { ...newer, sha: older.sha } })).json().code).toBe("GIT_DIFF_TAG_CHANGED");
+      expect((await post("diff-pdf", { tagA: older, tagB: newer, mathMarkup: "OTHER" })).statusCode).toBe(400);
       expect(render).not.toHaveBeenCalled();
-      const response = await post("diff-pdf", { tagA: newer, tagB: older, style: "CFONT" });
+      const response = await post("diff-pdf", { tagA: newer, tagB: older, style: "CFONT", graphicsMarkup: "both", mathMarkup: "fine" });
       expect(response.statusCode, response.body).toBe(200);
       expect(response.body).toBe("%PDF-1.7\n");
-      expect(response.headers["content-disposition"]).toContain("git-tag-diff.pdf");
+      expect(response.headers["content-disposition"]).toMatch(/^inline; filename="Git tag PDF comparison-latexdiff-\d{4}-\d{2}-\d{2}-\d{6}\.pdf";/);
       expect(response.headers["cache-control"]).toBe("private, no-store");
       expect(fs.existsSync(materialized)).toBe(false);
       expect((await localGit(["status", "--porcelain"])).stdout).toBe(statusBefore);

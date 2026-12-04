@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Tag } from "lucide-react";
 import { formatDateTime } from "./dateTime";
-import { DifferencePdfDirection, DifferencePdfDrawer } from "./DifferencePdfDrawer";
+import { DifferencePdfDirection, DifferencePdfDrawer, DifferencePdfFieldLabel } from "./DifferencePdfDrawer";
 import { hasComparableGitTags, type GitTagVersion } from "../shared/gitProtocol";
 
 export function GitTagDiffDialog({ open, projectId, tags, listError, onRetry, onClose, onCloseAutoFocus }: {
@@ -29,27 +30,28 @@ export function GitTagDiffDialog({ open, projectId, tags, listError, onRetry, on
     tag.committedAt, i18n.resolvedLanguage, { dateStyle: "medium", timeStyle: "short" })}`;
   const pair = tagA && tagB && tagA.sha !== tagB.sha
     ? { tagA: { name: tagA.name, sha: tagA.sha }, tagB: { name: tagB.name, sha: tagB.sha } } : null;
-  return <DifferencePdfDrawer open={open} endpoint={`/api/projects/${projectId}/git/diff-pdf`} filename="git-tag-diff.pdf"
+  return <DifferencePdfDrawer open={open} endpoint={`/api/projects/${projectId}/git/diff-pdf`}
     descriptionKey="git.diffPdf.description" infoLabel={t("git.diffPdf.infoLabel")} info={t("git.diffPdf.info")}
     pair={pair} onClose={onClose} onCloseAutoFocus={onCloseAutoFocus}>
-    {({ busy, styleSelect }) => <>
-      <div aria-live="polite">
-        {pair && older && newer && <DifferencePdfDirection older={{ label: older.name, createdAt: older.committedAt }} newer={{ label: newer.name, createdAt: newer.committedAt }} />}
-      </div>
-      <div className="snapshot-diff-settings is-git-tag-diff">
-        <label className="form-field">{t("git.diffPdf.tagA")}
+    {({ busy }) => <>
+      <div className="snapshot-diff-settings">
+        <label className="form-field">
+          <DifferencePdfFieldLabel icon={Tag}>{t("git.diffPdf.tagA")}</DifferencePdfFieldLabel>
           <select value={tagA?.name ?? ""} disabled={busy || !canCompare} onChange={(event) => setSelectionA(versions.find(({ name }) => name === event.target.value))}>
             <option value="">{t("git.diffPdf.chooseTag")}</option>
             {versions.filter(({ sha }) => sha !== tagB?.sha).map((tag) => <option key={tag.name} value={tag.name}>{option(tag)}</option>)}
           </select>
         </label>
-        <label className="form-field">{t("git.diffPdf.tagB")}
+        <label className="form-field">
+          <DifferencePdfFieldLabel icon={Tag}>{t("git.diffPdf.tagB")}</DifferencePdfFieldLabel>
           <select value={tagB?.name ?? ""} disabled={busy || !canCompare} onChange={(event) => setSelectionB(versions.find(({ name }) => name === event.target.value))}>
             <option value="">{t("git.diffPdf.chooseTag")}</option>
             {versions.filter(({ sha }) => sha !== tagA?.sha).map((tag) => <option key={tag.name} value={tag.name}>{option(tag)}</option>)}
           </select>
         </label>
-        {styleSelect}
+      </div>
+      <div className="snapshot-diff-order" aria-live="polite">
+        {pair && older && newer && <DifferencePdfDirection older={{ label: older.name, createdAt: older.committedAt }} newer={{ label: newer.name, createdAt: newer.committedAt }} />}
       </div>
       {!tags && !listError && <p className="muted" role="status">{t("common.loading")}</p>}
       {listError && <><p className="error" role="alert">{listError}</p><button className="snapshot-diff-more" type="button" onClick={onRetry}>{t("common.retry")}</button></>}

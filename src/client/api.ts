@@ -36,8 +36,20 @@ export async function api<T>(url: string, options: ApiRequestInit = {}): Promise
   return apiWithDecoder(url, options, "application/json", (response) => response.json() as Promise<T>);
 }
 
-export async function apiPdf(url: string, options: ApiRequestInit = {}): Promise<Blob> {
-  return apiWithDecoder(url, options, "application/pdf", (response) => response.blob());
+export async function apiPdf(url: string, options: ApiRequestInit = {}): Promise<{ blob: Blob; filename: string | null }> {
+  return apiWithDecoder(url, options, "application/pdf", async (response) => ({
+    blob: await response.blob(), filename: pdfResponseFilename(response.headers.get("Content-Disposition"))
+  }));
+}
+
+function pdfResponseFilename(disposition: string | null): string | null {
+  if (!disposition) return null;
+  const encoded = /;\s*filename\*=UTF-8''([^;\s"]+)\s*$/i.exec(disposition)?.[1];
+  if (encoded) {
+    try { return decodeURIComponent(encoded); }
+    catch { /* Fall back to the plain name if the extended name is malformed. */ }
+  }
+  return /;\s*filename="([^"]+)"/i.exec(disposition)?.[1] ?? null;
 }
 
 async function apiWithDecoder<T>(url: string, options: ApiRequestInit, mime: string, decode: (response: Response) => Promise<T>): Promise<T> {

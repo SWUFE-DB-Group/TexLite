@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  AlertTriangle, ChevronDown, ChevronRight, CloudUpload, ExternalLink, Eye, EyeOff, FileDiff, FolderGit2, GitBranch, GitCommitHorizontal, GitCompareArrows,
+  AlertTriangle, ChevronDown, ChevronRight, CloudUpload, ExternalLink, Eye, EyeOff, FolderGit2, GitBranch, GitCommitHorizontal, GitCompareArrows,
   LoaderCircle, Maximize2, Minimize2, Minus, Plus, RotateCcw, Tag, Undo2
 } from "lucide-react";
 import { ApiError, api } from "./api";
@@ -368,7 +368,7 @@ export function GitDialog({ open, project, onOpenChange, onBeforeMutation }: {
             <div className="git-section-heading"><GitBranch size={16} /><div><strong>{t("git.history")}</strong><small>{t("git.historyHint")}</small></div></div>
             <button ref={diffPdfTrigger} type="button" className="history-snapshot-diff-action" disabled={Boolean(busy) || !canCompareTags}
               title={(!gitInitialized || diffTags !== null) && !canCompareTags ? t("git.diffPdf.notEnoughTags") : undefined}
-              onClick={() => { setDiffPdf("open"); refreshDiffTags(); }}><FileDiff size={14} aria-hidden />{t("history.snapshotDiff.title")}</button>
+              onClick={() => { setDiffPdf("open"); refreshDiffTags(); }}><GitCompareArrows size={14} aria-hidden />{t("history.snapshotDiff.title")}</button>
           </div>
           {diffTagsError && !diffPdf && <div className="git-history-error">
             <p className="git-message error" role="alert">{diffTagsError}</p>

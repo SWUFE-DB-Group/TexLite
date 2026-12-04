@@ -11,7 +11,7 @@ import type { ProjectMutationCoordinator } from "../projectMutations.js";
 import { accessibleProject } from "../projects.js";
 import { supplyOlderGitFigures } from "../gitDiffTree.js";
 import { renderSnapshotDiff } from "../snapshotDiff.js";
-import { defaultSnapshotDiffStyle, isSnapshotDiffStyle } from "../../shared/snapshotDiff.js";
+import { parseSnapshotDiffOptions, type SnapshotDiffOptionInput } from "../../shared/snapshotDiff.js";
 import type { DifferencePdfJobs } from "./differencePdf.js";
 import {
   projectTextSnapshot,
@@ -174,7 +174,7 @@ export function registerProjectGitRoutes(app: FastifyInstance, context: ProjectG
     const { id } = request.params as { id: string };
     const preflight = () => requireGitOwner(id, user);
     preflight();
-    const body = request.body as { tagA?: unknown; tagB?: unknown; style?: unknown } | undefined;
+    const body = request.body as (SnapshotDiffOptionInput & { tagA?: unknown; tagB?: unknown }) | undefined;
     const isTag = (value: unknown): value is { name: string; sha: string } => {
       if (!value || typeof value !== "object" || !("name" in value) || !("sha" in value)) return false;
       return typeof value.name === "string" && value.name.length > 0 && value.name.length <= 1024
@@ -182,17 +182,17 @@ export function registerProjectGitRoutes(app: FastifyInstance, context: ProjectG
     };
     const tagA = body?.tagA;
     const tagB = body?.tagB;
-    const style = body?.style === undefined ? defaultSnapshotDiffStyle : body.style;
-    if (!isTag(tagA) || !isTag(tagB) || tagA.name === tagB.name || !isSnapshotDiffStyle(style)) {
+    const options = parseSnapshotDiffOptions(body);
+    if (!isTag(tagA) || !isTag(tagB) || tagA.name === tagB.name || !options) {
       return apiError(reply, 400, "REQUEST_INVALID");
     }
-    return await context.differencePdfJobs.send(request, reply, user.id, "git-tag-diff.pdf", preflight, async (root, signal) => {
+    return await context.differencePdfJobs.send(request, reply, user.id, preflight, async (root, signal) => {
       const [before, after] = await projectMutations.runSnapshot(id, () => {
         signal.throwIfAborted();
         return projectGit.materializeDiffTags(preflight(), tagA, tagB, root, signal);
       }, { preflight });
       preflight();
-      return await renderSnapshotDiff(config, root, before, after, style, signal,
+      return await renderSnapshotDiff(config, root, before, after, options, signal,
         (destination, imageSignal) => supplyOlderGitFigures(before, path.join(root, "old"), destination, imageSignal));
     });
   });

@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { CompileCancelledError, type CompileQueue } from "../compiler.js";
-import { apiError, contentDisposition } from "../http.js";
+import { apiError, contentDisposition, pdfDownloadTimestamp } from "../http.js";
 
 /** Both version sources share the compile queue and one comparison per user. */
 export class DifferencePdfJobs {
@@ -11,8 +11,8 @@ export class DifferencePdfJobs {
 
   constructor(private readonly queue: CompileQueue, private readonly shutdown: AbortSignal) {}
 
-  async send(request: FastifyRequest, reply: FastifyReply, userId: string, filename: string,
-    preflight: () => unknown, render: (root: string, signal: AbortSignal) => Promise<Buffer>) {
+  async send(request: FastifyRequest, reply: FastifyReply, userId: string,
+    preflight: () => { name: string }, render: (root: string, signal: AbortSignal) => Promise<Buffer>) {
     if (this.activeUsers.has(userId)) return apiError(reply, 409, "HISTORY_DIFF_BUSY");
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, this.shutdown]);
@@ -31,9 +31,9 @@ export class DifferencePdfJobs {
         }
       }, signal);
       signal.throwIfAborted();
-      preflight();
+      const { name } = preflight();
       return reply.type("application/pdf").header("Cache-Control", "private, no-store")
-        .header("Content-Disposition", contentDisposition(filename, "inline")).send(pdf);
+        .header("Content-Disposition", contentDisposition(differencePdfFilename(name), "inline")).send(pdf);
     } catch (error) {
       if (controller.signal.aborted && reply.raw.destroyed) return reply;
       if (signal.aborted || error instanceof CompileCancelledError) return apiError(reply, 503, "HISTORY_DIFF_CANCELLED");
@@ -43,4 +43,19 @@ export class DifferencePdfJobs {
       reply.raw.off("close", disconnect);
     }
   }
+}
+
+function differencePdfFilename(projectName: string): string {
+  const safeName = projectName.replace(/[<>:"/\\|?*\p{Cc}\p{Cs}]/gu, "_").trim();
+  // Leave room for the suffix within common filesystem filename limits, even
+  // when the project name contains multi-byte characters.
+  let stem = "";
+  let bytes = 0;
+  for (const character of safeName) {
+    bytes += Buffer.byteLength(character);
+    if (bytes > 200) break;
+    stem += character;
+  }
+  stem = stem.replace(/[. ]+$/, "") || "project";
+  return `${stem}-latexdiff-${pdfDownloadTimestamp()}.pdf`;
 }

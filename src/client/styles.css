@@ -2814,11 +2814,25 @@ button.pdf-outline-item:hover, .pdf-outline-close:hover { background: var(--ui-h
 .history-snapshot-diff-action:hover:not(:disabled), .snapshot-diff-more:hover:not(:disabled) { background: var(--ui-hover); }
 .snapshot-diff-info { vertical-align: middle; }
 .snapshot-diff-tool { color: var(--ui-accent); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-weight: 600; }
+.snapshot-diff-tool-link { color: var(--ui-accent); text-decoration: underline; text-decoration-color: var(--ui-accent-border); text-underline-offset: .2em; }
+.snapshot-diff-tool-link:hover { text-decoration-color: currentColor; }
+.snapshot-diff-tool-link:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 2px; border-radius: 2px; }
 .snapshot-diff-form { display: grid; gap: 12px; min-width: 0; }
 .snapshot-diff-form p { margin: 0; overflow-wrap: anywhere; }
-.snapshot-diff-settings { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 10px; }
-.snapshot-diff-settings.is-git-tag-diff { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.snapshot-diff-settings select { width: 100%; min-width: 0; }
+.snapshot-diff-comparison, .snapshot-diff-markup { display: grid; gap: 10px; min-width: 0; }
+.snapshot-diff-settings { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.snapshot-diff-field-label { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.snapshot-diff-field-label svg { flex: none; color: var(--ui-accent); }
+.snapshot-diff-markup { padding-block-start: 12px; border-block-start: 1px solid var(--ui-border); }
+.snapshot-diff-advanced { border: 1px solid var(--ui-border); border-radius: 8px; background: var(--ui-subtle); }
+.snapshot-diff-advanced summary { display: flex; align-items: center; gap: 8px; min-height: var(--ui-control-height); padding: 6px 9px; border-radius: inherit; list-style: none; cursor: pointer; color: var(--ui-text); font-size: var(--ui-control-font-size); }
+.snapshot-diff-advanced summary::-webkit-details-marker { display: none; }
+.snapshot-diff-advanced summary:hover { background: var(--ui-hover); }
+.snapshot-diff-advanced summary:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: -2px; }
+.snapshot-diff-advanced .snapshot-diff-settings { padding: 6px 9px 9px; }
+.snapshot-diff-disclosure-arrow { flex: none; margin-inline-start: auto; color: var(--ui-muted); }
+.snapshot-diff-advanced[open] .snapshot-diff-disclosure-arrow { rotate: 90deg; }
+.snapshot-diff-customized { padding: 1px 5px; border-radius: 4px; color: var(--ui-accent); background: var(--ui-accent-bg); font-size: 11px; }
 .snapshot-diff-anchor { color: var(--ui-muted); font-size: 12px; }
 .snapshot-diff-direction { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: stretch; gap: 10px; }
 .snapshot-diff-version { display: grid; align-content: start; gap: 4px; min-width: 0; padding: 10px 12px; border: 1px solid var(--ui-border); border-radius: 8px; background: var(--ui-subtle); overflow-wrap: anywhere; }
@@ -2836,7 +2850,6 @@ button.pdf-outline-item:hover, .pdf-outline-close:hover { background: var(--ui-h
 @media (max-width: 520px) {
   .history-snapshot-actions { flex-wrap: wrap; gap: 8px; }
   .snapshot-diff-settings { grid-template-columns: minmax(0, 1fr); }
-  .snapshot-diff-settings.is-git-tag-diff { grid-template-columns: minmax(0, 1fr); }
   .snapshot-diff-direction { gap: 6px; }
   .snapshot-diff-version { padding: 8px 9px; }
 }
@@ -2846,9 +2859,10 @@ button.pdf-outline-item:hover, .pdf-outline-close:hover { background: var(--ui-h
 }
 .history-snapshot-actions button, .history-restore-project, .history-file-list button, .history-file-actions button { -webkit-appearance: none; appearance: none; }
 .history-snapshot-actions button, .history-restore-project { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 32px; white-space: nowrap; }
+.history-snapshot-primary-actions > button { padding: 7px 11px; font-size: 11px; font-weight: 700; line-height: 1.25; }
 .history-delete-action { border: 0; border-radius: 6px; padding: 6px 4px; background: transparent; color: var(--ui-danger, #a3342c); font-size: 11px; font-weight: 600; }
 .history-delete-action:hover:not(:disabled) { background: var(--ui-hover, #fff0ee); color: var(--ui-danger, #8d2720); }
-.history-restore-project { flex: none; margin-left: auto; border: 1px solid transparent; border-radius: 7px; padding: 7px 11px; background: var(--ui-primary-bg, #176b44); color: var(--ui-primary-fg, #fff); font-size: 11px; font-weight: 700; box-shadow: var(--ui-shadow-sm, 0 1px 2px #123c2a26); transition: background-color var(--motion-fast, 120ms) ease, box-shadow var(--motion-fast, 120ms) ease; }
+.history-restore-project { flex: none; margin-left: auto; border: 1px solid transparent; border-radius: 7px; background: var(--ui-primary-bg, #176b44); color: var(--ui-primary-fg, #fff); box-shadow: var(--ui-shadow-sm, 0 1px 2px #123c2a26); transition: background-color var(--motion-fast, 120ms) ease, box-shadow var(--motion-fast, 120ms) ease; }
 .history-restore-project:hover:not(:disabled) { background: var(--ui-primary-hover, #125837); box-shadow: var(--ui-shadow-sm, 0 2px 5px #123c2a2b); }
 .history-snapshot-actions button:focus-visible, .history-restore-project:focus-visible, .history-file-actions button:focus-visible { outline: 2px solid var(--ui-accent-border, #70ad88); outline-offset: 2px; }
 .history-label { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }

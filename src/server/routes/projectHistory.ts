@@ -16,7 +16,7 @@ import { renderSnapshotDiff, snapshotDiffMain, supplySnapshotDiffImages } from "
 import { MAX_TEXT_PREVIEW_BYTES } from "../limits.js";
 import { defaultHistoryTracking, historyDiffCandidate } from "../../shared/historyTracking.js";
 import type { AgentChangeFile } from "../../shared/agentProtocol.js";
-import { defaultSnapshotDiffStyle, isSnapshotDiffStyle } from "../../shared/snapshotDiff.js";
+import { parseSnapshotDiffOptions, type SnapshotDiffOptionInput } from "../../shared/snapshotDiff.js";
 
 /** Files with agent changes examined per request; the newest edits matter most. */
 const MAX_AGENT_CHANGE_FILES = 200;
@@ -180,16 +180,16 @@ export function registerProjectHistoryRoutes(app: FastifyInstance, context: Proj
     const { id } = request.params as { id: string };
     const preflight = () => requireEditableProject(db, id, user);
     preflight();
-    const body = request.body as { olderId?: unknown; newerId?: unknown; olderHash?: unknown; newerHash?: unknown; style?: unknown } | undefined;
+    const body = request.body as (SnapshotDiffOptionInput & { olderId?: unknown; newerId?: unknown; olderHash?: unknown; newerHash?: unknown }) | undefined;
     const olderId = body?.olderId;
     const newerId = body?.newerId;
     const olderHash = body?.olderHash;
     const newerHash = body?.newerHash;
-    const style = body?.style === undefined ? defaultSnapshotDiffStyle : body.style;
+    const options = parseSnapshotDiffOptions(body);
     const isHash = (value: unknown): value is string => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
     if (typeof olderId !== "string" || typeof newerId !== "string" || olderId === newerId
-      || !isHash(olderHash) || !isHash(newerHash) || !isSnapshotDiffStyle(style)) return apiError(reply, 400, "REQUEST_INVALID");
-    return await context.differencePdfJobs.send(request, reply, user.id, "snapshot-diff.pdf", preflight, async (root, signal) => {
+      || !isHash(olderHash) || !isHash(newerHash) || !options) return apiError(reply, 400, "REQUEST_INVALID");
+    return await context.differencePdfJobs.send(request, reply, user.id, preflight, async (root, signal) => {
       const [before, after] = await projectMutations.runSerialized(id, async () => {
         signal.throwIfAborted();
         preflight();
@@ -210,7 +210,7 @@ export function registerProjectHistoryRoutes(app: FastifyInstance, context: Proj
         return [before, after] as const;
       }, { flush: false, preflight });
       preflight();
-      return await renderSnapshotDiff(config, root, before, after, style, signal, (destination, imageSignal) =>
+      return await renderSnapshotDiff(config, root, before, after, options, signal, (destination, imageSignal) =>
         projectMutations.runSerialized(id, () => supplySnapshotDiffImages(config, id, destination, imageSignal), { flush: false, preflight }));
     });
   });

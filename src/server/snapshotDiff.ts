@@ -6,7 +6,7 @@ import { listProjectFilesAsync, resolveSourcePath, safeRelativePath, symbolicLin
 import type { HistoryManifest } from "./historyManifest.js";
 import { HttpError, httpError } from "./http.js";
 import { afterProcessStop, spawnOwnedCommand, stopProcessTree } from "./processTree.js";
-import type { SnapshotDiffStyle } from "../shared/snapshotDiff.js";
+import type { SnapshotDiffOptions } from "../shared/snapshotDiff.js";
 import { historyTextCandidate } from "../shared/historyTracking.js";
 import { resourceFileKind } from "../shared/fileTypes.js";
 
@@ -87,9 +87,15 @@ export async function supplySnapshotDiffImages(
   }
 }
 
+export function snapshotDiffMarkupArgs(options: SnapshotDiffOptions): string[] {
+  const args = [`--type=${options.style}`, `--math-markup=${options.mathMarkup}`];
+  if (options.graphicsMarkup !== "auto") args.push(`--graphics-markup=${options.graphicsMarkup}`);
+  return args;
+}
+
 export async function renderSnapshotDiff(
   config: Config, root: string, before: DifferencePdfSource, after: DifferencePdfSource,
-  style: SnapshotDiffStyle, signal: AbortSignal,
+  options: SnapshotDiffOptions, signal: AbortSignal,
   supplyImages?: (destination: string, signal: AbortSignal) => Promise<void>
 ): Promise<Buffer> {
   const oldMain = snapshotDiffMain(config, before, false);
@@ -112,7 +118,7 @@ export async function renderSnapshotDiff(
       }
     }
     const diff = await runCommand("latexdiff",
-      [`--type=${style}`, "--flatten", path.join(olderDir, oldMain), path.join(newerDir, newMain)],
+      [...snapshotDiffMarkupArgs(options), "--flatten", path.join(olderDir, oldMain), path.join(newerDir, newMain)],
       newerDir, env, jobSignal, MAX_DIFF_TEX
     ).catch((error: NodeJS.ErrnoException) => {
       if (error.code === "ENOENT") throw httpError(503, "HISTORY_DIFF_TOOL_MISSING");

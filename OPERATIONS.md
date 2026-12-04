@@ -123,14 +123,14 @@ fonts are highlighted for review, not automatically repaired.
 Generating a difference PDF from two named snapshots is optional. Install
 `latexdiff` on the host and make it available on `PATH`; the default underline
 style also needs the LaTeX `ulem` package. The **Project snapshots → Generate
-difference PDF** action compares the source retained in the two snapshots and
+diff PDF** action compares the source retained in the two snapshots and
 uses the newer snapshot's engine. Images missing from the newer snapshot are
 filled in from the current project; those images may differ from the historical
 versions. Track important figures before creating a snapshot to preserve them.
 The comparison marks source edits, not changes inside binary images, and does
 not replace the project's normal compile output.
 
-**Git backup → History → Generate difference PDF** uses two Git tags on
+**Git backup → History → Generate diff PDF** uses two Git tags on
 different commits. The order is based on commit time, regardless of which
 tag is selected first or when it was created. Both paths generate PDFs in a
 temporary directory without replacing the project source or the normal compile
@@ -139,6 +139,15 @@ the newer tag wins for matching paths, and older-only figures can be used for ma
 currently configured engine is used; the main document is selected from each
 tag, favoring the configured path when present. Git does not store TexLite's
 project settings. Submodules and symbolic links are not materialized.
+
+Both comparison drawers offer the same `latexdiff` markup settings: `UNDERLINE`
+(default), `CFONT`, `FONTSTRIKE`, and `BOLD`. `BOLD` highlights additions and
+hides deletions. **Advanced options** controls figure markup (`new-only`, `both`,
+or `none`; `Automatic` leaves the choice to `latexdiff`) and equation granularity
+(`coarse` by default, `whole`, `fine`, or `off`). Figure markup tracks changes to
+LaTeX figure commands, not changes inside image files.
+Downloads from both comparisons are named
+`<project-name>-latexdiff-<UTC-timestamp>.pdf`.
 
 ### draw.io diagrams
 

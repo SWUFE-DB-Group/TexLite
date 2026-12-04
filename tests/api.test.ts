@@ -76,13 +76,17 @@ describe("client API session handling", () => {
   });
 
   it("returns PDF bytes and preserves structured JSON compilation errors", async () => {
+    const filename = "论文：作者's revision-latexdiff-2026-12-04-070000.pdf";
     const fetchMock = vi.fn()
-      .mockResolvedValueOnce(new Response("%PDF-1.7", { headers: { "Content-Type": "application/pdf" } }))
+      .mockResolvedValueOnce(new Response("%PDF-1.7", { headers: { "Content-Type": "application/pdf",
+        "Content-Disposition": `inline; filename="fallback.pdf"; filename*=UTF-8''${encodeURIComponent(filename).replace("'", "%27")}` } }))
       .mockResolvedValueOnce(Response.json({ code: "HISTORY_DIFF_COMPILE_FAILED", log: "Missing figure" }, { status: 422 }))
       .mockResolvedValueOnce(new Response("proxy says OK", { headers: { "Content-Type": "text/html" } }));
     vi.stubGlobal("fetch", fetchMock);
     const url = "/api/projects/p/history/diff-pdf";
-    expect(await (await apiPdf(url)).text()).toBe("%PDF-1.7");
+    const pdf = await apiPdf(url);
+    expect(await pdf.blob.text()).toBe("%PDF-1.7");
+    expect(pdf.filename).toBe(filename);
     await expect(apiPdf(url)).rejects.toMatchObject({ status: 422, code: "HISTORY_DIFF_COMPILE_FAILED", body: { log: "Missing figure" } });
     await expect(apiPdf(url)).rejects.toMatchObject({ status: 200, code: "INVALID_RESPONSE" });
   });

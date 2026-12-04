@@ -66,5 +66,11 @@ export function apiError(
 
 export function contentDisposition(filename: string, mode: "inline" | "attachment"): string {
   const fallback = filename.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_");
-  return `${mode}; filename="${fallback}"; filename*=UTF-8''${encodeURIComponent(filename)}`;
+  const encoded = encodeURIComponent(filename.replace(/\p{Cs}/gu, "\uFFFD"))
+    .replace(/['()*]/g, (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`);
+  return `${mode}; filename="${fallback}"; filename*=UTF-8''${encoded}`;
+}
+
+export function pdfDownloadTimestamp(date = new Date()): string {
+  return date.toISOString().slice(0, 19).replace("T", "-").replaceAll(":", "");
 }
