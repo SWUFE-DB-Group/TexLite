@@ -1,5 +1,4 @@
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import type { FastifyInstance } from "fastify";
 import { requireUser } from "../auth.js";
@@ -11,8 +10,8 @@ import { hashText, MAX_SELECTION_HISTORY_OFFSET, type ProjectEditHistoryService 
 import type { HistoryReason, ProjectHistoryService } from "../history.js";
 import { HISTORY_RETENTION_DELAY_MS } from "../historyRetention.js";
 import { resolveSourcePath, safeRelativePath } from "../files.js";
-import { apiError, contentDisposition, httpError } from "../http.js";
-import { CompileCancelledError, type CompileQueue } from "../compiler.js";
+import { apiError, httpError } from "../http.js";
+import type { DifferencePdfJobs } from "./differencePdf.js";
 import { renderSnapshotDiff, snapshotDiffMain, supplySnapshotDiffImages } from "../snapshotDiff.js";
 import { MAX_TEXT_PREVIEW_BYTES } from "../limits.js";
 import { defaultHistoryTracking, historyDiffCandidate } from "../../shared/historyTracking.js";
@@ -39,8 +38,7 @@ interface ProjectHistoryRouteContext {
   config: Config;
   db: DatabaseConnection;
   history: ProjectHistoryService;
-  compileQueue: CompileQueue;
-  shutdownSignal: AbortSignal;
+  differencePdfJobs: DifferencePdfJobs;
   editHistory: ProjectEditHistoryService;
   clearPendingEdits: (id: string) => void;
   scheduleHistoryRetention: (id: string) => void;
@@ -51,7 +49,6 @@ interface ProjectHistoryRouteContext {
 /** Register retained project version listing, inspection, restoration, and cleanup routes. */
 export function registerProjectHistoryRoutes(app: FastifyInstance, context: ProjectHistoryRouteContext): void {
   const { config, db, history, editHistory, projectMutations, recordHistory } = context;
-  const activeDiffUsers = new Set<string>();
 
   app.get("/api/projects/:id/edit-history/stats", async (request, reply) => {
     const user = requireUser(request, reply, db);
@@ -162,6 +159,7 @@ export function registerProjectHistoryRoutes(app: FastifyInstance, context: Proj
     return {
       versions: page.versions,
       nextCursor: page.nextCursor,
+      hasNamedSnapshotPair: canEdit(project) && history.hasNamedSnapshotPair(id),
       stats: project.permission === "owner" ? history.stats(id) : null
     };
   });
@@ -191,56 +189,30 @@ export function registerProjectHistoryRoutes(app: FastifyInstance, context: Proj
     const isHash = (value: unknown): value is string => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
     if (typeof olderId !== "string" || typeof newerId !== "string" || olderId === newerId
       || !isHash(olderHash) || !isHash(newerHash) || !isSnapshotDiffStyle(style)) return apiError(reply, 400, "REQUEST_INVALID");
-    if (activeDiffUsers.has(user.id)) return apiError(reply, 409, "HISTORY_DIFF_BUSY");
-    const controller = new AbortController();
-    const signal = AbortSignal.any([controller.signal, context.shutdownSignal]);
-    const disconnect = () => { if (!reply.raw.writableEnded) controller.abort(); };
-    reply.raw.once("close", disconnect);
-    if (reply.raw.destroyed) disconnect();
-    activeDiffUsers.add(user.id);
-    try {
-      const pdf = await context.compileQueue.add(async () => {
-        const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), "texlite-snapshot-diff-"));
-        try {
-          const [before, after] = await projectMutations.runSerialized(id, async () => {
-            signal.throwIfAborted();
-            preflight();
-            const older = history.version(olderId, id);
-            const newer = history.version(newerId, id);
-            if (!older || !newer) throw httpError(404, "HISTORY_VERSION_NOT_FOUND");
-            if (!older.label?.trim() || !newer.label?.trim() || !history.isEarlierVersion(id, olderId, newerId)) {
-              throw httpError(422, "HISTORY_DIFF_NAMED_PAIR");
-            }
-            history.assertSnapshotHash(id, olderId, olderHash);
-            history.assertSnapshotHash(id, newerId, newerHash);
-            const before = history.manifest(id, olderId)!;
-            const after = history.manifest(id, newerId)!;
-            snapshotDiffMain(config, before, false);
-            snapshotDiffMain(config, after, true);
-            await history.materializeSnapshot(id, before, path.join(root, "old"), signal);
-            await history.materializeSnapshot(id, after, path.join(root, "new"), signal);
-            return [before, after] as const;
-          }, { flush: false, preflight });
-          preflight();
-          return await renderSnapshotDiff(config, root, before, after, style, signal, (destination, imageSignal) =>
-            projectMutations.runSerialized(id, () => supplySnapshotDiffImages(config, id, destination, imageSignal), { flush: false, preflight }));
-        } finally {
-          await fs.promises.rm(root, { recursive: true, force: true, maxRetries: 3 })
-            .catch((error) => request.log.warn({ err: error }, "Could not remove snapshot diff workspace"));
+    return await context.differencePdfJobs.send(request, reply, user.id, "snapshot-diff.pdf", preflight, async (root, signal) => {
+      const [before, after] = await projectMutations.runSerialized(id, async () => {
+        signal.throwIfAborted();
+        preflight();
+        const older = history.version(olderId, id);
+        const newer = history.version(newerId, id);
+        if (!older || !newer) throw httpError(404, "HISTORY_VERSION_NOT_FOUND");
+        if (!older.label?.trim() || !newer.label?.trim() || !history.isEarlierVersion(id, olderId, newerId)) {
+          throw httpError(422, "HISTORY_DIFF_NAMED_PAIR");
         }
-      }, signal);
-      signal.throwIfAborted();
+        history.assertSnapshotHash(id, olderId, olderHash);
+        history.assertSnapshotHash(id, newerId, newerHash);
+        const before = history.manifest(id, olderId)!;
+        const after = history.manifest(id, newerId)!;
+        snapshotDiffMain(config, before, false);
+        snapshotDiffMain(config, after, true);
+        await history.materializeSnapshot(id, before, path.join(root, "old"), signal);
+        await history.materializeSnapshot(id, after, path.join(root, "new"), signal);
+        return [before, after] as const;
+      }, { flush: false, preflight });
       preflight();
-      return reply.type("application/pdf").header("Cache-Control", "private, no-store")
-        .header("Content-Disposition", contentDisposition("snapshot-diff.pdf", "inline")).send(pdf);
-    } catch (error) {
-      if (controller.signal.aborted && reply.raw.destroyed) return reply;
-      if (signal.aborted || error instanceof CompileCancelledError) return apiError(reply, 503, "HISTORY_DIFF_CANCELLED");
-      throw error;
-    } finally {
-      activeDiffUsers.delete(user.id);
-      reply.raw.off("close", disconnect);
-    }
+      return await renderSnapshotDiff(config, root, before, after, style, signal, (destination, imageSignal) =>
+        projectMutations.runSerialized(id, () => supplySnapshotDiffImages(config, id, destination, imageSignal), { flush: false, preflight }));
+    });
   });
 
   app.patch("/api/projects/:id/history/files", async (request, reply) => {
@@ -356,6 +328,7 @@ export function registerProjectHistoryRoutes(app: FastifyInstance, context: Proj
     if (!result) return apiError(reply, 404, "HISTORY_VERSION_NOT_FOUND");
     if (!label) context.scheduleHistoryRetention(id);
     return { ...result, retentionScheduled: !label, retentionRefreshAfterMs: !label ? HISTORY_RETENTION_DELAY_MS + 1_000 : 0,
+      hasNamedSnapshotPair: history.hasNamedSnapshotPair(id),
       stats: project.permission === "owner" ? history.stats(id) : null };
   });
 
@@ -367,7 +340,7 @@ export function registerProjectHistoryRoutes(app: FastifyInstance, context: Proj
     if (!project || project.permission !== "owner") return apiError(reply, 403, "PROJECT_OWNER_ONLY");
     return await projectMutations.runWrite(id, () => {
       if (!history.deleteVersion(id, versionId)) return apiError(reply, 404, "HISTORY_VERSION_NOT_FOUND");
-      return { ok: true, stats: history.stats(id) };
+      return { ok: true, stats: history.stats(id), hasNamedSnapshotPair: history.hasNamedSnapshotPair(id) };
     }, { preflight: () => {
       requireProjectOwnerPermission(db, id, user);
       if (!history.version(versionId, id)) {
@@ -384,7 +357,7 @@ export function registerProjectHistoryRoutes(app: FastifyInstance, context: Proj
     if (!project || project.permission !== "owner") return apiError(reply, 403, "PROJECT_OWNER_ONLY");
     return await projectMutations.runWrite(id, () => {
       history.clear(id);
-      return { ok: true, stats: history.stats(id) };
+      return { ok: true, stats: history.stats(id), hasNamedSnapshotPair: false };
     }, { preflight: () => { requireProjectOwnerPermission(db, id, user); } });
   });
 

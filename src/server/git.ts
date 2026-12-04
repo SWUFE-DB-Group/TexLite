@@ -8,7 +8,8 @@ import { assertGitAvailable } from "./environment.js";
 import { assertNoSourceSymlinks, sourceRoot, symbolicLinkError } from "./files.js";
 import { httpError } from "./http.js";
 import { afterProcessStop, detachedProcessGroup, spawnOwnedCommand, stopProcessTree } from "./processTree.js";
-import { MAX_GIT_TAG_BYTES, type GitCommit, type GitCommitResult, type GitIdentity, type ProjectGitDiff, type ProjectGitStatus } from "../shared/gitProtocol.js";
+import { MAX_GIT_TAG_BYTES, type GitCommit, type GitCommitResult, type GitIdentity, type GitTagVersion, type ProjectGitDiff, type ProjectGitStatus } from "../shared/gitProtocol.js";
+import { materializeGitDiffTree } from "./gitDiffTree.js";
 export type { GitCommit, GitIdentity, ProjectGitStatus } from "../shared/gitProtocol.js";
 
 const MAX_COMMAND_OUTPUT = 8 * 1024 * 1024;
@@ -419,6 +420,57 @@ export class ProjectGitService {
       if (commit && name) (commit.tags ??= []).push(name);
     }
     return commits;
+  }
+
+  async diffTags(project: ProjectRow): Promise<GitTagVersion[]> {
+    return this.listDiffTags(this.requireRepository(project.id));
+  }
+
+  private async listDiffTags(root: string): Promise<GitTagVersion[]> {
+    const result = await this.git(root, ["--no-replace-objects", "for-each-ref", "--sort=refname",
+      "--format=%(objecttype)%00%(objectname)%00%(*objecttype)%00%(*objectname)%00%(refname:strip=2)%00%(committerdate:iso-strict)%00%(*committerdate:iso-strict)", "refs/tags"]);
+    const tags = result.stdout.split(/\r?\n/).flatMap((line) => {
+      const [type, sha, targetType, targetSha, name, committedAt, targetCommittedAt] = line.split("\0");
+      return type === "commit" && name ? [{ name, sha, committedAt }]
+        : type === "tag" && targetType === "commit" && name ? [{ name, sha: targetSha, committedAt: targetCommittedAt }] : [];
+    });
+    // Use the date of the version rather than the date someone happened to
+    // tag it. Git timestamps have one-second resolution; in a tie, descendants
+    // precede their ancestors so rapidly successive commits stay in order.
+    const seen = new Map<number, string>();
+    let tied = false;
+    for (const tag of tags) {
+      const time = Date.parse(tag.committedAt);
+      const sha = seen.get(time);
+      if (sha && sha !== tag.sha) { tied = true; break; }
+      seen.set(time, tag.sha);
+    }
+    const order = tied ? (await this.git(root, ["--no-replace-objects", "log", "--tags", "--topo-order", "--simplify-by-decoration", "--format=%H"])).stdout.trim().split(/\r?\n/) : [];
+    const rank = new Map(order.map((sha, index) => [sha, index]));
+    return tags.sort((a, b) => Date.parse(b.committedAt) - Date.parse(a.committedAt)
+      || (rank.get(a.sha) ?? order.length) - (rank.get(b.sha) ?? order.length));
+  }
+
+  async materializeDiffTags(project: ProjectRow, tagA: Pick<GitTagVersion, "name" | "sha">, tagB: Pick<GitTagVersion, "name" | "sha">,
+    scratch: string, signal: AbortSignal) {
+    const root = this.requireRepository(project.id);
+    const tags = await this.listDiffTags(root);
+    const a = tags.findIndex(({ name, sha }) => name === tagA.name && sha === tagA.sha);
+    const b = tags.findIndex(({ name, sha }) => name === tagB.name && sha === tagB.sha);
+    if (a < 0 || b < 0) throw httpError(409, "GIT_DIFF_TAG_CHANGED");
+    if (tagA.sha === tagB.sha) throw httpError(422, "GIT_DIFF_TAG_PAIR");
+    const [newer, older] = a < b ? [tagA, tagB] : [tagB, tagA];
+    const deadline = AbortSignal.timeout(this.config.compileTimeoutMs);
+    const jobSignal = AbortSignal.any([signal, deadline]);
+    try {
+      const before = await materializeGitDiffTree(this.config, root, older.sha, path.join(scratch, "old"), project, jobSignal);
+      const after = await materializeGitDiffTree(this.config, root, newer.sha, path.join(scratch, "new"), project, jobSignal);
+      if (!before.settings.mainFile || !after.settings.mainFile) throw httpError(422, "GIT_DIFF_MAIN_MISSING");
+      return [before, after] as const;
+    } catch (error) {
+      if (deadline.aborted && !signal.aborted) throw httpError(422, "HISTORY_DIFF_TIMEOUT");
+      throw error;
+    }
   }
 
   async diff(project: ProjectRow, revision?: string): Promise<ProjectGitDiff> {

@@ -23,6 +23,17 @@ export interface GitCommitResult {
   tagFailed?: string;
 }
 
+export interface GitTagVersion {
+  name: string;
+  /** The commit this tag names, not the annotated tag object. */
+  sha: string;
+  committedAt: string;
+}
+
+export function hasComparableGitTags(tags: readonly GitTagVersion[]): boolean {
+  return tags.some(({ sha }) => sha !== tags[0]?.sha);
+}
+
 export interface PendingGitRepository {
   name: string;
   isPrivate: boolean;

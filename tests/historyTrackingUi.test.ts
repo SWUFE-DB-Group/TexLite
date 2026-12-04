@@ -64,6 +64,20 @@ it.each(["read", "edit", "owner"] as const)("only shows snapshot file management
   expect(host.querySelector(".dialog-footer .history-manage-files") !== null).toBe(permission !== "read");
 });
 
+it.each(["edit", "owner"] as const)("disables snapshot PDF comparison when only one snapshot is named (%s)", async (permission) => {
+  const named: HistoryVersion = { id: "named", snapshotHash: "a".repeat(64), reason: "file", label: "Submission",
+    createdAt: "2026-10-24T00:00:00Z", author: null, hasAgent: false, changedPaths: [], fileCount: 1, totalSize: 12 };
+  vi.mocked(api).mockImplementation(async (url) => url.endsWith("/named")
+    ? { version: named, files: [], settings: { mainFile: "main.tex", engine: "pdflatex" } }
+    : { versions: [named, { ...named, id: "ordinary", label: null }], stats: null, nextCursor: null, hasNamedSnapshotPair: false });
+  await act(async () => root.render(createElement(HistoryDialog, { open: true, project: { id: "p", permission } as Project,
+    onOpenChange: vi.fn(), onBeforeMutation: async () => true })));
+  const trigger = host.querySelector<HTMLButtonElement>(".history-snapshot-diff-action")!;
+  expect(trigger.disabled).toBe(true);
+  await act(async () => trigger.click());
+  expect(host.querySelector(".snapshot-diff-form")).toBeNull();
+});
+
 it("offers a separate named-snapshot picker and only compiles when explicitly requested", async () => {
   await i18n.changeLanguage("en");
   const older: HistoryVersion = { id: "old", snapshotHash: "a".repeat(64), reason: "file", label: "Submission",
@@ -72,12 +86,14 @@ it("offers a separate named-snapshot picker and only compiles when explicitly re
   vi.mocked(api).mockImplementation(async (url) => {
     if (url === "/api/projects/p/history/new") return { version: newer, files: [], settings: { mainFile: "main.tex", engine: "pdflatex" } } as never;
     if (url.includes("namedOnly")) return { versions: [newer, older], nextCursor: null } as never;
-    return { versions: [newer, { ...older, label: null }], stats: null, nextCursor: null } as never;
+    return { versions: [newer], stats: null, nextCursor: "another-page", hasNamedSnapshotPair: true } as never;
   });
   vi.mocked(apiPdf).mockRejectedValue(new ApiError("Compilation failed", 422, "HISTORY_DIFF_COMPILE_FAILED", { log: "File result.png not found" }));
   await act(async () => root.render(createElement(HistoryDialog, { open: true, project: { id: "p", permission: "edit" } as Project,
     onOpenChange: vi.fn(), onBeforeMutation: async () => true })));
-  await act(async () => host.querySelector<HTMLButtonElement>(".history-snapshot-diff-action")!.click());
+  const trigger = host.querySelector<HTMLButtonElement>(".history-snapshot-diff-action")!;
+  expect(trigger.disabled).toBe(false);
+  await act(async () => trigger.click());
   expect(host.querySelector("code.snapshot-diff-tool")?.textContent).toBe("latexdiff");
   const selects = host.querySelectorAll<HTMLSelectElement>(".snapshot-diff-settings select");
   expect(selects[1].value).toBe("UNDERLINE");

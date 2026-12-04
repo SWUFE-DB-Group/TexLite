@@ -661,6 +661,7 @@
     "lineHeightNormal": "Normal", "lineHeightRelaxed": "Relaxed"
   },
   "git": {
+    "diffPdf": {"description":"Use <tool>latexdiff</tool> to compare two Git tags.","infoLabel":"Comparison sources","info":"Tags are ordered by commit time. The comparison uses the current project’s LaTeX engine and prefers figures from the newer commit, falling back to the older commit if needed. The working tree is not used.","tagA":"Tag A","tagB":"Tag B","chooseTag":"Choose a Git tag","notEnoughTags":"Add tags to two different commits to compare them."},
     "title": "Git backup", "description": "Local Git history and GitHub backup. Owner only.", "ownerOnly": "Only the project owner can use Git backup.",
     "authentication": "GitHub authentication", "authenticationHint": "Connect GitHub from your account menu to create or push repositories.",
     "accountTokenManaged": "Uses the owner's GitHub token (@{{login}}). Manage it from the account menu on the project list.",

@@ -1969,6 +1969,7 @@ Copied source.
     fs.writeFileSync(path.join(source, "figures", "current-only.png"), "current image");
     fs.writeFileSync(path.join(source, "current-only.tex"), "current source");
     const payload = { olderId: older.id, olderHash: older.snapshotHash, newerId: newer.id, newerHash: newer.snapshotHash };
+    const page = () => app.inject({ method: "GET", url: `/api/projects/${id}/history?limit=1`, headers: { cookie } });
     const request = (body: object = payload, session = cookie) =>
       app.inject({ method: "POST", url: `/api/projects/${id}/history/diff-pdf`, headers: { cookie: session }, payload: body });
     let materialized = "";
@@ -1985,8 +1986,10 @@ Copied source.
       return Buffer.from("%PDF-1.7\n");
     });
     try {
+      expect((await page()).json().hasNamedSnapshotPair).toBe(false);
       expect((await request()).json().code).toBe("HISTORY_DIFF_NAMED_PAIR");
       history.setLabel(id, newer.id, "Revision");
+      expect((await page()).json()).toMatchObject({ hasNamedSnapshotPair: true, versions: [expect.objectContaining({ id: newer.id })] });
       expect((await request(payload, "")).statusCode).toBe(401);
       expect((await request({ ...payload, olderId: newer.id })).statusCode).toBe(400);
       expect((await request({ ...payload, olderId: history.list(foreign.id)[0].id })).statusCode).toBe(404);
@@ -2001,6 +2004,92 @@ Copied source.
       expect(fs.existsSync(materialized)).toBe(false);
       expect(fs.readFileSync(path.join(source, "main.tex"), "utf8")).toBe("Unsnapshotted revision");
       expect((db.prepare("SELECT COUNT(*) AS count FROM compile_runs WHERE project_id = ?").get(id) as { count: number }).count).toBe(0);
+    } finally { render.mockRestore(); }
+  });
+
+  it("builds a Git tag difference PDF from isolated trees without touching the working tree", async () => {
+    const { id } = (await app.inject({ method: "POST", url: "/api/projects", headers: { cookie },
+      payload: { name: "Git tag PDF comparison" } })).json().project;
+    const url = `/api/projects/${id}/git`;
+    const cwd = sourceRoot(config, id);
+    const requestsBefore = githubRequestCount;
+    const localGit = (args: string[]) => execFileAsync("git", args, { cwd });
+    const post = (route: string, payload?: object, session = cookie) =>
+      app.inject({ method: "POST", url: `${url}/${route}`, headers: { cookie: session }, payload });
+    expect((await post("init")).statusCode).toBe(200);
+    const source = (text: string) => `\\documentclass{article}\n\\begin{document}\n${text}\n\\end{document}\n`;
+    const files = (...parts: string[]) => path.join(cwd, ...parts);
+    const commitVersion = async (message: string, tag: string) => {
+      // Git timestamps have second precision. Guarantee a tie to exercise the
+      // ancestry tiebreaker even if the subprocesses cross a wall-clock second.
+      vi.stubEnv("GIT_COMMITTER_DATE", "2026-01-02T03:04:05Z");
+      try { return await post("commit", { message, tag }); }
+      finally { vi.unstubAllEnvs(); }
+    };
+    const olderImage = Buffer.from([0, 123, 254]);
+    const newerImage = Buffer.from([0, 88, 160]);
+    fs.writeFileSync(files("main.tex"), source("Older revision"));
+    fs.mkdirSync(files("figures"));
+    fs.writeFileSync(files("figures", "retired.png"), olderImage);
+    fs.writeFileSync(files("figures", "chart.pdf"), olderImage);
+    fs.writeFileSync(files(".gitattributes"), "figures/chart.pdf export-ignore\n");
+    const first = await commitVersion("Submitted", "v1");
+    expect(first.statusCode, first.body).toBe(201);
+    fs.renameSync(files("main.tex"), files("paper.tex"));
+    fs.writeFileSync(files("paper.tex"), source("Newer revision"));
+    fs.writeFileSync(files("chapter.tex"), "A chapter\n");
+    fs.writeFileSync(files("figures", "chart.pdf"), newerImage);
+    fs.unlinkSync(files("figures", "retired.png"));
+    const second = await commitVersion("Revised", "v2");
+    expect(second.statusCode, second.body).toBe(201);
+    await localGit(["tag", "--no-sign", "alias", first.json().commit.sha]);
+    const tags = await app.inject({ method: "GET", url: `${url}/tags`, headers: { cookie } });
+    expect(tags.json().tags[0]).toMatchObject({ name: "v2", committedAt: expect.stringContaining("2026-01-02T03:04:05") });
+    expect(tags.json().tags).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: "v1", sha: first.json().commit.sha }),
+      expect.objectContaining({ name: "v2", sha: second.json().commit.sha }),
+      expect.objectContaining({ name: "alias", sha: first.json().commit.sha })
+    ]));
+    fs.writeFileSync(files("paper.tex"), "Dirty working tree");
+    fs.writeFileSync(files("figures", "chart.pdf"), "Uncommitted image");
+    fs.writeFileSync(files("figures", "live-only.png"), "Uncommitted figure");
+    const statusBefore = (await localGit(["status", "--porcelain"])).stdout;
+    const older = { name: "v1", sha: first.json().commit.sha };
+    const newer = { name: "v2", sha: second.json().commit.sha };
+    let materialized = "";
+    const render = vi.spyOn(snapshotDiff, "renderSnapshotDiff").mockImplementation(async (_config, scratch, before, after, style, signal, supplement) => {
+      materialized = scratch;
+      expect(path.dirname(scratch)).toBe(fs.realpathSync(os.tmpdir()));
+      expect(before.settings.mainFile).toBe("main.tex");
+      expect(after.settings).toMatchObject({ mainFile: "paper.tex", engine: "pdflatex" });
+      expect(style).toBe("CFONT");
+      const oldDir = path.join(scratch, "old");
+      const newDir = path.join(scratch, "new");
+      expect(fs.readFileSync(path.join(oldDir, "main.tex"), "utf8")).toBe(source("Older revision"));
+      expect(fs.readFileSync(path.join(newDir, "paper.tex"), "utf8")).toBe(source("Newer revision"));
+      expect(fs.readFileSync(path.join(oldDir, "figures", "chart.pdf"))).toEqual(olderImage);
+      await supplement?.(newDir, signal);
+      expect(fs.readFileSync(path.join(newDir, "figures", "chart.pdf"))).toEqual(newerImage);
+      expect(fs.readFileSync(path.join(newDir, "figures", "retired.png"))).toEqual(olderImage);
+      expect(fs.existsSync(path.join(newDir, "figures", "live-only.png"))).toBe(false);
+      expect(fs.existsSync(path.join(newDir, "main.tex"))).toBe(false);
+      return Buffer.from("%PDF-1.7\n");
+    });
+    try {
+      expect((await post("diff-pdf", { tagA: older, tagB: newer }, "")).statusCode).toBe(401);
+      expect((await post("diff-pdf", { tagA: older, tagB: older })).statusCode).toBe(400);
+      expect((await post("diff-pdf", { tagA: older, tagB: { ...older, name: "alias" } })).json().code).toBe("GIT_DIFF_TAG_PAIR");
+      expect((await post("diff-pdf", { tagA: older, tagB: { ...newer, sha: older.sha } })).json().code).toBe("GIT_DIFF_TAG_CHANGED");
+      expect(render).not.toHaveBeenCalled();
+      const response = await post("diff-pdf", { tagA: newer, tagB: older, style: "CFONT" });
+      expect(response.statusCode, response.body).toBe(200);
+      expect(response.body).toBe("%PDF-1.7\n");
+      expect(response.headers["content-disposition"]).toContain("git-tag-diff.pdf");
+      expect(response.headers["cache-control"]).toBe("private, no-store");
+      expect(fs.existsSync(materialized)).toBe(false);
+      expect((await localGit(["status", "--porcelain"])).stdout).toBe(statusBefore);
+      expect((await localGit(["rev-parse", "HEAD"])).stdout.trim()).toBe(newer.sha);
+      expect(githubRequestCount).toBe(requestsBefore);
     } finally { render.mockRestore(); }
   });
 

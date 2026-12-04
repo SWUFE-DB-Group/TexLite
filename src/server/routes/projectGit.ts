@@ -1,4 +1,5 @@
 import type { FastifyInstance } from "fastify";
+import path from "node:path";
 import { requireUser } from "../auth.js";
 import type { CollaborationService } from "../collaboration.js";
 import type { Config } from "../config.js";
@@ -8,6 +9,10 @@ import type { HistoryReason } from "../history.js";
 import { apiError, httpError } from "../http.js";
 import type { ProjectMutationCoordinator } from "../projectMutations.js";
 import { accessibleProject } from "../projects.js";
+import { supplyOlderGitFigures } from "../gitDiffTree.js";
+import { renderSnapshotDiff } from "../snapshotDiff.js";
+import { defaultSnapshotDiffStyle, isSnapshotDiffStyle } from "../../shared/snapshotDiff.js";
+import type { DifferencePdfJobs } from "./differencePdf.js";
 import {
   projectTextSnapshot,
   reanchorProjectSnapshot,
@@ -21,6 +26,7 @@ interface ProjectGitRouteContext {
   collaboration: CollaborationService;
   projectMutations: ProjectMutationCoordinator;
   projectGit: ProjectGitService;
+  differencePdfJobs: DifferencePdfJobs;
   recordHistory: (projectId: string, userId: string | null, reason: HistoryReason, paths?: readonly string[]) => unknown;
 }
 
@@ -152,6 +158,43 @@ export function registerProjectGitRoutes(app: FastifyInstance, context: ProjectG
       const project = requireGitOwner(id, user);
       return projectGit.diff(project, revision);
     }, { preflight: () => { requireGitOwner(id, user); } });
+  });
+
+  app.get("/api/projects/:id/git/tags", async (request, reply) => {
+    const user = requireUser(request, reply, db);
+    if (!user) return;
+    const { id } = request.params as { id: string };
+    const preflight = () => requireGitOwner(id, user);
+    return await projectMutations.runSnapshot(id, async () => ({ tags: await projectGit.diffTags(preflight()) }), { preflight });
+  });
+
+  app.post("/api/projects/:id/git/diff-pdf", async (request, reply) => {
+    const user = requireUser(request, reply, db);
+    if (!user) return;
+    const { id } = request.params as { id: string };
+    const preflight = () => requireGitOwner(id, user);
+    preflight();
+    const body = request.body as { tagA?: unknown; tagB?: unknown; style?: unknown } | undefined;
+    const isTag = (value: unknown): value is { name: string; sha: string } => {
+      if (!value || typeof value !== "object" || !("name" in value) || !("sha" in value)) return false;
+      return typeof value.name === "string" && value.name.length > 0 && value.name.length <= 1024
+        && typeof value.sha === "string" && /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(value.sha);
+    };
+    const tagA = body?.tagA;
+    const tagB = body?.tagB;
+    const style = body?.style === undefined ? defaultSnapshotDiffStyle : body.style;
+    if (!isTag(tagA) || !isTag(tagB) || tagA.name === tagB.name || !isSnapshotDiffStyle(style)) {
+      return apiError(reply, 400, "REQUEST_INVALID");
+    }
+    return await context.differencePdfJobs.send(request, reply, user.id, "git-tag-diff.pdf", preflight, async (root, signal) => {
+      const [before, after] = await projectMutations.runSnapshot(id, () => {
+        signal.throwIfAborted();
+        return projectGit.materializeDiffTags(preflight(), tagA, tagB, root, signal);
+      }, { preflight });
+      preflight();
+      return await renderSnapshotDiff(config, root, before, after, style, signal,
+        (destination, imageSignal) => supplyOlderGitFigures(before, path.join(root, "old"), destination, imageSignal));
+    });
   });
 
   app.post("/api/projects/:id/git/checkout", async (request, reply) => {

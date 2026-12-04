@@ -130,6 +130,16 @@ versions. Track important figures before creating a snapshot to preserve them.
 The comparison marks source edits, not changes inside binary images, and does
 not replace the project's normal compile output.
 
+**Git backup → History → Generate difference PDF** uses two Git tags on
+different commits. The order is based on commit time, regardless of which
+tag is selected first or when it was created. Both paths generate PDFs in a
+temporary directory without replacing the project source or the normal compile
+output. Git comparison reads only the files committed to the selected tags:
+the newer tag wins for matching paths, and older-only figures can be used for marked deletions. The
+currently configured engine is used; the main document is selected from each
+tag, favoring the configured path when present. Git does not store TexLite's
+project settings. Submodules and symbolic links are not materialized.
+
 ### draw.io diagrams
 
 Use **Files → ⋯ → draw.io diagram**, then open the `.drawio` file to edit

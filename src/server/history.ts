@@ -286,6 +286,12 @@ export class ProjectHistoryService {
     };
   }
 
+  hasNamedSnapshotPair(projectId: string): boolean {
+    // Naming a snapshot makes it visible, even if it records no file changes.
+    return Boolean(this.db.prepare(`SELECT 1 FROM project_history_versions
+      WHERE project_id = ? AND label IS NOT NULL AND label <> '' LIMIT 1 OFFSET 1`).get(projectId));
+  }
+
   stats(projectId: string): HistoryStats {
     const rows = this.db.prepare(`SELECT id, reason, label, ${METADATA_BYTES_SQL} AS metadata_bytes
       FROM project_history_versions WHERE project_id = ? ORDER BY created_at DESC, rowid DESC`)

@@ -14,12 +14,23 @@ const MAX_LOG_CHARS = 64 * 1024;
 const MAX_DIFF_TEX = 32 * 1024 * 1024;
 const MAX_PDF = 64 * 1024 * 1024;
 
-export function snapshotDiffMain(config: Config, manifest: HistoryManifest, useEngine: boolean): string {
+/** A version's materialized files and the settings needed to compile them. */
+export interface DifferencePdfSource {
+  files: Record<string, { size: number; textContent?: boolean }>;
+  settings: Pick<HistoryManifest["settings"], "mainFile" | "engine" | "latexmkrc">;
+}
+
+export function snapshotDiffMain(config: Config, manifest: DifferencePdfSource, useEngine: boolean): string {
   if (!manifest.settings.mainFile) throw httpError(422, "HISTORY_DIFF_MAIN_MISSING");
   const main = safeRelativePath(manifest.settings.mainFile);
   if (!/\.tex$/i.test(main) || !Object.hasOwn(manifest.files, main)) throw httpError(422, "HISTORY_DIFF_MAIN_MISSING");
   if (useEngine && !config.allowedEngines.includes(manifest.settings.engine)) throw httpError(422, "HISTORY_DIFF_ENGINE");
   return main;
+}
+
+export function isDifferencePdfFigure(filePath: string): boolean {
+  const kind = resourceFileKind(filePath);
+  return kind === "image" || kind === "pdf" || /\.eps$/i.test(filePath);
 }
 
 /**
@@ -48,8 +59,7 @@ export async function supplySnapshotDiffImages(
   for (const entry of await listProjectFilesAsync(config, projectId)) {
     signal.throwIfAborted();
     if (entry.type !== "file") continue;
-    const kind = resourceFileKind(entry.path);
-    if (kind !== "image" && kind !== "pdf" && !/\.eps$/i.test(entry.path)) continue;
+    if (!isDifferencePdfFigure(entry.path)) continue;
     const target = path.join(destination, safeRelativePath(entry.path));
     try {
       // Existing snapshot files and directories always win, including a
@@ -78,7 +88,7 @@ export async function supplySnapshotDiffImages(
 }
 
 export async function renderSnapshotDiff(
-  config: Config, root: string, before: HistoryManifest, after: HistoryManifest,
+  config: Config, root: string, before: DifferencePdfSource, after: DifferencePdfSource,
   style: SnapshotDiffStyle, signal: AbortSignal,
   supplyImages?: (destination: string, signal: AbortSignal) => Promise<void>
 ): Promise<Buffer> {

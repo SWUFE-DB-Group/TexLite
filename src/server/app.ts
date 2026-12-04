@@ -46,6 +46,7 @@ import { registerProjectSearchRoutes } from "./routes/projectSearch.js";
 import { registerProjectReferenceRoutes } from "./routes/projectReferences.js";
 import { registerProjectHistoryRoutes } from "./routes/projectHistory.js";
 import { registerProjectGitRoutes } from "./routes/projectGit.js";
+import { DifferencePdfJobs } from "./routes/differencePdf.js";
 import { registerProjectCatalogRoutes } from "./routes/projects.js";
 import { registerSystemRoutes } from "./routes/system.js";
 import { registerUserManagementRoutes } from "./routes/users.js";
@@ -104,8 +105,9 @@ export async function buildApp(
   app.addHook("onClose", async () => { await updates.dispose(); });
   const queue = new CompileQueue(config.maxCompileJobs);
   const compileCoordinator = new ProjectCompileCoordinator(queue);
-  const historyDiffShutdown = new AbortController();
-  app.addHook("preClose", async () => { historyDiffShutdown.abort(); });
+  const differencePdfShutdown = new AbortController();
+  const differencePdfJobs = new DifferencePdfJobs(queue, differencePdfShutdown.signal);
+  app.addHook("preClose", async () => { differencePdfShutdown.abort(); });
   // Windows PM2 uses a bounded IPC shutdown. Do not change when a POSIX
   // instance drains in-flight compile requests.
   if (process.platform === "win32") app.addHook("preClose", async () => { await compileCoordinator.close(); });
@@ -378,10 +380,10 @@ export async function buildApp(
     registerDrawioRoutes(routes, { config, db, collaboration, projectMutations, recordHistory });
     registerProjectReferenceRoutes(routes, { config, db, projectMutations });
     registerProjectHistoryRoutes(routes, { config, db, history, editHistory, projectMutations, recordHistory,
-      compileQueue: queue, shutdownSignal: historyDiffShutdown.signal,
+      differencePdfJobs,
       clearPendingEdits: (id) => { editRetry.clear(id); failedEdits.delete(id); signalHistory(id); },
       scheduleHistoryRetention: (id) => historyRetention.schedule(id) });
-    registerProjectGitRoutes(routes, { config, db, collaboration, projectMutations, projectGit, recordHistory });
+    registerProjectGitRoutes(routes, { config, db, collaboration, projectMutations, projectGit, recordHistory, differencePdfJobs });
     registerProjectCatalogRoutes(routes, {
       config,
       db,

@@ -44,6 +44,8 @@ export interface HistoryStats {
 /** The snapshot-list response: a page plus storage statistics, which only owners receive. */
 export interface HistoryPageResponse extends HistoryPage {
   stats: HistoryStats | null;
+  /** Applies to all retained snapshots, not just the loaded page. */
+  hasNamedSnapshotPair: boolean;
 }
 
 export interface SelectionHistoryAuthor {

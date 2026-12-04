@@ -57,6 +57,7 @@ export function HistoryDialog({ open, project, onOpenChange, onBeforeMutation }:
   const { t, i18n } = useTranslation();
   const [versions, setVersions] = useState<HistoryVersion[]>([]);
   const [stats, setStats] = useState<HistoryStats | null>(null);
+  const [hasNamedSnapshotPair, setHasNamedSnapshotPair] = useState(false);
   const [selectedId, setSelectedId] = useState("");
   const [loadedDetail, setDetail] = useState<HistoryVersionDetail | null>(null);
   const detail = loadedDetail?.version.id === selectedId ? loadedDetail : null;
@@ -138,11 +139,13 @@ export function HistoryDialog({ open, project, onOpenChange, onBeforeMutation }:
     snapshotRefreshAbortRef.current = null;
     const controller = new AbortController();
     setLoadingTimeline(true); setError(""); setNextCursor(null); setLoadingOlder(false);
+    setHasNamedSnapshotPair(false);
     void api<HistoryPage>(historyPageUrl(project.id, namedOnly), { signal: controller.signal })
       .then((result) => {
         if (controller.signal.aborted) return;
         setVersions(result.versions);
         setStats(result.stats);
+        setHasNamedSnapshotPair(result.hasNamedSnapshotPair);
         setNextCursor(result.nextCursor);
         setSelectedId((current) => result.versions.some((version) => version.id === current) ? current : result.versions[0]?.id ?? "");
         setLoadGeneration((value) => value + 1);
@@ -184,6 +187,7 @@ export function HistoryDialog({ open, project, onOpenChange, onBeforeMutation }:
         return [...current, ...result.versions.filter((version) => !loaded.has(version.id))];
       });
       setStats(result.stats);
+      setHasNamedSnapshotPair(result.hasNamedSnapshotPair);
       setNextCursor(result.nextCursor);
     } catch (reason) {
       if (!controller.signal.aborted && !isAbortError(reason)) setError(errorMessage(reason));
@@ -324,6 +328,7 @@ export function HistoryDialog({ open, project, onOpenChange, onBeforeMutation }:
         .then((page) => {
           if (controller.signal.aborted || busyRef.current) return;
           setStats(page.stats);
+          setHasNamedSnapshotPair(page.hasNamedSnapshotPair);
           const merged = mergeNewestHistoryPage(versionsRef.current, page.versions, page.nextCursor);
           setVersions(merged.versions);
           if (merged.nextCursor !== undefined) setNextCursor(merged.nextCursor);
@@ -356,7 +361,7 @@ export function HistoryDialog({ open, project, onOpenChange, onBeforeMutation }:
     setBusy("label"); setError("");
     savedNotice.clear();
     try {
-      const result = await api<{ version: HistoryVersion; removed: boolean; retentionScheduled: boolean; retentionRefreshAfterMs: number; stats: HistoryStats | null }>(`/api/projects/${project.id}/history/${detail.version.id}`, {
+      const result = await api<Pick<HistoryPage, "stats" | "hasNamedSnapshotPair"> & { version: HistoryVersion; removed: boolean; retentionScheduled: boolean; retentionRefreshAfterMs: number }>(`/api/projects/${project.id}/history/${detail.version.id}`, {
         method: "PATCH", body: JSON.stringify({ label: label.trim() || null, snapshotHash: detail.version.snapshotHash })
       });
       if (result.removed || (namedOnly && !result.version.label)) {
@@ -366,6 +371,7 @@ export function HistoryDialog({ open, project, onOpenChange, onBeforeMutation }:
         setVersions((current) => current.map((version) => version.id === result.version.id ? result.version : version));
       }
       setStats(result.stats);
+      setHasNamedSnapshotPair(result.hasNamedSnapshotPair);
       savedNotice.show(result.version.id);
       if (result.retentionScheduled) {
         if (retentionRefreshRef.current !== null) window.clearTimeout(retentionRefreshRef.current);
@@ -376,6 +382,7 @@ export function HistoryDialog({ open, project, onOpenChange, onBeforeMutation }:
             // delayed cleanup never discards the user's loaded pages or moves
             // them away from the snapshot they chose to inspect.
             setStats(page.stats);
+            setHasNamedSnapshotPair(page.hasNamedSnapshotPair);
           }).catch(() => undefined);
         }, result.retentionRefreshAfterMs);
       }
@@ -403,8 +410,9 @@ export function HistoryDialog({ open, project, onOpenChange, onBeforeMutation }:
       const endpoint = target === "all"
         ? `/api/projects/${project.id}/history`
         : `/api/projects/${project.id}/history/${target.id}`;
-      const result = await api<{ ok: true; stats: HistoryStats }>(endpoint, { method: "DELETE" });
+      const result = await api<Pick<HistoryPage, "stats" | "hasNamedSnapshotPair"> & { ok: true }>(endpoint, { method: "DELETE" });
       setStats(result.stats);
+      setHasNamedSnapshotPair(result.hasNamedSnapshotPair);
       if (target === "all") {
         setVersions([]); setSelectedId(""); setDetail(null); setComparison(null); setNextCursor(null);
       } else {
@@ -620,7 +628,8 @@ export function HistoryDialog({ open, project, onOpenChange, onBeforeMutation }:
             {canRestore && <div className="history-snapshot-actions">
               {isOwner && <button type="button" className="history-delete-action" disabled={controlsBusy} title={t("history.deleteVersionTitle")} onClick={() => setDeleteTarget(detail.version)}><Trash2 size={14} />{t("history.deleteVersion")}</button>}
               <div className="history-snapshot-primary-actions">
-                {detail.version.label && <button type="button" ref={pdfDiffTrigger} className="history-snapshot-diff-action" disabled={controlsBusy}
+                {detail.version.label && <button type="button" ref={pdfDiffTrigger} className="history-snapshot-diff-action" disabled={controlsBusy || !hasNamedSnapshotPair}
+                  title={!hasNamedSnapshotPair ? t("history.snapshotDiff.noOther") : undefined}
                   onClick={() => {
                     setPdfDiffAnchor({ projectId: project.id, version: detail.version });
                     setPdfDiffOpen(true);
@@ -734,7 +743,8 @@ export function HistoryDialog({ open, project, onOpenChange, onBeforeMutation }:
       onCloseAutoFocus={(event) => {
         event.preventDefault();
         setPdfDiffAnchor(null);
-        pdfDiffTrigger.current?.focus({ preventScroll: true });
+        const trigger = pdfDiffTrigger.current;
+        (trigger && !trigger.disabled ? trigger : timelineScrollRef.current?.querySelector<HTMLButtonElement>("button.active"))?.focus({ preventScroll: true });
       }} />}
     <ConfirmDialog open={Boolean(restoreTarget)} title={restoreTarget?.kind === "project" ? t("history.restoreProjectTitle") : t("history.restoreFileTitle")}
     description={restoreDescription}

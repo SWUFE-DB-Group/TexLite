@@ -2574,6 +2574,8 @@ button.pdf-outline-item:hover, .pdf-outline-close:hover { background: var(--ui-h
 .git-diff-empty { margin: 0 -14px; padding: 28px; background: var(--ui-code-bg, #f6f8f6); color: var(--ui-code-muted, #5b6961); font-size: 12px; text-align: center; }
 .git-history { max-height: 300px; display: flex; flex-direction: column; gap: 5px; overflow: auto; }
 .git-history-empty { text-align: center; }
+.git-history-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; }
+.git-history-header button { display: inline-flex; align-items: center; gap: 6px; font-size: var(--ui-control-font-size); }
 .git-history-error { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
 .git-history article { min-width: 0; display: grid; grid-template-columns: 66px minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 8px; border: 1px solid var(--ui-border, #e2e6e3); border-radius: 6px; background: var(--ui-surface, white); }
 .git-history code { color: var(--ui-accent, #176b44); font-size: 11px; }
@@ -2815,6 +2817,7 @@ button.pdf-outline-item:hover, .pdf-outline-close:hover { background: var(--ui-h
 .snapshot-diff-form { display: grid; gap: 12px; min-width: 0; }
 .snapshot-diff-form p { margin: 0; overflow-wrap: anywhere; }
 .snapshot-diff-settings { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 10px; }
+.snapshot-diff-settings.is-git-tag-diff { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .snapshot-diff-settings select { width: 100%; min-width: 0; }
 .snapshot-diff-anchor { color: var(--ui-muted); font-size: 12px; }
 .snapshot-diff-direction { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: stretch; gap: 10px; }
@@ -2833,6 +2836,7 @@ button.pdf-outline-item:hover, .pdf-outline-close:hover { background: var(--ui-h
 @media (max-width: 520px) {
   .history-snapshot-actions { flex-wrap: wrap; gap: 8px; }
   .snapshot-diff-settings { grid-template-columns: minmax(0, 1fr); }
+  .snapshot-diff-settings.is-git-tag-diff { grid-template-columns: minmax(0, 1fr); }
   .snapshot-diff-direction { gap: 6px; }
   .snapshot-diff-version { padding: 8px 9px; }
 }

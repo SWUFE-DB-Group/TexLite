@@ -650,6 +650,7 @@
     "lineHeightNormal": "标准", "lineHeightRelaxed": "宽松"
   },
   "git": {
+    "diffPdf": {"description":"使用 <tool>latexdiff</tool> 比较两个 Git 标签。","infoLabel":"比较来源","info":"按标签对应的提交时间确定新旧，并使用项目当前的 LaTeX 引擎。同路径的图片以新版为准，缺失时尝试从旧版补齐。不读取当前工作区的文件。","tagA":"标签 A","tagB":"标签 B","chooseTag":"请选择 Git 标签","notEnoughTags":"请先为两个不同的提交添加标签。"},
     "title": "Git 备份", "description": "本地 Git 历史与 GitHub 备份，仅项目所有者可操作。", "ownerOnly": "只有项目所有者可以使用 Git 备份。",
     "authentication": "GitHub 身份验证", "authenticationHint": "先在账户菜单中连接 GitHub，再创建或推送仓库。",
     "accountTokenManaged": "使用所有者的 GitHub token（@{{login}}），可在项目列表的账户菜单中管理。",

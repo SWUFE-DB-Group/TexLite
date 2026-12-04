@@ -3,18 +3,74 @@ import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { GitDialog } from "../src/client/GitDialog";
-import { ApiError, api } from "../src/client/api";
+import { ApiError, api, apiPdf } from "../src/client/api";
 import i18n from "../src/client/i18n";
 import type { Project } from "../src/client/types";
 import { deferred } from "./helpers/deferred";
 
-vi.mock("../src/client/api", async (original) => ({ ...await original<typeof import("../src/client/api")>(), api: vi.fn() }));
+vi.mock("../src/client/api", async (original) => ({ ...await original<typeof import("../src/client/api")>(), api: vi.fn(), apiPdf: vi.fn() }));
 vi.mock("../src/client/Dialog", () => ({
-  Modal: ({ open, className, description, children }: { open: boolean; className?: string; description?: string; children: ReactNode }) =>
-    open ? createElement("section", { className }, description, children) : null
+  Modal: ({ open, className, variant, description, children, footer }: { open: boolean; className?: string; variant?: string; description?: ReactNode; children: ReactNode; footer?: ReactNode }) =>
+    open ? createElement("section", { className, "data-variant": variant }, description, children, footer) : null
 }));
 let root: Root, host: HTMLDivElement;
 afterEach(async () => { await act(async () => root?.unmount()); host?.remove(); vi.unstubAllGlobals(); vi.resetAllMocks(); });
+
+it.each([0, 1, 2])("disables the difference PDF entry with %i tags for the same commit", async (count) => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  await i18n.changeLanguage("en");
+  const tags = Array.from({ length: count }, (_, index) => ({ name: `v${index}`, sha: "a".repeat(40), committedAt: "2026-12-01T00:00:00Z" }));
+  vi.mocked(api).mockImplementation(async (url) => url.endsWith("/tags") ? { tags } : {
+    status: { initialized: true, tokenConfigured: false, latestCommit: null, branch: "main",
+      commitIdentity: { name: "Owner", email: "owner@example.test" } }
+  });
+  host = document.createElement("div"); document.body.append(host); root = createRoot(host);
+  await act(async () => root.render(createElement(GitDialog, { open: true, project: { id: "p", name: "Paper" } as Project,
+    onBeforeMutation: async () => true, onOpenChange: vi.fn() })));
+  await act(async () => host.querySelectorAll<HTMLButtonElement>('[role="tab"]')[1].click());
+  const trigger = host.querySelector<HTMLButtonElement>(".git-history-header button")!;
+  expect(trigger.disabled).toBe(true);
+  await act(async () => trigger.click());
+  expect(host.querySelector('[data-variant="drawer"]')).toBeNull();
+});
+
+it("opens a latexdiff PDF drawer from Git history and requires two different tagged commits", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  await i18n.changeLanguage("en");
+  const older = { name: "submission", sha: "a".repeat(40), committedAt: "2026-11-30T00:00:00Z" };
+  const newer = { name: "revision", sha: "b".repeat(40), committedAt: "2026-12-01T00:00:00Z" };
+  vi.mocked(api).mockImplementation(async (url) => {
+    if (url.endsWith("/tags")) return { tags: [newer, older, { ...older, name: "alias" }] };
+    return { status: { initialized: true, tokenConfigured: false, latestCommit: null, branch: "main",
+      commitIdentity: { name: "Owner", email: "owner@example.test" } } };
+  });
+  vi.mocked(apiPdf).mockRejectedValue(new ApiError("Compilation failed", 422, "HISTORY_DIFF_COMPILE_FAILED", { log: "Example log" }));
+  host = document.createElement("div"); document.body.append(host); root = createRoot(host);
+  await act(async () => root.render(createElement(GitDialog, { open: true, project: { id: "p", name: "Paper" } as Project,
+    onBeforeMutation: async () => true, onOpenChange: vi.fn() })));
+  await act(async () => host.querySelectorAll<HTMLButtonElement>('[role="tab"]')[1].click());
+  const trigger = host.querySelector<HTMLButtonElement>(".git-history-header button")!;
+  expect(trigger.disabled).toBe(false);
+  await act(async () => trigger.click());
+  const drawer = host.querySelector('[data-variant="drawer"]')!;
+  expect(drawer.querySelector("code.snapshot-diff-tool")?.textContent).toBe("latexdiff");
+  const [tagA, tagB, style] = drawer.querySelectorAll<HTMLSelectElement>("select");
+  expect(tagA.parentElement?.textContent).toMatch(/^Tag A/);
+  expect(tagB.parentElement?.textContent).toMatch(/^Tag B/);
+  const generate = [...drawer.querySelectorAll("button")].find((button) => button.textContent === "Generate PDF")!;
+  const select = (node: HTMLSelectElement, value: string) => act(async () => { node.value = value; node.dispatchEvent(new Event("change", { bubbles: true })); });
+  expect(style.value).toBe("UNDERLINE");
+  expect(generate.disabled).toBe(true);
+  await select(tagB, older.name);
+  expect([...tagA.options].map(({ value }) => value)).toEqual(["", newer.name]);
+  await select(tagA, newer.name);
+  expect([...drawer.querySelectorAll(".snapshot-diff-version strong")].map((node) => node.textContent)).toEqual([older.name, newer.name]);
+  expect(vi.mocked(apiPdf)).not.toHaveBeenCalled();
+  await act(async () => generate.click());
+  expect(apiPdf).toHaveBeenCalledExactlyOnceWith("/api/projects/p/git/diff-pdf", expect.objectContaining({ method: "POST",
+    body: JSON.stringify({ tagA: { name: newer.name, sha: newer.sha }, tagB: { name: older.name, sha: older.sha }, style: "UNDERLINE" }) }));
+  expect(drawer.querySelector(".snapshot-diff-error pre")?.textContent).toBe("Example log");
+});
 
 it("toggles the current diff without refetching on close, refreshes on reopen and switches cleanly from a commit diff", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);

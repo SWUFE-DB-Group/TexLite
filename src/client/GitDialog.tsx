@@ -1,16 +1,17 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  AlertTriangle, ChevronDown, ChevronRight, CloudUpload, ExternalLink, Eye, EyeOff, FolderGit2, GitBranch, GitCommitHorizontal, GitCompareArrows,
+  AlertTriangle, ChevronDown, ChevronRight, CloudUpload, ExternalLink, Eye, EyeOff, FileDiff, FolderGit2, GitBranch, GitCommitHorizontal, GitCompareArrows,
   LoaderCircle, Maximize2, Minimize2, Minus, Plus, RotateCcw, Tag, Undo2
 } from "lucide-react";
 import { ApiError, api } from "./api";
 import { Modal } from "./Dialog";
 import type { GitCommit, Project, ProjectGitStatus } from "./types";
-import { MAX_GIT_TAG_BYTES, type GitCommitResult, type PendingGitRepository, type ProjectGitDiff } from "../shared/gitProtocol";
+import { hasComparableGitTags, MAX_GIT_TAG_BYTES, type GitCommitResult, type GitTagVersion, type PendingGitRepository, type ProjectGitDiff } from "../shared/gitProtocol";
 import { GitHubIcon } from "./GitHubIcon";
 import { InfoPopover } from "./InfoPopover";
 import { formatDateTime } from "./dateTime";
+import { GitTagDiffDialog } from "./GitTagDiffDialog";
 
 type GitDiffResult = ProjectGitDiff & { revision?: string };
 
@@ -52,6 +53,14 @@ export function GitDialog({ open, project, onOpenChange, onBeforeMutation }: {
   const [diffFullscreen, setDiffFullscreen] = useState(false);
   const [diffFontSize, setDiffFontSize] = useState(10);
   const diffSectionRef = useRef<HTMLElement>(null);
+  const diffPdfTrigger = useRef<HTMLButtonElement>(null);
+  const historyTabRef = useRef<HTMLButtonElement>(null);
+  const [diffPdf, setDiffPdf] = useState<"open" | "closing" | null>(null);
+  const [diffTags, setDiffTags] = useState<GitTagVersion[] | null>(null);
+  const [diffTagsError, setDiffTagsError] = useState("");
+  const [diffTagsRevision, setDiffTagsRevision] = useState(0);
+  const refreshDiffTags = () => setDiffTagsRevision((revision) => revision + 1);
+  const canCompareTags = diffTags !== null && hasComparableGitTags(diffTags);
 
   const load = async (resetSections = false, signal?: AbortSignal) => {
     const result = await api<{ status: ProjectGitStatus }>(`/api/projects/${project.id}/git`, { signal });
@@ -75,6 +84,7 @@ export function GitDialog({ open, project, onOpenChange, onBeforeMutation }: {
     const controller = new AbortController();
     setStatus(null); setCommits(null); setHistoryError("");
     setError(""); setNotice(""); setDiff(null); setTab("project");
+    setDiffPdf(null);
     setDiffFullscreen(false);
     setRepositoryName(suggestedRepositoryName(project.name));
     setIsPrivate(true);
@@ -103,6 +113,26 @@ export function GitDialog({ open, project, onOpenChange, onBeforeMutation }: {
       });
     return () => controller.abort();
   }, [open, project.id, tab, canLoadHistory, commits, historyRetry, t]);
+
+  const gitInitialized = Boolean(status?.initialized);
+  useEffect(() => {
+    if (!open || tab !== "history" || !gitInitialized) {
+      setDiffTags(null);
+      setDiffTagsError("");
+      return;
+    }
+    const controller = new AbortController();
+    setDiffTagsError("");
+    void api<{ tags: GitTagVersion[] }>(`/api/projects/${project.id}/git/tags`, { signal: controller.signal })
+      .then(({ tags }) => { if (!controller.signal.aborted) setDiffTags(tags ?? []); })
+      .catch((reason: unknown) => {
+        if (!controller.signal.aborted) {
+          setDiffTags(null);
+          setDiffTagsError(reason instanceof Error ? reason.message : t("errors.generic"));
+        }
+      });
+    return () => controller.abort();
+  }, [open, project.id, tab, gitInitialized, diffTagsRevision, t]);
 
   useEffect(() => {
     const onFullscreenChange = () => setDiffFullscreen(document.fullscreenElement === diffSectionRef.current);
@@ -250,7 +280,7 @@ export function GitDialog({ open, project, onOpenChange, onBeforeMutation }: {
       {notice && <p className="git-message success" role="status"><GitBranch size={14} />{notice}</p>}
       {status && <>
         <div className="share-scope-tabs" role="tablist" aria-label={t("git.title")}>
-          {(["project", "history"] as const).map((item) => <button key={item} type="button" role="tab" aria-selected={tab === item} disabled={Boolean(busy)} onClick={() => { setTab(item); setDiff(null); setDiffFullscreen(false); if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined); }}>{t(item === "project" ? "git.projectTab" : "git.history")}</button>)}
+          {(["project", "history"] as const).map((item) => <button key={item} ref={item === "history" ? historyTabRef : undefined} type="button" role="tab" aria-selected={tab === item} disabled={Boolean(busy)} onClick={() => { setTab(item); setDiff(null); setDiffFullscreen(false); if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined); }}>{t(item === "project" ? "git.projectTab" : "git.history")}</button>)}
         </div>
         {tab === "project" && <>
         <section className="git-section git-local-section">
@@ -334,7 +364,16 @@ export function GitDialog({ open, project, onOpenChange, onBeforeMutation }: {
         </section>}
 
         {tab === "history" && <section className="git-section">
-          <div className="git-section-heading"><GitBranch size={16} /><div><strong>{t("git.history")}</strong><small>{t("git.historyHint")}</small></div></div>
+          <div className="git-history-header">
+            <div className="git-section-heading"><GitBranch size={16} /><div><strong>{t("git.history")}</strong><small>{t("git.historyHint")}</small></div></div>
+            <button ref={diffPdfTrigger} type="button" className="history-snapshot-diff-action" disabled={Boolean(busy) || !canCompareTags}
+              title={(!gitInitialized || diffTags !== null) && !canCompareTags ? t("git.diffPdf.notEnoughTags") : undefined}
+              onClick={() => { setDiffPdf("open"); refreshDiffTags(); }}><FileDiff size={14} aria-hidden />{t("history.snapshotDiff.title")}</button>
+          </div>
+          {diffTagsError && !diffPdf && <div className="git-history-error">
+            <p className="git-message error" role="alert">{diffTagsError}</p>
+            <button type="button" onClick={refreshDiffTags}>{t("common.retry")}</button>
+          </div>}
           {!canLoadHistory || commits?.length === 0 ? <p className="muted git-history-empty">{t("git.noCommits")}</p>
             : historyError ? <div className="git-history-error">
               <p className="git-message error" role="alert">{historyError}</p>
@@ -350,7 +389,15 @@ export function GitDialog({ open, project, onOpenChange, onBeforeMutation }: {
         </section>}
       </>}
     </div>
-  </Modal><Modal open={Boolean(checkoutTarget)} title={checkoutTarget === "branch" ? t("git.returnTitle") : t("git.checkoutTitle")}
+  </Modal>{open && diffPdf && <GitTagDiffDialog open={diffPdf === "open"} projectId={project.id}
+    tags={diffTags} listError={diffTagsError} onRetry={refreshDiffTags} onClose={() => setDiffPdf("closing")}
+    onCloseAutoFocus={(event) => {
+      event.preventDefault();
+      setDiffPdf(null);
+      const trigger = diffPdfTrigger.current;
+      (trigger && !trigger.disabled ? trigger : historyTabRef.current)?.focus({ preventScroll: true });
+    }} />}
+  <Modal open={Boolean(checkoutTarget)} title={checkoutTarget === "branch" ? t("git.returnTitle") : t("git.checkoutTitle")}
     description={checkoutTarget === "branch" ? t("git.returnDescription", { branch: status?.defaultBranch ?? "" }) : t("git.checkoutDescription", { revision: checkoutTarget?.shortSha ?? "", message: checkoutTarget?.message ?? "" })}
     onOpenChange={(next) => { if (!next) setCheckoutTarget(null); }} footer={<><button onClick={() => setCheckoutTarget(null)}>{t("common.cancel")}</button><button className={forceCheckout ? "danger" : "primary"} onClick={checkout}>{t("git.checkout")}</button></>}>
     <label className="git-force-checkout"><input type="checkbox" checked={forceCheckout} onChange={(event) => setForceCheckout(event.target.checked)} /><span><strong>{t("git.forceCheckout")}</strong><small>{t("git.forceCheckoutDescription")}</small></span></label>

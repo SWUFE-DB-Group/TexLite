@@ -1494,6 +1494,7 @@
     "lineHeightRelaxed": "寬鬆"
   },
   "git": {
+    "diffPdf": {"description":"使用 <tool>latexdiff</tool> 比對兩個 Git 標籤。","infoLabel":"比對來源","info":"依標籤對應的提交時間判斷新舊，並使用專案目前的 LaTeX 引擎。相同路徑的圖片以較新版本為準，缺少時嘗試從較舊版本補齊。不讀取目前工作區的檔案。","tagA":"標籤 A","tagB":"標籤 B","chooseTag":"選擇 Git 標籤","notEnoughTags":"請先為兩個不同的提交加上標籤。"},
     "title": "Git 備份",
     "description": "查看本機 Git 提交紀錄，或備份到 GitHub。僅限專案擁有者操作。",
     "ownerOnly": "只有專案擁有者可以使用 Git 備份。",
