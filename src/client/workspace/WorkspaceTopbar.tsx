@@ -43,6 +43,7 @@ export interface WorkspaceTopbarProps {
   onToggleSettings: () => void;
   settingsOpen: boolean;
   compileBusy: boolean;
+  showCompileShortcut: boolean;
   sharedCompiling: boolean;
   localCompiling: boolean;
   cancelling: boolean;
@@ -58,7 +59,7 @@ export function WorkspaceTopbar({
   changeWorkspaceLayout, onBack, onShare, showCitationLibrary, citationLibraryOpen,
   onCitationLibrary, onHistory, onGit, canManageGit, formatting, readOnly, collaborationSynced,
   onToggleComments, commentsOpen, unresolvedCommentCount, onToggleSettings,
-  settingsOpen, compileBusy, sharedCompiling, localCompiling, cancelling, onCompile, onCancelCompile, changingCompileEngine = false, onCompileEngineChange, agentTerminal
+  settingsOpen, compileBusy, showCompileShortcut, sharedCompiling, localCompiling, cancelling, onCompile, onCancelCompile, changingCompileEngine = false, onCompileEngineChange, agentTerminal
 }: WorkspaceTopbarProps) {
   const { t } = useTranslation();
   const { showExecutionReminder } = useTerminalPreferences();
@@ -108,7 +109,7 @@ export function WorkspaceTopbar({
       </button>
       <button className={settingsOpen ? "active" : ""} aria-label={t("common.settings")} title={t("common.settings")} onClick={onToggleSettings}><Settings size={15} /><span className="workspace-action-label workspace-action-label-persistent">{t("common.settings")}</span></button>
       <span className="topbar-divider" aria-hidden="true" />
-      <WorkspaceCompileControl workspacePrimary engine={project.engine} engines={site.allowedEngines ?? LATEX_ENGINES}
+      <WorkspaceCompileControl workspacePrimary engine={project.engine} engines={site.allowedEngines ?? LATEX_ENGINES} showShortcut={showCompileShortcut}
         changingEngine={changingCompileEngine} onEngineChange={project.permission === "owner" ? onCompileEngineChange : undefined}
         busy={compileBusy} compiling={sharedCompiling || localCompiling} cancelling={cancelling} disabled={formatting || readOnly || !collaborationSynced}
         onCompile={onCompile} onCancelCompile={onCancelCompile} />

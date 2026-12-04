@@ -5,7 +5,7 @@ import { LATEX_ENGINE_LABELS, isLatexEngine, type LatexEngine } from "../../shar
 import { formatShortcutKey } from "../shortcuts";
 
 export function WorkspaceCompileControl({ engine, engines, changingEngine, onEngineChange, busy, compiling, cancelling,
-  disabled, onCompile, onCancelCompile }: {
+  disabled, showShortcut, onCompile, onCancelCompile }: {
   workspacePrimary?: boolean;
   engine: LatexEngine;
   engines: readonly LatexEngine[];
@@ -15,6 +15,7 @@ export function WorkspaceCompileControl({ engine, engines, changingEngine, onEng
   compiling: boolean;
   cancelling: boolean;
   disabled: boolean;
+  showShortcut: boolean;
   onCompile: () => void;
   onCancelCompile: () => void;
 }) {
@@ -27,7 +28,7 @@ export function WorkspaceCompileControl({ engine, engines, changingEngine, onEng
   return <div className="compile-split" role="group" aria-label={t("editor.compileShort")}>
     <button type="button" className={`compile compile-primary${compiling ? " cancel-compile" : ""}`}
       title={compiling ? cancelLabel : compileLabel} aria-label={compiling ? cancelLabel : compileLabel}
-      data-shortcut={compiling ? undefined : formatShortcutKey("S")}
+      data-shortcut={!compiling && showShortcut ? formatShortcutKey("S") : undefined}
       disabled={disabled || (compiling ? cancelling : busy || changingEngine || !engineAvailable)}
       onClick={compiling ? onCancelCompile : onCompile}>
       {cancelling || (!compiling && (busy || changingEngine)) ? <LoaderCircle className="spin" size={15} aria-hidden />

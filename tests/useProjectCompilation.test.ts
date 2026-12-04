@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../src/client/api";
 import type { Project } from "../src/client/types";
 import { useProjectCompilation, type LatestCompileResponse } from "../src/client/workspace/useProjectCompilation";
+import { workspaceSaveShortcutMode } from "../src/client/workspace/workspaceSaveShortcut";
 
 vi.mock("../src/client/api", async (original) => ({ ...await original<typeof import("../src/client/api")>(), api: vi.fn() }));
 vi.mock("react-i18next", async (importOriginal) => {
@@ -87,7 +88,8 @@ beforeEach(() => {
   };
   options = {
     projectId: "paper", project, mainFile: "main.tex", collaborationSynced: true, pdfVisible: true,
-    sharedState: null, onSharedState: vi.fn(), save: vi.fn(async () => true), loadOutline: vi.fn(async () => {}),
+    sharedState: null, onSharedState: vi.fn(), save: vi.fn(async () => true), saveOnly: vi.fn(async () => true),
+    saveShortcutMode: "compile", loadOutline: vi.fn(async () => {}),
     onPreviewTab: vi.fn(), onError: vi.fn(), onCompileStart: vi.fn(), onCompileSuccess: vi.fn(), onPdfChanged: vi.fn()
   };
   container = document.createElement("div"); document.body.append(container); root = createRoot(container);
@@ -754,6 +756,56 @@ describe("compilation selection and request lifetimes", () => {
     expect(requests("/compile")).toHaveLength(1);
     await act(async () => post.resolve(result()));
     expect(current.compileOutcome).toBe("succeeded");
+  });
+
+  it.each([".gitignore", "README.md", "notes.txt", "data.json", ".latexmkrc"])("saves %s without formatting, compiling, or replacing the preview", async (file) => {
+    const resolveCompileMainFile = vi.fn(() => "main.tex");
+    await prepare();
+    await render({ saveShortcutMode: workspaceSaveShortcutMode(file, null, false), resolveCompileMainFile });
+    vi.mocked(options.onPreviewTab).mockClear();
+    const event = new KeyboardEvent("keydown", { key: "s", ctrlKey: true, bubbles: true, cancelable: true });
+    await act(async () => { container.dispatchEvent(event); });
+    expect(event.defaultPrevented).toBe(true);
+    expect(options.saveOnly).toHaveBeenCalledOnce();
+    expect(options.save).not.toHaveBeenCalled();
+    expect(resolveCompileMainFile).not.toHaveBeenCalled();
+    expect(options.onCompileStart).not.toHaveBeenCalled();
+    expect(options.onPreviewTab).not.toHaveBeenCalled();
+    expect(requests("/compile")).toHaveLength(0);
+    expect(current.pdfUrl).toBe("/pdf?run=old-run");
+
+    await startCompile(); await finishCompile();
+    expect(options.save).toHaveBeenCalledOnce();
+    expect(requests("/compile")).toHaveLength(1);
+  });
+
+  it.each(["sections/result.TEX", "refs.bib", "figure.tikz", "paper.sty", "custom/.latexmkrc"])("still compiles when saving %s", async (file) => {
+    await prepare();
+    await render({ saveShortcutMode: workspaceSaveShortcutMode(file, "custom/.latexmkrc", false) });
+    const event = new KeyboardEvent("keydown", { key: "s", metaKey: true, bubbles: true, cancelable: true });
+    await act(async () => { container.dispatchEvent(event); });
+    expect(options.saveOnly).not.toHaveBeenCalled();
+    expect(options.save).toHaveBeenCalledOnce();
+    expect(requests("/compile")).toHaveLength(1);
+    await act(async () => post.resolve(result()));
+  });
+
+  it("lets the draw.io editor handle saving instead of compiling the hidden TeX file", async () => {
+    await prepare();
+    await render({ saveShortcutMode: workspaceSaveShortcutMode("main.tex", null, true) });
+    const event = new KeyboardEvent("keydown", { key: "s", ctrlKey: true, bubbles: true, cancelable: true });
+    const diagramSave = vi.fn((event: KeyboardEvent) => { if (!event.defaultPrevented) event.preventDefault(); });
+    window.addEventListener("keydown", diagramSave, { once: true });
+    try {
+      await act(async () => { container.dispatchEvent(event); });
+      expect(diagramSave).toHaveBeenCalledOnce();
+      expect(event.defaultPrevented).toBe(true);
+      expect(options.saveOnly).not.toHaveBeenCalled();
+      expect(options.save).not.toHaveBeenCalled();
+      expect(requests("/compile")).toHaveLength(0);
+    } finally {
+      window.removeEventListener("keydown", diagramSave);
+    }
   });
 });
 

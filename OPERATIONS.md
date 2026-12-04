@@ -525,6 +525,11 @@ Valid base paths start with `/`, contain URL-safe path segments, and have no
 query, fragment, `.` or `..` segment. A trailing slash in configuration is
 accepted and normalized. Restart TexLite after changing this setting.
 
+In the editor, Ctrl+S or Cmd+S saves and compiles from LaTeX or bibliography
+files and the enabled project `latexmkrc`. Other files are saved without
+starting a build. Use **Compile** explicitly after editing a data file that
+your document reads through a custom command.
+
 Before every compile TexLite passes `-norc` to `latexmk`. A `.latexmkrc` or
 `latexmkrc` found in a ZIP upload, Git checkout, or project file tree is ignored
 until the owner enables it in Project Settings. TexLite then passes that file

@@ -63,6 +63,7 @@ import { useWorkspaceCitationImport } from "../workspace/useWorkspaceCitationImp
 import type { QuickOpenCommand, QuickOpenMode } from "../QuickOpenDialog";
 import { formatShortcutKey } from "../shortcuts";
 import { listenForWorkspaceNavigation } from "../workspace/workspaceNavigationShortcuts";
+import { workspaceSaveShortcutMode } from "../workspace/workspaceSaveShortcut";
 import { captureFormattingSelection, matchesFormattingTarget, resolveFormattingSelection, resolveFormattingSelectionEdits, resumeFormatting, type FormattingTarget } from "../workspace/formattingTarget";
 import { setTheme, useTheme } from "../theme";
 import { DEFAULT_TEX_FMT_CONFIG } from "../../shared/texFmt";
@@ -1250,6 +1251,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
     const timer = window.setTimeout(() => setTargetMention((current) => current?.id === targetMention.id ? null : current), 3_000);
     return () => window.clearTimeout(timer);
   }, [activeFile, comments, sidePanel, targetMention]);
+  const saveShortcutMode = workspaceSaveShortcutMode(activeFile, site.allowProjectLatexmkrc === false ? null : project?.latexmkrc, Boolean(drawioPath));
   const {
     pdfUrl, pdfIdentity, pdfCompiledAt, pdfEngine, pdfSizeBytes, pdfLoadingMode, pdfLoading, compileLog, compileDiagnostics, compileOutcome,
     artifacts, artifactPreview, artifactLoading, editorNotice, localCompiling, cancelling, cleaning,
@@ -1267,6 +1269,8 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
     sharedState: compileState,
     onSharedState: setCompileState,
     save: saveForCompile,
+    saveOnly: save,
+    saveShortcutMode,
     loadOutline: (signal, mainFile) => loadProjectOutline({ signal }, mainFile),
     onPreviewTab: selectPreviewTab,
     onError: setError,
@@ -1590,7 +1594,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
       id: "compile",
       label: t("editor.compileTooltip"),
       keywords: `compile build pdf ${project.engine} 编译`,
-      shortcut: formatShortcutKey("S"),
+      shortcut: saveShortcutMode === "compile" ? formatShortcutKey("S") : undefined,
       icon: <Play size={14} />,
       onSelect: () => void compile()
     });
@@ -1727,7 +1731,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
       }}
       commentsOpen={sidePanel === "comments"} unresolvedCommentCount={projectCommentSummary?.unresolvedCount ?? project.unresolvedCommentCount ?? 0}
       onToggleSettings={() => setSidePanel(sidePanel === "settings" ? null : "settings")}
-      settingsOpen={sidePanel === "settings"} compileBusy={compileBusy} sharedCompiling={sharedCompiling}
+      settingsOpen={sidePanel === "settings"} compileBusy={compileBusy} sharedCompiling={sharedCompiling} showCompileShortcut={saveShortcutMode === "compile"}
       localCompiling={localCompiling} cancelling={cancelling} onCompile={() => void compile()} onCancelCompile={() => void cancelCompile()}
       changingCompileEngine={changingCompileEngineFor === projectId} onCompileEngineChange={(engine) => void changeCompileEngine(engine)}
     />

@@ -6,6 +6,7 @@ import { errorMessage } from "../errors";
 import type { Project } from "../types";
 import { CompilationResults, type CompilationRunIdentity, type CompileResponse, type LatestCompileResponse } from "./compilationResults";
 import type { CompileArtifact } from "./types";
+import type { WorkspaceSaveShortcutMode } from "./workspaceSaveShortcut";
 
 export type { LatestCompileResponse } from "./compilationResults";
 type PreviewTab = "pdf" | "log" | "warnings" | "errors" | "artifacts";
@@ -25,6 +26,8 @@ interface UseProjectCompilationOptions {
   sharedState: SharedCompileState | null;
   onSharedState: Dispatch<SetStateAction<SharedCompileState | null>>;
   save: () => Promise<boolean>;
+  saveOnly: () => Promise<boolean>;
+  saveShortcutMode: WorkspaceSaveShortcutMode;
   loadOutline: (signal: AbortSignal, mainFile: string) => Promise<void>;
   onPreviewTab: (tab: PreviewTab) => void;
   onError: (message: string) => void;
@@ -454,11 +457,17 @@ export function useProjectCompilation(options: UseProjectCompilationOptions) {
 
   useEffect(() => {
     const shortcut = (event: KeyboardEvent) => {
-      if (!(event.ctrlKey || event.metaKey) || event.key.toLocaleLowerCase() !== "s") return;
+      if (event.defaultPrevented || event.altKey || event.shiftKey || event.isComposing
+        || !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "s") return;
+      if (isFormTarget(event.target)) { event.preventDefault(); return; }
+      const { saveShortcutMode, saveOnly } = callbacks.current;
+      // The diagram has its own save lifecycle (including inside the iframe).
+      if (saveShortcutMode === "delegate") return;
       event.preventDefault();
-      if (isFormTarget(event.target)) return;
       event.stopPropagation();
-      if (!event.repeat) compileAction.current();
+      if (event.repeat) return;
+      if (saveShortcutMode === "save") void saveOnly();
+      else compileAction.current();
     };
     window.addEventListener("keydown", shortcut, true);
     return () => window.removeEventListener("keydown", shortcut, true);

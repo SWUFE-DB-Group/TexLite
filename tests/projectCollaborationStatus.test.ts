@@ -118,7 +118,7 @@ describe("workspace collaboration connection status", () => {
       current = useProjectCollaboration(collaboration.client, project?.mainFile ?? "", project?.permission ?? "read", project?.id === "paper");
       compilation = useProjectCompilation({ projectId: "paper", project, mainFile: project?.mainFile ?? "", initialLatest,
         collaborationSynced: current.synced, pdfVisible: true, sharedState: null, onSharedState: vi.fn(),
-        save: async () => true, loadOutline: async () => {}, onPreviewTab: vi.fn(), onError: vi.fn(),
+        save: async () => true, saveOnly: async () => true, saveShortcutMode: "compile", loadOutline: async () => {}, onPreviewTab: vi.fn(), onError: vi.fn(),
         onCompileStart: vi.fn(), onCompileSuccess: vi.fn(), onPdfChanged: vi.fn() });
       return null;
     }

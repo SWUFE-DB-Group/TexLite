@@ -31,7 +31,7 @@ const topbarProps: WorkspaceTopbarProps = {
   onBack: noop, onShare: noop, showCitationLibrary: false, citationLibraryOpen: false, onCitationLibrary: noop,
   onHistory: noop, onGit: noop, canManageGit: true, formatting: false, readOnly: false, collaborationSynced: true,
   onToggleComments: noop, commentsOpen: false, unresolvedCommentCount: 0, onToggleSettings: noop, settingsOpen: false,
-  compileBusy: false, sharedCompiling: false, localCompiling: false, cancelling: false, onCompile: noop, onCancelCompile: noop
+  compileBusy: false, showCompileShortcut: true, sharedCompiling: false, localCompiling: false, cancelling: false, onCompile: noop, onCancelCompile: noop
 };
 let host: HTMLDivElement;
 let root: Root;
@@ -187,8 +187,8 @@ it("keeps compile and engine selection separate and respects project ownership",
   const onCompile = vi.fn();
   const onCompileEngineChange = vi.fn();
   const allowedEngines: Project["engine"][] = ["pdflatex", "lualatex"];
-  const render = (permission: Project["permission"]) => act(async () => root.render(createElement(WorkspaceTopbar, {
-    ...topbarProps, site: { ...site, allowedEngines }, project: { ...project, permission }, onCompile, onCompileEngineChange
+  const render = (permission: Project["permission"], showCompileShortcut = true) => act(async () => root.render(createElement(WorkspaceTopbar, {
+    ...topbarProps, site: { ...site, allowedEngines }, project: { ...project, permission }, showCompileShortcut, onCompile, onCompileEngineChange
   })));
   const open = () => act(async () => {
     const trigger = host.querySelector<HTMLButtonElement>(".compile-options-trigger")!;
@@ -197,12 +197,15 @@ it("keeps compile and engine selection separate and respects project ownership",
   });
   const choices = () => [...document.querySelectorAll<HTMLElement>('.compile-options-menu [role="menuitemradio"]')];
   await render("owner");
+  expect(host.querySelector(".compile-primary")?.hasAttribute("data-shortcut")).toBe(true);
   await open();
   expect(choices().map((choice) => choice.textContent)).toEqual(["pdfLaTeX", "LuaLaTeX"]);
   expect(choices()[0]?.getAttribute("aria-checked")).toBe("true");
   await act(async () => choices()[1]!.click());
   expect(onCompileEngineChange).toHaveBeenCalledExactlyOnceWith("lualatex");
   expect(onCompile).not.toHaveBeenCalled();
+  await render("owner", false);
+  expect(host.querySelector(".compile-primary")?.hasAttribute("data-shortcut")).toBe(false);
   await act(async () => host.querySelector<HTMLButtonElement>(".compile-primary")!.click());
   expect(onCompile).toHaveBeenCalledOnce();
   await render("edit");
