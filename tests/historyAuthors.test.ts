@@ -44,7 +44,7 @@ afterEach(async () => {
 });
 
 describe("history author identities", () => {
-  it.each(["read", "edit", "owner"] as const)("groups snapshot actions without an empty operation row (%s)", async (permission) => {
+  it.each(["read", "edit", "owner"] as const)("groups snapshot actions for writers and keeps deletion owner-only (%s)", async (permission) => {
     vi.mocked(api)
       .mockResolvedValueOnce({ versions: [version], stats: null, nextCursor: null })
       .mockResolvedValueOnce({ version, settings: { mainFile: "main.tex", engine: "pdflatex", latexmkrc: null }, files: [{ path: "main.tex", size: 3 }] })
@@ -56,13 +56,14 @@ describe("history author identities", () => {
     const restore = host.querySelector<HTMLButtonElement>(".history-restore-project");
     const actions = host.querySelector(".history-snapshot-actions");
     expect(Boolean(host.querySelector(".history-delete-action"))).toBe(permission === "owner");
-    expect(Boolean(actions)).toBe(permission === "owner");
+    expect(Boolean(actions)).toBe(permission !== "read");
     expect(Boolean(restore)).toBe(permission !== "read");
     if (!restore) return;
     expect(host.querySelectorAll(".history-restore-project")).toHaveLength(1);
     expect(restore.disabled).toBe(false);
-    expect(restore.closest(permission === "owner" ? ".history-snapshot-actions" : ".history-detail-header")).not.toBeNull();
-    if (actions) expect(actions.firstElementChild?.className).toBe("history-delete-action");
+    expect(restore.closest(".history-snapshot-primary-actions")?.parentElement).toBe(actions);
+    expect(actions?.querySelectorAll("button")).toHaveLength(permission === "owner" ? 2 : 1);
+    if (permission === "owner") expect(actions?.firstElementChild?.className).toBe("history-delete-action");
     const requests = vi.mocked(api).mock.calls.length;
     await act(async () => restore.click());
     expect(host.querySelector('[role="alertdialog"]')?.textContent).toContain(i18n.t("history.restoreProjectTitle"));

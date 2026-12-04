@@ -212,7 +212,7 @@ describe("coding agent management presentation", () => {
     const empty = container.querySelector(".agent-task-empty");
     expect(empty?.querySelector("p")?.textContent).toBe("啟動或繼續此任務。");
     expect(Boolean(empty?.querySelector("small"))).toBe(exitCode !== null && exitCode !== 0);
-    if (exitCode === 7) expect(empty?.querySelector("small")?.textContent).toContain("退出碼");
+    if (exitCode === 7) expect(empty?.querySelector("small")?.textContent).toBe(i18n.t("agents.exitCode", { lng: language, code: exitCode }));
     const launchLabel = task.canResume ? "繼續任務" : "啟動";
     const launchButtons = [...container.querySelectorAll<HTMLButtonElement>(".agent-task-toolbar button")]
       .filter((button) => button.textContent === "啟動" || button.textContent === "繼續任務" || button.textContent?.includes("新一輪"));
@@ -311,7 +311,7 @@ describe("coding agent management presentation", () => {
     await act(async () => root.render(createElement(Fragment, null,
       createElement(AgentManagement, { user, onBack() {} }), createElement(GlobalTooltip))));
     await act(async () => vi.advanceTimersByTime(150));
-    expect(container.querySelector('th[aria-sort="descending"]')?.textContent).toBe("最近變更");
+    expect(container.querySelector('th[aria-sort="descending"]')?.textContent).toBe(agentUiMessages[language].updated);
     const cells = container.querySelectorAll("tbody tr td");
     expect(cells[1].textContent).toBe(task.title);
     expect(cells[1].querySelector("time, small")).toBeNull();
@@ -330,7 +330,7 @@ describe("coding agent management presentation", () => {
     expect(time?.getAttribute("data-tooltip")).toBe("建立時間：" + formatDateTime(task.createdAt, "zh-Hant"));
     expect(time?.hasAttribute("title")).toBe(false);
     expect(time?.tabIndex).toBe(0);
-    expect(cells[6].getAttribute("data-label")).toBe("最近變更");
+    expect(cells[6].getAttribute("data-label")).toBe(agentUiMessages[language].updated);
     expect(cells[2].getAttribute("data-label")).toBe(agentUiMessages[language].project);
     expect(cells[7].querySelectorAll("button")).toHaveLength(2);
     expect(time?.textContent).toBe(formatDateTime(task.updatedAt, "zh-Hant", { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }));

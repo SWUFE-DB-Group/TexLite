@@ -112,11 +112,11 @@ describe("comment reading and actions", () => {
   it("updates relative dates and translated labels when the language changes", async () => {
     props.comment = { ...comment, orphaned: true, editedAt: "2026-10-16T12:00:00Z" };
     await render();
-    expect(host.querySelector(".comment-location")?.textContent).toBe("Source deleted");
+    expect(host.querySelector(".comment-location")?.textContent).toBe("Original passage not found");
     expect(host.querySelector(".comment-times small")?.textContent).toBe("edited");
     await act(async () => { await i18n.changeLanguage("zh"); });
     expect(host.querySelector(".comment-times time")?.textContent).toBe("5 天前");
-    expect(host.querySelector(".comment-location")?.textContent).toBe("源码已删除");
+    expect(host.querySelector(".comment-location")?.textContent).toBe("找不到批注对应的原文");
     expect(host.querySelector(".comment-times small")?.textContent).toBe("已编辑");
   });
 
