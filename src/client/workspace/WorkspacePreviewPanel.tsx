@@ -12,6 +12,7 @@ import { PdfDocumentIcon } from "../PdfDocumentIcon";
 import { WorkspacePreviewHeader } from "./WorkspacePreviewHeader";
 import { loadPdfPreview } from "../workspacePreload";
 import type { CompileCleanMode } from "./useProjectCompilation";
+import type { SubmissionPackagePreview } from "../../shared/submissionPackage";
 import type { CompileArtifact, DiagnosticTab, PreviewSurface, PreviewTab, WorkspaceLayout } from "./types";
 import { CompileArtifacts, CompileCleanup, CompileDiagnosticOutput, CompileOutput } from "./CompileOutput";
 import type { MarkdownPreviewHandle } from "./MarkdownPreview";
@@ -57,6 +58,7 @@ export interface WorkspacePreviewPanelProps {
   compileLog: string;
   compileDiagnostics: CompileDiagnostics | null;
   artifacts: CompileArtifact[];
+  submission?: SubmissionPackagePreview | null;
   artifactPreview: { path: string; content: string } | null;
   artifactLoading: boolean;
   cleaning: boolean;
@@ -85,7 +87,7 @@ export function WorkspacePreviewPanel({
   commentsOpen = false, onCommentsHost, mobileSync = false,
   projectId, activeMainFile, previewTab, diagnosticTab, pdfUrl, pdfLoadingMode, pdfLoading, pdfCompiledAt, pdfEngine, pdfSizeBytes,
   pdfCompiledLabel, pdfTargetLabel, pdfDownloadUrl, pdfTarget, pdfViewport, showPdfOutline, activeFile, compileBusy, compileLog,
-  compileDiagnostics, artifacts, artifactPreview, artifactLoading, cleaning, readOnly,
+  compileDiagnostics, artifacts, submission, artifactPreview, artifactLoading, cleaning, readOnly,
   collaborationSynced, workspaceLayout, showSyncResize, selectPreviewTab, changeWorkspaceLayout,
   onSetPdfViewport, onResetPdfViewport, onPdfDisplayed, syncVisiblePdfToSource, syncCurrentSourceToPdf, syncPdfToSource, canSyncWithPdf, canSyncPdfToSource,
   files, jumpToSource, onSetCleanMode, viewArtifact, markdown = null
@@ -150,7 +152,7 @@ export function WorkspacePreviewPanel({
           {previewTab === "diagnostics" && diagnosticTab === "log" && <CompileOutput lines={compileLog ? compileLog.split("\n") : []} empty={compileBusy ? t("editor.compiling") : t("editor.noLog")} />}
           {previewTab === "diagnostics" && diagnosticTab === "warnings" && <CompileDiagnosticOutput tone="warning" diagnostics={warnings} files={files} empty={t("editor.noWarnings")} onJump={(path, line, column) => { if (workspaceLayout === "pdf-only") changeWorkspaceLayout("editor-pdf"); jumpToSource(path, line, column); }} />}
           {previewTab === "diagnostics" && diagnosticTab === "errors" && <CompileDiagnosticOutput tone="error" diagnostics={errors} files={files} empty={t("editor.noErrors")} onJump={(path, line, column) => { if (workspaceLayout === "pdf-only") changeWorkspaceLayout("editor-pdf"); jumpToSource(path, line, column); }} />}
-          {previewTab === "diagnostics" && diagnosticTab === "artifacts" && <CompileArtifacts projectId={projectId} mainFile={activeMainFile} artifacts={artifacts} preview={artifactPreview} loading={artifactLoading} onView={(artifact) => void viewArtifact(artifact)} />}
+          {previewTab === "diagnostics" && diagnosticTab === "artifacts" && <CompileArtifacts projectId={projectId} mainFile={activeMainFile} artifacts={artifacts} submission={submission} preview={artifactPreview} loading={artifactLoading} onView={(artifact) => void viewArtifact(artifact)} />}
           {previewTab === "diagnostics" && diagnosticTab === "fonts" && <PdfFontsPanel key={`${projectId}:${activeMainFile}:${pdfUrl}`} projectId={projectId} mainFile={activeMainFile} pdfUrl={pdfUrl} />}
           {previewTab === "diagnostics" && diagnosticTab === "clean" && <CompileCleanup mainFile={activeMainFile} disabled={readOnly || !collaborationSynced || compileBusy} cleaning={cleaning} onCleanCache={() => onSetCleanMode("cache")} onCleanArtifacts={() => onSetCleanMode("artifacts")} />}
         </div>

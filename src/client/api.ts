@@ -37,12 +37,16 @@ export async function api<T>(url: string, options: ApiRequestInit = {}): Promise
 }
 
 export async function apiPdf(url: string, options: ApiRequestInit = {}): Promise<{ blob: Blob; filename: string | null }> {
-  return apiWithDecoder(url, options, "application/pdf", async (response) => ({
-    blob: await response.blob(), filename: pdfResponseFilename(response.headers.get("Content-Disposition"))
+  return apiDownload(url, "application/pdf", options);
+}
+
+export async function apiDownload(url: string, mime: string, options: ApiRequestInit = {}): Promise<{ blob: Blob; filename: string | null }> {
+  return apiWithDecoder(url, options, mime, async (response) => ({
+    blob: await response.blob(), filename: downloadFilename(response.headers.get("Content-Disposition"))
   }));
 }
 
-function pdfResponseFilename(disposition: string | null): string | null {
+function downloadFilename(disposition: string | null): string | null {
   if (!disposition) return null;
   const encoded = /;\s*filename\*=UTF-8''([^;\s"]+)\s*$/i.exec(disposition)?.[1];
   if (encoded) {
@@ -168,6 +172,7 @@ export function localizedResponseError(body: unknown, status: number, fallbackKe
       MAIN_DOCUMENT_INVALID: "apiErrors.mainDocumentInvalid",
       COMMENT_CONTENT_CHANGED: "editor.commentContentChanged",
       COMPILE_SNAPSHOT_BUSY: "apiErrors.compileSnapshotBusy",
+      SUBMISSION_PACKAGE_UNAVAILABLE: "editor.submission.runChanged",
       COMPILE_CLEAN_BUSY: "editor.cleanBusy",
       CITATION_INVALID: "citationErrors.invalid",
       CITATION_TOO_LARGE: "citationErrors.tooLarge",

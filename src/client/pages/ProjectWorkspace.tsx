@@ -1254,7 +1254,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
   const saveShortcutMode = workspaceSaveShortcutMode(activeFile, site.allowProjectLatexmkrc === false ? null : project?.latexmkrc, Boolean(drawioPath));
   const {
     pdfUrl, pdfIdentity, pdfCompiledAt, pdfEngine, pdfSizeBytes, pdfLoadingMode, pdfLoading, compileLog, compileDiagnostics, compileOutcome,
-    artifacts, artifactPreview, artifactLoading, editorNotice, localCompiling, cancelling, cleaning,
+    artifacts, artifactPreview, artifactLoading, submission, editorNotice, localCompiling, cancelling, cleaning,
     compile, cancelCompile, cleanCompile, viewArtifact, pdfDisplayed
   } = useProjectCompilation({
     projectId,
@@ -1827,7 +1827,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
         pdfSizeBytes={pdfSizeBytes} pdfEngine={pdfEngine} pdfCompiledLabel={pdfCompiledLabel} pdfTargetLabel={pdfTargetLabel} pdfDownloadUrl={pdfDownloadUrl}
         pdfTarget={pdfTarget} pdfViewport={pdfViewport} showPdfOutline={editorPreferences.showPdfOutline} activeFile={activeFile}
         compileBusy={compileBusy} compileLog={compileLog} compileDiagnostics={compileDiagnostics}
-        artifacts={artifacts}
+        artifacts={artifacts} submission={submission}
         artifactPreview={artifactPreview} artifactLoading={artifactLoading} cleaning={cleaning}
         readOnly={readOnly} collaborationSynced={collaborationSynced} workspaceLayout={workspaceLayout} showSyncResize={!drawioPath && showEditor && showPreview}
         selectPreviewTab={choosePreviewSurface} markdown={markdownPreview}

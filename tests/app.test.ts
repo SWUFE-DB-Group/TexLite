@@ -23,6 +23,7 @@ import * as metricSummaries from "../src/server/metrics.js";
 import { projectIconColors } from "../src/shared/projectIcons.js";
 import * as snapshotDiff from "../src/server/snapshotDiff.js";
 import { useFakeTexTools } from "./texTools";
+import { ZipReader, Uint8ArrayReader, TextWriter } from "@zip.js/zip.js/lib/zip-core-custom.js";
 
 useFakeTexTools();
 
@@ -1948,6 +1949,67 @@ Copied source.
       expect((await app.inject({ method: "PATCH", url, headers: { cookie }, payload: { path: "main.tex", included: false } })).statusCode).toBe(500);
       expect(db.prepare("SELECT * FROM project_history_files WHERE project_id = ? AND path = 'main.tex'").get(projectId)).toBeUndefined();
     } finally { failedRecord.mockRestore(); }
+  });
+
+  it("exports a submission package from the selected successful build, with its .bbl opt-in", async () => {
+    const created = await app.inject({ method: "POST", url: "/api/projects", headers: { cookie }, payload: { name: "投稿论文" } });
+    const { id } = created.json().project;
+    const url = `/api/projects/${id}/compile`;
+    const source = sourceRoot(config, id);
+    const files = {
+      "main.tex": "\\documentclass{article}\n\\begin{document}Old manuscript\\end{document}\n% submission-package-fixture",
+      "chapters/appendix.txt": "Appendix used by the build", "figures/figure.pdf": "%PDF-figure", "figures/unused.png": "Unused figure",
+      "references/paper refs.bib": "Bibliography used by BibTeX", "references/local.bst": "Local bibliography style", "unused.bib": "Unused bibliography",
+      "README.md": "Private notes", ".gitignore": "Ignored", "other.tex": "\\documentclass{article}\n\\begin{document}Other manuscript\\end{document}\n% submission-package-alternate",
+      "chapters/alternate.txt": "Used only by the other main document", "build.aux": "Compiler rewrites it",
+      "main.bbl": "Unused source bibliography"
+    };
+    for (const [relative, content] of Object.entries(files)) {
+      const absolute = path.join(source, relative);
+      fs.mkdirSync(path.dirname(absolute), { recursive: true });
+      fs.writeFileSync(absolute, content);
+    }
+    const compiled = await app.inject({ method: "POST", url, headers: { cookie } });
+    expect(compiled.json().ok, compiled.json().log).toBe(true);
+    const runId = compiled.json().runId;
+    const included = ["chapters/appendix.txt", "figures/figure.pdf", "main.tex", "references/local.bst", "references/paper refs.bib"] as const;
+    const artifacts = await app.inject({ url: `${url}/artifacts`, headers: { cookie } });
+    expect(artifacts.json().submission).toEqual({ runId, sources: included, bblPaths: ["main.bbl"] });
+    const target = `${url}/submission?mainFile=main.tex&run=${runId}`;
+    expect((await app.inject({ url: target })).statusCode).toBe(401);
+    expect((await app.inject({ url: `${target}&includeBbl=invalid`, headers: { cookie } })).statusCode).toBe(400);
+    expect((await app.inject({ url: `${url}/submission?run=${randomUUID()}`, headers: { cookie } })).statusCode).toBe(409);
+
+    const edited = await app.inject({ method: "PUT", url: `/api/projects/${id}/file`, headers: { cookie },
+      payload: { path: "main.tex", content: files["main.tex"].replace("Old manuscript", "New manuscript") } });
+    expect(edited.statusCode).toBe(200);
+    const download = async (downloadUrl: string) => {
+      const response = await app.inject({ url: downloadUrl, headers: { cookie } });
+      expect(response.statusCode, response.statusCode === 200 ? "" : response.body).toBe(200);
+      expect(response.headers["content-type"]).toContain("application/zip");
+      expect(response.headers["content-disposition"]).toContain(`${encodeURIComponent("投稿论文")}-submission.zip`);
+      expect(response.headers["cache-control"]).toBe("private, no-store");
+      const zip = new ZipReader(new Uint8ArrayReader(response.rawPayload));
+      try {
+        const entries = await zip.getEntries();
+        return Object.fromEntries(await Promise.all(entries.map(async (entry) => [entry.filename, entry.directory ? "" : await entry.getData(new TextWriter())])));
+      } finally { await zip.close(); }
+    };
+    const expected = Object.fromEntries(included.map((file) => [file, files[file]]));
+    expect(await download(target)).toEqual(expected);
+    expect(await download(`${target}&includeBbl=1`)).toEqual({ ...expected, "main.bbl": "Generated bibliography from this run" });
+    const alternate = await app.inject({ method: "POST", url, headers: { cookie }, payload: { mainFile: "other.tex" } });
+    expect(alternate.json().ok, alternate.json().log).toBe(true);
+    const otherRun = alternate.json().runId;
+    expect((await app.inject({ url: `${url}/submission?mainFile=other.tex&run=${runId}`, headers: { cookie } })).statusCode).toBe(409);
+    expect(await download(`${url}/submission?mainFile=other.tex&run=${otherRun}&includeBbl=1`)).toEqual({
+      "other.tex": files["other.tex"], "chapters/alternate.txt": files["chapters/alternate.txt"]
+    });
+    expect(await download(target)).toEqual(expected);
+    const rebuilt = await app.inject({ method: "POST", url, headers: { cookie } });
+    expect(rebuilt.json()).toMatchObject({ ok: true });
+    expect(rebuilt.json().runId).not.toBe(runId);
+    expect((await app.inject({ url: target, headers: { cookie } })).statusCode).toBe(409);
   });
 
   it("generates a difference PDF only for two named snapshots and falls back for missing images, not sources", async () => {

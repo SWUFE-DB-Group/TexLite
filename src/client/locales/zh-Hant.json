@@ -951,6 +951,7 @@
     "uploadOverwriteDescription_other": "以下檔案已經存在：{{files}}。要覆蓋它們嗎？",
     "uploadOverwrite": "覆蓋檔案",
     "noArtifacts": "編譯後將在此顯示產出的檔案。",
+    "submission": { "title": "論文投稿檔案", "help": "只將目前主文件上次成功編譯時使用的專案檔案打包，並保留當時的版本。不包含編譯產物，但可選擇納入 .bbl。投稿前請確認 ZIP 內容。", "includeBbl": "包含 .bbl", "noBbl": "這次編譯未使用 .bbl 檔案。", "files": "將納入的檔案（{{count}}）", "prepare": "產生 ZIP", "download": "下載 ZIP", "preparing": "正在打包…", "ready": "ZIP 已產生，可以下載。", "unavailable": "請先成功編譯並產生相依性記錄，才能下載投稿檔案。", "runChanged": "這次編譯已無法匯出投稿檔案，請重新編譯後再下載。" },
     "selectArtifact": "選取文字檔即可預覽。",
     "viewArtifact": "檢視輸出檔案",
     "downloadArtifact": "下載輸出檔案",

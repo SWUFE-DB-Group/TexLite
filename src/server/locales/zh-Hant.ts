@@ -50,6 +50,7 @@ export const zhHantMessages: Record<ServerErrorCode, string> = {
   COMMENT_CONTENT_CHANGED: "這段文字已在其他工作階段中修改，請查看最新內容後再儲存。",
   COMPILE_ARTIFACT_NOT_FOUND: "找不到這個編譯輸出檔案。",
   COMPILE_ARTIFACTS_NOT_FOUND: "尚無編譯輸出檔案。",
+  SUBMISSION_PACKAGE_UNAVAILABLE: "這次編譯已無法匯出投稿檔案，請重新編譯後再下載。",
   COMPILE_CLEAN_BUSY: "主文件正在編譯，請等編譯完成後再試。",
   COMPILE_FORBIDDEN: "你沒有編譯此專案的權限。",
   LATEX_ENGINE_UNAVAILABLE: "此伺服器上的 {{engine}} 無法使用。請在 LaTeX 設定中切換引擎，或聯絡管理員啟用。",

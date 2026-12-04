@@ -545,6 +545,17 @@ not trusted.
 TexLite never runs `tlmgr` or installs TeX packages. Updating the host TeX
 distribution changes the environment used by subsequent compiles.
 
+In **Compile outputs → Artifacts → Submission package**, expand the file list to
+preview what will be included. Select **Generate ZIP**, then **Download ZIP**.
+The package contains the project files used by the selected main document's
+last successful build.
+It uses the build's retained source snapshot and the TeX and `latexmk` dependency
+records. It omits unused project files, external TeX packages, the compiled PDF,
+and build outputs; select **Include .bbl** if the venue requires the compiled
+bibliography. Changing this option clears the prepared ZIP. Recompile to
+include newer edits or to enable the feature for an older build. Review the ZIP
+against the venue's requirements before submitting.
+
 ## Development and verification
 
 Run the API/server watcher and Vite in separate terminals. Development uses a

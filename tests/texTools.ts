@@ -59,6 +59,22 @@ fs.writeFileSync(
   path.join(outputDirectory, stem + ".synctex.gz"),
   gzipSync("SyncTeX Version:1\\nInput:1:" + path.resolve(mainFile) + "\\n")
 );
+if (source.includes("% submission-package-alternate")) {
+  fs.writeFileSync(path.join(outputDirectory, stem + ".fls"), ["PWD " + process.cwd(), "INPUT " + mainFile, "INPUT ./chapters/alternate.txt"].join("\\n"));
+  fs.writeFileSync(path.join(outputDirectory, stem + ".fdb_latexmk"), '# Fdb version 4\\n["pdflatex"] 1 "other.tex" "other.pdf" "other" 1 0\\n');
+} else if (source.includes("% submission-package-fixture")) {
+  const bbl = path.join(outputDirectory, stem + ".bbl");
+  fs.writeFileSync(bbl, "Generated bibliography from this run");
+  fs.writeFileSync(path.join(outputDirectory, stem + ".fls"), [
+    "PWD " + process.cwd(), "INPUT " + mainFile, "INPUT ./chapters/appendix.txt", "INPUT ./figures/figure.pdf",
+    "INPUT " + bbl, "INPUT " + path.resolve("../outside.tex"), "INPUT ./build.aux", "OUTPUT ./build.aux"
+  ].join("\\n"));
+  fs.writeFileSync(path.join(outputDirectory, stem + ".fdb_latexmk"), [
+    "# Fdb version 4", '["bibtex main"] 1 "main.aux" "main.bbl" "main" 1 0',
+    '  "./references/paper refs.bib" 1 100 0123456789abcdef0123456789abcdef ""',
+    '  "./references/local.bst" 1 10 0123456789abcdef0123456789abcdef ""', "  (generated)", '  "' + bbl + '"'
+  ].join("\\n"));
+}
 console.log("Fake latexmk completed.");
 `;
 

@@ -7,6 +7,7 @@ import type { Project } from "../types";
 import { CompilationResults, type CompilationRunIdentity, type CompileResponse, type LatestCompileResponse } from "./compilationResults";
 import type { CompileArtifact } from "./types";
 import type { WorkspaceSaveShortcutMode } from "./workspaceSaveShortcut";
+import type { SubmissionPackagePreview } from "../../shared/submissionPackage";
 
 export type { LatestCompileResponse } from "./compilationResults";
 type PreviewTab = "pdf" | "log" | "warnings" | "errors" | "artifacts";
@@ -71,6 +72,7 @@ export function useProjectCompilation(options: UseProjectCompilationOptions) {
   const [initialLoad, setInitialLoad] = useState<ScopedRequest | null>(null);
   const [sharedLoad, setSharedLoad] = useState<ScopedRequest | null>(null);
   const [artifacts, setArtifacts] = useState<CompileArtifact[]>([]);
+  const [submission, setSubmission] = useState<SubmissionPackagePreview | null>(null);
   const [artifactPreview, setArtifactPreview] = useState<{ path: string; content: string } | null>(null);
   const [artifactLoading, setArtifactLoading] = useState(false);
   const [cleaningOwner, setCleaningOwner] = useState<CompilationResults | null>(null);
@@ -112,7 +114,7 @@ export function useProjectCompilation(options: UseProjectCompilationOptions) {
   const resetPanels = () => {
     pendingArtifacts.current = null;
     paintedPdf.current = null;
-    setArtifacts([]); setArtifactPreview(null); setArtifactLoading(false); setEditorNotice("");
+    setArtifacts([]); setSubmission(null); setArtifactPreview(null); setArtifactLoading(false); setEditorNotice("");
     callbacks.current.onPdfChanged();
   };
 
@@ -123,13 +125,13 @@ export function useProjectCompilation(options: UseProjectCompilationOptions) {
     const pdfUrl = scope.snapshot.pdf?.url;
     const valid = () => isCurrent(scope, request.controller.signal) && scope.snapshot.pdf?.url === pdfUrl;
     try {
-      const result = await api<{ artifacts: CompileArtifact[] }>(
+      const result = await api<{ artifacts: CompileArtifact[]; submission?: SubmissionPackagePreview | null }>(
         `/api/projects/${scope.selection.projectId}/compile/artifacts?mainFile=${encodeURIComponent(scope.selection.mainFile)}`,
         { signal: request.controller.signal }
       );
-      if (valid()) { setArtifacts(result.artifacts); setArtifactPreview(null); }
+      if (valid()) { setArtifacts(result.artifacts); setSubmission(result.submission ?? null); setArtifactPreview(null); }
     } catch (error) {
-      if (!isAbortError(error) && valid()) { setArtifacts([]); setArtifactPreview(null); }
+      if (!isAbortError(error) && valid()) { setArtifacts([]); setSubmission(null); setArtifactPreview(null); }
     } finally {
       if (artifactsRequest.current === request) artifactsRequest.current = null;
     }
@@ -481,6 +483,7 @@ export function useProjectCompilation(options: UseProjectCompilationOptions) {
     pdfLoading: Boolean((initialLoad?.owner === owner && !initialLoad.controller.signal.aborted) || (sharedLoad?.owner === owner && !sharedLoad.controller.signal.aborted)),
     compileLog: visible?.run?.log ?? "", compileDiagnostics: visible?.run?.diagnostics ?? null, compileOutcome: visible?.run?.outcome ?? null,
     artifacts: selectionVisible ? artifacts : [], artifactPreview: selectionVisible ? artifactPreview : null,
+    submission: submission?.runId === visible?.pdf?.identity.runId ? submission : null,
     artifactLoading: selectionVisible && artifactLoading, editorNotice: selectionVisible ? editorNotice : "",
     localCompiling, cancelling: cancellingTargets.has(key), cleaning,
     pdfDisplayed, compile, cancelCompile, cleanCompile, viewArtifact

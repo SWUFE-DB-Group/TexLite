@@ -11,6 +11,7 @@ import { listProjectFilesAsync, outputRoot, resolveSourcePath, safeRelativePath,
 import { parseCompileDiagnostics, type CompileDiagnostics } from "./compileDiagnostics.js";
 import { afterProcessStop, spawnOwnedCommand, stopProcessTree } from "./processTree.js";
 import { relocateSyncTeXInputs } from "./synctex.js";
+import { recordSubmissionInputs } from "./submissionPackage.js";
 
 const MAX_COMPILE_LOG_SIZE = 2_000_000;
 
@@ -918,6 +919,8 @@ export async function compileProject(
   });
   const artifactStartedAt = performance.now();
   const artifacts = materializeCompileArtifacts(cache, snapshot, basename);
+  await recordSubmissionInputs({ sourceDir: cache.sourceDir, outputDir: cache.outputDir, runRoot: snapshot.root,
+    mainFile, sourcePaths: snapshot.files.map((file) => file.path), latexmkrc });
   const artifactCopyMs = performance.now() - artifactStartedAt;
   return {
     ok: true, log: processResult.log, diagnostics, ...artifacts,

@@ -44,6 +44,9 @@ import {
 } from "../compileArtifacts.js";
 import { MAX_TEXT_PREVIEW_BYTES } from "../limits.js";
 import { apiError, contentDisposition, httpError, HttpError, pdfDownloadTimestamp } from "../http.js";
+import { writeSelectedArchive } from "../archive.js";
+import { hasSubmissionInputRecord, readSubmissionManifest, submissionArchiveEntries } from "../submissionPackage.js";
+import type { SubmissionPackagePreview } from "../../shared/submissionPackage.js";
 
 interface CompileRouteContext {
   config: Config;
@@ -193,14 +196,17 @@ export function registerCompileRoutes(app: FastifyInstance, context: CompileRout
     if (!mainFile) return apiError(reply, 400, "MAIN_DOCUMENT_INVALID");
     const published = publishedCompileArtifacts(config, id, mainFile);
     if (!query.path) {
-      if (!published) return { mainFile, runId: null, artifacts: [] };
+      if (!published) return { mainFile, runId: null, artifacts: [], submission: null };
       try {
-        return { mainFile, runId: published.runId, artifacts: listCompileArtifacts(published.output) };
+        const manifest = await readSubmissionManifest(published.source, mainFile);
+        const submission: SubmissionPackagePreview | null = manifest
+          ? { runId: published.runId, sources: manifest.sources, bblPaths: manifest.bbl.map(({ path }) => path) } : null;
+        return { mainFile, runId: published.runId, artifacts: listCompileArtifacts(published.output), submission };
       } catch (error) {
         // Cleanup can remove a retained run after the manifest has been read.
         // Treat that narrow race as an empty artifact list instead of leaking
         // an internal ENOENT/ENOTDIR as a 500 response.
-        if (isMissingFileError(error)) return { mainFile, runId: null, artifacts: [] };
+        if (isMissingFileError(error)) return { mainFile, runId: null, artifacts: [], submission: null };
         throw error;
       }
     }
@@ -248,6 +254,59 @@ export function registerCompileRoutes(app: FastifyInstance, context: CompileRout
     } catch (error) {
       if (isMissingFileError(error)) return apiError(reply, 404, "COMPILE_ARTIFACT_NOT_FOUND");
       throw error;
+    }
+  });
+
+  app.get("/api/projects/:id/compile/submission", async (request, reply) => {
+    const user = requireUser(request, reply, db);
+    if (!user) return;
+    const { id } = request.params as { id: string };
+    const project = accessibleProject(db, id, user);
+    if (!project) return apiError(reply, 404, "PROJECT_NOT_FOUND");
+    const query = request.query as { mainFile?: string; run?: string; includeBbl?: string };
+    if (typeof query.run !== "string" || !/^[a-f0-9-]{36}$/i.test(query.run)
+      || (query.includeBbl !== undefined && query.includeBbl !== "0" && query.includeBbl !== "1")) return apiError(reply, 400, "REQUEST_INVALID");
+    const mainFile = compileMainFile(config, id, project.main_file, query.mainFile);
+    if (!mainFile) return apiError(reply, 400, "MAIN_DOCUMENT_INVALID");
+    const published = publishedCompileArtifacts(config, id, mainFile);
+    if (!published || published.runId !== query.run || !syncRun.get(query.run, id, mainFile)) {
+      return apiError(reply, 409, "SUBMISSION_PACKAGE_UNAVAILABLE");
+    }
+    const controller = new AbortController();
+    const cancel = () => { if (!reply.raw.writableEnded) controller.abort(); };
+    reply.raw.once("close", cancel);
+    const temporaryDirectory = path.join(config.dataDir, "tmp");
+    const archive = path.join(temporaryDirectory, `submission-${randomUUID()}.zip`);
+    const cleanup = () => fs.promises.rm(archive, { force: true }).catch(() => undefined);
+    let streaming = false;
+    try {
+      const manifest = await readSubmissionManifest(published.source, mainFile);
+      if (!manifest) return apiError(reply, 409, "SUBMISSION_PACKAGE_UNAVAILABLE");
+      const entries = await submissionArchiveEntries(published.source, published.output, manifest, query.includeBbl === "1", controller.signal);
+      await fs.promises.mkdir(temporaryDirectory, { recursive: true, mode: 0o700 });
+      await writeSelectedArchive(archive, entries, controller.signal);
+      const size = (await fs.promises.stat(archive)).size;
+      controller.signal.throwIfAborted();
+      // Membership and the published run can change during a large export.
+      const current = accessibleProject(db, id, user);
+      if (!current) return apiError(reply, 404, "PROJECT_NOT_FOUND");
+      if (publishedCompileArtifacts(config, id, mainFile)?.runId !== query.run) return apiError(reply, 409, "SUBMISSION_PACKAGE_UNAVAILABLE");
+      const filename = `${current.name.replace(/[<>:"/\\|?*\p{Cc}]/gu, "_")}-submission.zip`;
+      reply.header("Cache-Control", "private, no-store").header("Content-Length", size)
+        .header("Content-Disposition", contentDisposition(filename, "attachment")).type("application/zip");
+      const stream = fs.createReadStream(archive);
+      const stopStream = () => stream.destroy();
+      reply.raw.once("close", stopStream);
+      stream.once("close", () => { reply.raw.removeListener("close", stopStream); void cleanup(); });
+      streaming = true;
+      return reply.send(stream);
+    } catch (error) {
+      if (controller.signal.aborted) return reply;
+      if (isMissingFileError(error)) return apiError(reply, 409, "SUBMISSION_PACKAGE_UNAVAILABLE");
+      throw error;
+    } finally {
+      reply.raw.removeListener("close", cancel);
+      if (!streaming) await cleanup();
     }
   });
 
@@ -631,7 +690,7 @@ export function registerCompileRoutes(app: FastifyInstance, context: CompileRout
             WHERE project_id = ? AND main_file = ? AND id <> ? AND status IN ('queued', 'running') LIMIT 1`).get(id, mainFile, runId);
           if (!activeRun && published && publishedRun?.status === "succeeded"
             && latestRun?.id === publishedRun.id && snapshot.revision === published.revision
-            && hasCompileCache(config, id, mainFile)) {
+            && hasCompileCache(config, id, mainFile) && hasSubmissionInputRecord(published.source)) {
             discardCompileSnapshot(snapshot);
             snapshot = null;
             db.prepare("DELETE FROM compile_runs WHERE id = ? AND status = 'queued'").run(runId);

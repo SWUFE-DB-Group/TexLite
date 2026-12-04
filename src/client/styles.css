@@ -1396,6 +1396,27 @@ button.pdf-outline-item:hover, .pdf-outline-close:hover { background: var(--ui-h
 .pdf-fonts-help li + li { margin-top: 7px; }
 .pdf-fonts-table-scroll:focus-visible, .pdf-fonts-refresh:focus-visible { outline: 2px solid var(--ui-accent, #176b44); outline-offset: 2px; }
 .preview-artifacts { overflow: hidden; background: var(--ui-surface, #f4f6f4); }
+.artifact-panel { display: flex; flex-direction: column; height: 100%; min-height: 0; container: artifact-panel / inline-size; }
+.artifact-submission { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; padding: 8px 10px; border-bottom: 1px solid var(--ui-border); background: var(--ui-subtle); font-size: var(--ui-control-font-size); }
+.artifact-submission-heading, .artifact-submission-actions, .artifact-submission-actions label, .artifact-submission-button { display: inline-flex; align-items: center; gap: 6px; }
+.artifact-submission-actions { flex-wrap: wrap; gap: 6px 10px; }
+.artifact-submission-actions input { margin: 0; accent-color: var(--ui-primary-bg); }
+.artifact-submission-button { min-height: var(--ui-control-height); padding: 4px 8px; border: 1px solid var(--ui-border); border-radius: 6px; background: var(--ui-surface); color: var(--ui-accent); text-decoration: none; }
+.artifact-submission-button:hover:not(:disabled) { background: var(--ui-hover); }
+.artifact-submission-download[href] { background: var(--ui-primary-bg); color: var(--ui-primary-fg); border-color: transparent; }
+.artifact-submission-download[href]:hover { background: var(--ui-primary-hover); }
+.artifact-submission-files { flex: 1 0 100%; min-width: 0; }
+.artifact-submission-files summary { display: inline-flex; align-items: center; gap: 4px; min-height: var(--ui-control-height); list-style: none; cursor: pointer; color: var(--ui-accent); }
+.artifact-submission-files summary::-webkit-details-marker { display: none; }
+.artifact-submission-files[open] summary > svg { transform: rotate(90deg); }
+.artifact-submission-files ul { max-height: 9rem; overflow: auto; margin: 2px 0 0; padding: 5px 8px; list-style: none; border: 1px solid var(--ui-border); border-radius: 6px; background: var(--ui-surface); }
+.artifact-submission-files li { padding: 2px 0; overflow-wrap: anywhere; }
+@container artifact-panel (max-width: 420px) {
+  .artifact-submission { padding: 6px 8px; }
+  .artifact-submission-files ul { max-height: 6rem; }
+}
+.artifact-submission p { flex-basis: 100%; margin: 0; overflow-wrap: anywhere; }
+.artifact-panel > :is(.artifact-browser, .compile-empty) { flex: 1; min-height: 0; }
 .artifact-browser { width: 100%; height: 100%; min-height: 0; display: grid; grid-template-columns: minmax(135px, 38%) minmax(0, 1fr); }
 .artifact-list { min-width: 0; overflow: auto; border-right: 1px solid var(--ui-border, #d9dedb); background: var(--ui-surface, #fff); }
 .artifact-row { min-width: 0; display: flex; align-items: stretch; border-bottom: 1px solid var(--ui-border, #edf0ee); }
@@ -1407,7 +1428,7 @@ button.pdf-outline-item:hover, .pdf-outline-close:hover { background: var(--ui-h
 .artifact-row small { color: var(--ui-muted, #89928c); font-size: 11px; }
 .artifact-row > a { width: 30px; flex: none; display: grid; place-items: center; color: var(--ui-info, #3c6fa3); }
 .artifact-row > a:hover { background: var(--ui-hover, #e5f1fb); color: var(--ui-info, #245a8b); }
-.preview-artifacts > .compile-empty { color: var(--ui-muted, #55635a); }
+.artifact-panel > .compile-empty { color: var(--ui-muted, #55635a); }
 .artifact-preview { min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--ui-console-bg, #1c2220); color: var(--ui-console-text, #dce3df); color-scheme: dark; }
 .artifact-preview > header { height: 36px; flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 10px; border-bottom: 1px solid var(--ui-console-border, #333e3a); background: var(--ui-console-header, #242c29); font-size: 11px; }
 .artifact-preview > header strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -8,6 +8,8 @@ import { appPath } from "../basePath";
 import { FileTypeIcon } from "../fileIcons";
 import { InfoPopover } from "../InfoPopover";
 import { LATEX_ENGINE_LABELS, isLatexEngine } from "../../shared/latexEngines";
+import { SubmissionPackage } from "./SubmissionPackage";
+import type { SubmissionPackagePreview } from "../../shared/submissionPackage";
 
 export function CompileDiagnosticOutput({ diagnostics, files, empty, tone, onJump }: {
   diagnostics: CompileDiagnostic[];
@@ -35,31 +37,34 @@ export function CompileOutput({ lines, empty }: { lines: string[]; empty: string
   return <pre className="compile-output compile-log">{lines.join("\n")}</pre>;
 }
 
-export function CompileArtifacts({ projectId, mainFile, artifacts, preview, loading, onView }: {
+export function CompileArtifacts({ projectId, mainFile, artifacts, submission, preview, loading, onView }: {
   projectId: string;
   mainFile: string;
   artifacts: CompileArtifact[];
+  submission?: SubmissionPackagePreview | null;
   preview: { path: string; content: string } | null;
   loading: boolean;
   onView: (artifact: CompileArtifact) => void;
 }) {
   const { t } = useTranslation();
   const downloadUrl = (filePath: string) => appPath(`/api/projects/${projectId}/compile/artifacts?mainFile=${encodeURIComponent(mainFile)}&path=${encodeURIComponent(filePath)}&download=1`);
-  if (!artifacts.length) return <div className="compile-empty"><PackageOpen size={26} /><span>{t("editor.noArtifacts")}</span></div>;
-  return <div className="artifact-browser">
-    <div className="artifact-list">
-      {artifacts.map((artifact) => <div className={`artifact-row${preview?.path === artifact.path ? " active" : ""}`} key={artifact.path}>
-        <button type="button" disabled={!artifact.viewable} title={artifact.viewable ? t("editor.viewArtifact") : t("editor.downloadToView")} onClick={() => onView(artifact)}>
-          <FileTypeIcon path={artifact.path} size={14} /><span><strong>{artifact.path}</strong><small>{formatBytes(artifact.size, { maximumUnit: "MB" })}</small></span>
-        </button>
-        <a href={downloadUrl(artifact.path)} title={t("editor.downloadArtifact")} aria-label={t("editor.downloadArtifact")}><Download size={14} /></a>
-      </div>)}
-    </div>
-    <div className="artifact-preview">
-      {loading ? <div className="compile-empty"><LoaderCircle className="spin" size={24} /><span>{t("common.loading")}</span></div>
-        : preview ? <><header><strong>{preview.path}</strong><a href={downloadUrl(preview.path)}><Download size={13} />{t("projects.download")}</a></header><pre>{preview.content}</pre></>
-          : <div className="compile-empty"><FileText size={24} /><span>{t("editor.selectArtifact")}</span></div>}
-    </div>
+  return <div className="artifact-panel">
+    <SubmissionPackage key={`${projectId}:${mainFile}:${submission?.runId ?? ""}`} projectId={projectId} mainFile={mainFile} available={submission} />
+    {!artifacts.length ? <div className="compile-empty"><PackageOpen size={26} /><span>{t("editor.noArtifacts")}</span></div> : <div className="artifact-browser">
+      <div className="artifact-list">
+        {artifacts.map((artifact) => <div className={`artifact-row${preview?.path === artifact.path ? " active" : ""}`} key={artifact.path}>
+          <button type="button" disabled={!artifact.viewable} title={artifact.viewable ? t("editor.viewArtifact") : t("editor.downloadToView")} onClick={() => onView(artifact)}>
+            <FileTypeIcon path={artifact.path} size={14} /><span><strong>{artifact.path}</strong><small>{formatBytes(artifact.size, { maximumUnit: "MB" })}</small></span>
+          </button>
+          <a href={downloadUrl(artifact.path)} title={t("editor.downloadArtifact")} aria-label={t("editor.downloadArtifact")}><Download size={14} /></a>
+        </div>)}
+      </div>
+      <div className="artifact-preview">
+        {loading ? <div className="compile-empty"><LoaderCircle className="spin" size={24} /><span>{t("common.loading")}</span></div>
+          : preview ? <><header><strong>{preview.path}</strong><a href={downloadUrl(preview.path)}><Download size={13} />{t("projects.download")}</a></header><pre>{preview.content}</pre></>
+            : <div className="compile-empty"><FileText size={24} /><span>{t("editor.selectArtifact")}</span></div>}
+      </div>
+    </div>}
   </div>;
 }
 
