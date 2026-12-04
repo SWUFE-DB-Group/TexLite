@@ -88,6 +88,7 @@ it("previews changes before the first commit and makes the local-only result exp
   vi.mocked(api).mockImplementation(async (url) => {
     if (url.endsWith("/diff")) return { title: "Working tree", diff: "+New source", truncated: false, omittedUntrackedFiles: 0 };
     if (url.endsWith("/commit")) return { commit, status: { ...status, latestCommit: commit, dirty: false, changedFiles: 0, ahead: 1 } };
+    if (url.endsWith("/push")) return { status: { ...status, latestCommit: commit, dirty: false, changedFiles: 0, ahead: 0 } };
     if (url.endsWith("/history")) return { commits: [commit] };
     return { status };
   });
@@ -100,6 +101,7 @@ it("previews changes before the first commit and makes the local-only result exp
   const [view, commitButton, push] = host.querySelectorAll<HTMLButtonElement>(".git-action-row button");
   expect([view.textContent, commitButton.textContent, push.textContent]).toEqual(["View changes", "Commit", "Push"]);
   expect(view.disabled).toBe(false);
+  expect(push.disabled).toBe(true);
   await act(async () => view.click());
   expect(host.querySelector(".git-diff")?.textContent).toContain("New source");
   expect(host.querySelector(".git-discard-button")).toBeNull();
@@ -112,6 +114,13 @@ it("previews changes before the first commit and makes the local-only result exp
   expect(host.querySelector(".git-message.success")?.textContent).toBe("Committed locally. 1 commit to push.");
   expect(host.querySelector(".git-backup-status")?.textContent).toMatch(/main.*Working tree clean.*1 commit to push/);
   expect(vi.mocked(api).mock.calls.some(([url]) => url.endsWith("/history") || url.endsWith("/push"))).toBe(false);
+  const pushAfterCommit = host.querySelectorAll<HTMLButtonElement>(".git-action-row button")[2];
+  expect(pushAfterCommit.disabled).toBe(false);
+  await act(async () => pushAfterCommit.click());
+  expect(host.querySelector(".git-backup-status")?.textContent).toContain("No commits to push");
+  expect(pushAfterCommit.disabled).toBe(true);
+  await act(async () => pushAfterCommit.click());
+  expect(vi.mocked(api).mock.calls.filter(([url]) => url.endsWith("/push"))).toHaveLength(1);
   await act(async () => tabs[1].click());
   expect(host.querySelector(".git-history article")?.textContent).toContain("First backup");
 });
@@ -178,6 +187,46 @@ async function fillCommitMessage(message: string): Promise<void> {
     textarea.dispatchEvent(new Event("input", { bubbles: true }));
   });
 }
+
+it("initializes and commits locally without a GitHub token or remote", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  await i18n.changeLanguage("en");
+  const local = { initialized: true, tokenConfigured: false, remoteUrl: null, branch: "main", changedFiles: 2,
+    dirty: true, latestCommit: null, ahead: 0, commitIdentity: { name: "Owner", email: "owner@example.test" } };
+  const commit = { sha: "first", shortSha: "first", message: "Initial local version", tags: ["v1.0.0"],
+    authorName: "Owner", authoredAt: "2026-12-01" };
+  vi.mocked(api).mockImplementation(async (url) => {
+    if (url.endsWith("/init")) return { status: local };
+    if (url.endsWith("/commit")) return { commit, status: { ...local, dirty: false, changedFiles: 0, latestCommit: commit } };
+    if (url.endsWith("/history")) return { commits: [commit] };
+    return { status: { ...local, initialized: false } };
+  });
+  host = document.createElement("div"); document.body.append(host); root = createRoot(host);
+  await act(async () => root.render(createElement(GitDialog, { open: true, project: { id: "project", name: "Paper" } as Project,
+    onBeforeMutation: async () => true, onOpenChange: vi.fn() })));
+  const button = (name: string) => [...host.querySelectorAll<HTMLButtonElement>("button")].find((item) => item.textContent === name);
+  expect(host.querySelector(".git-local-status")?.textContent).toBe("Not managed by Git");
+  expect(button("Commit")).toBeUndefined();
+  await act(async () => button("Initialize Git")!.click());
+  expect(api).toHaveBeenCalledWith("/api/projects/project/git/init", { method: "POST" });
+  expect(host.querySelector(".git-local-status")?.textContent).toBe("Managed by Git");
+  expect(button("Push")).toBeUndefined();
+  expect(host.querySelector(".git-backup-status")?.textContent).not.toContain("push");
+  await fillCommitMessage(commit.message);
+  const tagInput = host.querySelector<HTMLInputElement>(".git-commit-tag input")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(tagInput, "v1.0.0");
+    tagInput.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(button("Commit")?.disabled).toBe(false);
+  await act(async () => button("Commit")!.click());
+  expect(api).toHaveBeenCalledWith("/api/projects/project/git/commit", { method: "POST", body: JSON.stringify({ message: commit.message, tag: "v1.0.0" }) });
+  expect(host.querySelector(".git-message.success")?.textContent).toBe("Committed locally. Added tag “v1.0.0”.");
+  expect(tagInput.value).toBe("");
+  await act(async () => host.querySelectorAll<HTMLButtonElement>('[role="tab"]')[1].click());
+  expect(host.querySelector(".git-history-tags li")?.textContent).toBe("v1.0.0");
+  expect(vi.mocked(api).mock.calls.some(([url]) => url.endsWith("/repository") || url.endsWith("/push"))).toBe(false);
+});
 
 it("keeps private selected on open and requires explicit opt-in to resume a public repository", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);

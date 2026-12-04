@@ -2518,11 +2518,20 @@ button.pdf-outline-item:hover, .pdf-outline-close:hover { background: var(--ui-h
 .git-backup-status > * { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
 .git-backup-status strong { color: var(--ui-accent); font-weight: 600; overflow-wrap: anywhere; }
 .git-backup-status svg { flex: none; }
+.git-commit-fields { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 12px; }
+.git-commit-fields .git-commit-message { min-width: 0; flex: 2 1 280px; }
+.git-commit-fields .git-commit-tag { min-width: 0; flex: 1 1 160px; }
 .git-token-guidance { display: flex; flex-direction: column; gap: 4px; padding: 10px 11px; border: 1px solid var(--ui-border, #c6d9cb); border-left: 3px solid var(--ui-accent-border, #28714b); border-radius: 7px; background: var(--ui-surface, #f0f7f2); }
 .git-token-guidance strong { color: var(--ui-accent, #225d3c); font-size: 11px; }
 .git-token-guidance span { color: var(--ui-muted, #66756b); font-size: 11px; line-height: 1.5; }
 .git-token-guidance .git-token-highlight { color: var(--ui-info, #1769aa); font-style: italic; font-weight: 750; }
 .git-account-guidance { margin: 0; color: var(--ui-text, #536059); font-size: 12px; line-height: 1.5; }
+.git-local-header, .git-local-setup { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; }
+.git-local-setup > p { flex: 1 1 240px; }
+.git-local-setup > button { flex: none; align-self: center; }
+.git-local-status { display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; border-radius: 999px; background: var(--ui-subtle); color: var(--ui-muted); font-size: 11px; font-weight: 600; }
+.git-local-status.is-managed { background: var(--ui-accent-bg); color: var(--ui-accent); }
+.git-local-status::before { content: ""; width: 6px; height: 6px; flex: none; border-radius: 50%; background: currentColor; }
 .account-github-encryption-note { margin: 0; font-size: 11px; }
 .git-token-disclosure { display: inline-flex; align-items: center; align-self: flex-start; gap: 5px; padding: 5px 0; border: 0; background: transparent; color: var(--ui-muted); font-size: 12px; text-align: left; }
 .git-token-disclosure:hover:not(:disabled) { color: var(--ui-accent); }
@@ -2572,6 +2581,9 @@ button.pdf-outline-item:hover, .pdf-outline-close:hover { background: var(--ui-h
 .git-history article strong, .git-history article small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .git-history article strong { font-size: 11px; }
 .git-history article small { color: var(--ui-muted, #7b847e); font-size: 11px; }
+.git-history-tags { display: flex; flex-wrap: wrap; gap: 4px; margin: 3px 0 0; padding: 0; list-style: none; }
+.git-history-tags li { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 2px 6px; border-radius: 5px; background: var(--ui-accent-bg); color: var(--ui-accent); font-size: 11px; overflow-wrap: anywhere; }
+.git-history-tags svg { flex: none; }
 .git-history article > span { display: flex; gap: 3px; }
 .git-history button { width: 27px; height: 27px; display: grid; place-items: center; border: 0; border-radius: 5px; background: transparent; color: var(--ui-muted, #52685a); }
 .git-history button:hover { background: var(--ui-hover, #e8f0eb); color: var(--ui-accent, #176b44); }

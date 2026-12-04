@@ -1,5 +1,7 @@
 /** Project Git payloads, shared by the server and the browser. */
 
+export const MAX_GIT_TAG_BYTES = 128;
+
 export interface GitIdentity {
   name: string;
   email: string;
@@ -12,6 +14,13 @@ export interface GitCommit {
   authorEmail: string;
   authoredAt: string;
   message: string;
+  tags?: string[];
+}
+
+export interface GitCommitResult {
+  commit: GitCommit;
+  /** The commit succeeded, but Git declined to create the requested tag. */
+  tagFailed?: string;
 }
 
 export interface PendingGitRepository {

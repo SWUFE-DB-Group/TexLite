@@ -30,7 +30,7 @@ describe("i18n resources", () => {
     expect(strings["common.comments"]).toBe("批註");
     expect(strings["editor.destinationFolder"]).toBe("目標資料夾");
     expect(strings["projectSettings.spellCheck"]).toBe("拼字與文法檢查");
-    expect(strings["git.repository"]).toBe("儲存庫");
+    expect(strings["git.repository"]).toBe("GitHub 儲存庫");
   });
 
   it.each(["zh", "zh-Hant"])("separates Han characters from literal numbers and numeric placeholders (%s)", (locale) => {

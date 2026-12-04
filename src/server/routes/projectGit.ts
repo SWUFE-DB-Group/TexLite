@@ -35,6 +35,11 @@ export function registerProjectGitRoutes(app: FastifyInstance, context: ProjectG
     if (project.owner_id !== user.id) throw httpError(403, "PROJECT_OWNER_ONLY");
     return project;
   };
+  const recordGitFile = (id: string, user: UserRow) => (file: { path: string; content: string }) => {
+    touchProject(db, id, user.id);
+    collaboration.updateFile(id, file.path, file.content, user.id);
+    recordHistory(id, user.id, "file", [file.path]);
+  };
 
   app.get("/api/projects/:id/git", async (request, reply) => {
     const user = requireUser(request, reply, db);
@@ -75,6 +80,22 @@ export function registerProjectGitRoutes(app: FastifyInstance, context: ProjectG
     return { status: projectGit.removeUserToken(user.id) };
   });
 
+  app.post("/api/projects/:id/git/init", async (request, reply) => {
+    const user = requireUser(request, reply, db);
+    if (!user) return;
+    const { id } = request.params as { id: string };
+    const preflight = () => {
+      const project = requireGitOwner(id, user);
+      if (collaboration.isMaintaining(id)) throw httpError(409, "PROJECT_BUSY");
+      return project;
+    };
+    return await projectMutations.runWrite(id, async () => {
+      const project = requireGitOwner(id, user);
+      await projectGit.initialize(project, recordGitFile(id, user));
+      return { status: await projectGit.status(project) };
+    }, { preflight });
+  });
+
   app.post("/api/projects/:id/git/repository", async (request, reply) => {
     const user = requireUser(request, reply, db);
     if (!user) return;
@@ -82,8 +103,8 @@ export function registerProjectGitRoutes(app: FastifyInstance, context: ProjectG
     const body = request.body as { name?: unknown; private?: unknown };
     if (typeof body.name !== "string") return apiError(reply, 400, "GIT_REPOSITORY_NAME_INVALID");
     const repositoryName = body.name.trim();
-    return await projectMutations.runSerialized(id, async () => {
-      return { status: await projectGit.createGitHubRepository(requireGitOwner(id, user), repositoryName, body.private !== false) };
+    return await projectMutations.runWrite(id, async () => {
+      return { status: await projectGit.createGitHubRepository(requireGitOwner(id, user), repositoryName, body.private !== false, recordGitFile(id, user)) };
     }, { preflight: () => { requireGitOwner(id, user); } });
   });
 
@@ -92,11 +113,13 @@ export function registerProjectGitRoutes(app: FastifyInstance, context: ProjectG
     if (!user) return;
     const { id } = request.params as { id: string };
     if (collaboration.isMaintaining(id)) return apiError(reply, 409, "PROJECT_BUSY");
-    const body = request.body as { message?: unknown };
+    const body = request.body as { message?: unknown; tag?: unknown } | undefined;
+    if (body?.tag !== undefined && typeof body.tag !== "string") return apiError(reply, 400, "GIT_TAG_INVALID");
+    const tag = typeof body?.tag === "string" ? body.tag : undefined;
     return await projectMutations.runConsistentRead(id, async () => {
       const project = requireGitOwner(id, user);
-      const commit = await projectGit.commit(project, user, typeof body.message === "string" ? body.message : "");
-      return reply.code(201).send({ commit, status: await projectGit.status(project) });
+      const result = await projectGit.commit(project, user, typeof body?.message === "string" ? body.message : "", tag);
+      return reply.code(201).send({ ...result, status: await projectGit.status(project) });
     }, { preflight: () => { requireGitOwner(id, user); } });
   });
 

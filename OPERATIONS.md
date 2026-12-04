@@ -93,10 +93,20 @@ does not verify the engine list in your configuration.
 `texlite doctor` presents the configured deployment checks and optional host
 tools in a table with their requirement level, installation state, and
 detected version. Missing optional tools never stop the editor:
-Git enables GitHub backup, TeXcount enables document statistics, and
+Git enables local commits and optional GitHub backup, TeXcount enables document statistics, and
 `harper-cli` enables spelling and grammar diagnostics. `harper-ls` is shown
 for host diagnosis and external editor integrations; TexLite itself invokes
 `harper-cli`.
+
+Project owners can use **Git backup → Initialize Git** to commit and browse
+history without a GitHub token. Creating a GitHub repository from the same
+panel also initializes local Git if needed. Either path adds a starter LaTeX
+`.gitignore` only if the project has none. It ignores common build files while
+keeping source assets such as PDF figures eligible for backup. A GitHub token
+is only needed for creating the remote repository and pushing to it.
+When committing, you can optionally add an annotated Git tag (for example,
+`v1.0.0`). Push uses `--follow-tags` to send missing annotated tags that are
+reachable from the backup branch along with its commits.
 
 Both commands report the optional browser for draw.io PDF export. The
 `requirements` command searches `PATH` and standard install locations;

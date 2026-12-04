@@ -166,8 +166,8 @@ shared browser writing, not a replacement for a personal IDE.
 - **Compare and recover earlier work.** Inspect the edit history of a selected
   passage, compare project snapshots, and restore individual files or a project
   state. With `latexdiff` installed, generate a marked-up PDF from two named
-  snapshots. Owners can also commit and back up their work to GitHub from the
-  built-in Git panel.
+  snapshots. Owners can also commit locally from the built-in Git panel and
+  optionally push to GitHub.
 - **Start, organize, and share projects.** Start from a blank project, upload a
   ZIP, or import a template by ZIP URL. Organize projects with private tags and
   archives, download project ZIPs, and transfer ownership. Invite collaborators

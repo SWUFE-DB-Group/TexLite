@@ -8,7 +8,7 @@ import { assertGitAvailable } from "./environment.js";
 import { assertNoSourceSymlinks, sourceRoot, symbolicLinkError } from "./files.js";
 import { httpError } from "./http.js";
 import { afterProcessStop, detachedProcessGroup, spawnOwnedCommand, stopProcessTree } from "./processTree.js";
-import type { GitCommit, GitIdentity, ProjectGitDiff, ProjectGitStatus } from "../shared/gitProtocol.js";
+import { MAX_GIT_TAG_BYTES, type GitCommit, type GitCommitResult, type GitIdentity, type ProjectGitDiff, type ProjectGitStatus } from "../shared/gitProtocol.js";
 export type { GitCommit, GitIdentity, ProjectGitStatus } from "../shared/gitProtocol.js";
 
 const MAX_COMMAND_OUTPUT = 8 * 1024 * 1024;
@@ -16,6 +16,45 @@ const MAX_DIFF_OUTPUT = 1024 * 1024;
 const MAX_DIFF_UNTRACKED_FILES = 100;
 // Conflict recovery copies are local safety artifacts, never backup content.
 const backupPaths = [".", ":(top,exclude).texlite-agent-conflicts"];
+const latexGitignore = {
+  path: ".gitignore",
+  content: `# LaTeX and latexmk build files
+*.aux
+*.fdb_latexmk
+*.fls
+*.log
+*.lof
+*.lot
+*.out
+*.toc
+*.synctex
+*.synctex.gz
+*.dvi
+*.xdv
+
+# Bibliography and index build files
+*.bcf
+*.blg
+*.run.xml
+*.idx
+*.ilg
+*.ind
+
+# Beamer and minted build files
+*.nav
+*.snm
+*.vrb
+_minted*/
+
+# Local files
+.DS_Store
+Thumbs.db
+
+# Ignore the contents, so Git can still apply TexLite's directory exclusion
+# when an external command previously force-staged a recovery copy.
+/.texlite-agent-conflicts/**
+`
+};
 
 interface GitSettingsRow {
   project_id: string;
@@ -109,13 +148,13 @@ export class ProjectGitService {
     const porcelain = (await this.git(root, ["status", "--porcelain=v1", "--untracked-files=all", "--", ...backupPaths])).stdout.trim();
     const branch = await this.currentBranch(root);
     const latestResult = await this.git(root, ["log", "-1", "--format=%H%x1f%h%x1f%an%x1f%ae%x1f%aI%x1f%s"], [128]);
-    const upstreamResult = branch
+    const upstreamResult = branch && settings?.remote_url
       ? await this.git(root, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"], [128])
       : null;
     // A newly initialized backup repository has no upstream until its first
     // push. In that case, every local commit is pending for the remote.
     const aheadRevision = upstreamResult?.code === 0 ? "@{upstream}..HEAD" : "HEAD";
-    const aheadResult = branch ? await this.git(root, ["rev-list", "--count", aheadRevision], [128]) : null;
+    const aheadResult = upstreamResult ? await this.git(root, ["rev-list", "--count", aheadRevision], [128]) : null;
     return {
       initialized: true,
       tokenConfigured: Boolean(account?.token_ciphertext),
@@ -189,7 +228,26 @@ export class ProjectGitService {
     return this.githubAccountStatus(userId);
   }
 
-  async createGitHubRepository(project: ProjectRow, name: string, isPrivate: boolean): Promise<ProjectGitStatus> {
+  /** Set up local history without contacting GitHub or changing an existing repository. */
+  async initialize(project: ProjectRow, onFileAdded: (file: typeof latexGitignore) => void): Promise<void> {
+    const root = sourceRoot(this.config, project.id);
+    assertNoSourceSymlinks(this.config, project.id);
+    if (this.gitDirectoryExists(root)) return;
+    fs.mkdirSync(root, { recursive: true, mode: 0o700 });
+    await this.git(root, ["init"]);
+    await this.initializeBranch(root, "main");
+    try {
+      fs.writeFileSync(path.join(root, latexGitignore.path), latexGitignore.content,
+        { encoding: "utf8", mode: 0o600, flag: "wx" });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EEXIST") return;
+      throw error;
+    }
+    onFileAdded(latexGitignore);
+  }
+
+  async createGitHubRepository(project: ProjectRow, name: string, isPrivate: boolean,
+    onFileAdded: (file: typeof latexGitignore) => void): Promise<ProjectGitStatus> {
     if (!/^[A-Za-z0-9._-]{1,100}$/.test(name) || name === "." || name === "..") throw httpError(400, "GIT_REPOSITORY_NAME_INVALID");
     await this.ensureGitAvailable();
     const account = this.requireUserTokenSettings(project.owner_id);
@@ -230,7 +288,7 @@ export class ProjectGitService {
         VALUES (?, ?, ?, ?, ?, ?, ?)`)
         .run(project.id, project.owner_id, login, name, attempt.attempt_id, attempt.private, attempt.align_unborn);
     }
-    await this.ensureRepository(project, branch);
+    await this.initialize(project, onFileAdded);
     const currentRemote = await this.git(root, ["remote", "get-url", "origin"], [2]);
 
     const marker = `[TexLite backup ${attempt.attempt_id}]`;
@@ -273,12 +331,14 @@ export class ProjectGitService {
     return this.status(project);
   }
 
-  async commit(project: ProjectRow, owner: UserRow, messageInput: string): Promise<GitCommit> {
+  async commit(project: ProjectRow, owner: UserRow, messageInput: string, tagInput = ""): Promise<GitCommitResult> {
     const message = messageInput.trim();
+    const tag = tagInput.trim();
     if (!message || message.length > 300) throw httpError(400, "GIT_COMMIT_MESSAGE_INVALID");
     const root = this.requireRepository(project.id);
     assertNoSourceSymlinks(this.config, project.id);
     if (!await this.currentBranch(root)) throw httpError(409, "GIT_DETACHED_HEAD");
+    if (tag) await this.checkNewTag(root, tag);
     await this.git(root, ["add", "--all", "--", ...backupPaths]);
     const staged = await this.git(root, ["diff", "--cached", "--quiet", "--", ...backupPaths], [1]);
     if (staged.code === 0) throw httpError(409, "GIT_NO_CHANGES");
@@ -301,7 +361,32 @@ export class ProjectGitService {
       "commit", "--only", "-m", message, "--", ...backupPaths
     ], [], identityEnvironment);
     const result = await this.git(root, ["log", "-1", "--format=%H%x1f%h%x1f%an%x1f%ae%x1f%aI%x1f%s"]);
-    return parseCommit(result.stdout.trim());
+    const commit = parseCommit(result.stdout.trim());
+    if (tag) {
+      try {
+        // --follow-tags only sends annotated tags, not lightweight refs.
+        await this.git(root, ["tag", "--annotate", "--no-sign", "--message", message, "--", tag, commit.sha], [], identityEnvironment);
+      } catch {
+        // A concurrent host-side Git operation or storage failure can still
+        // block tag creation. Report the commit we made; never rewind it.
+        return { commit, tagFailed: tag };
+      }
+      commit.tags = [tag];
+    }
+    return { commit };
+  }
+
+  private async checkNewTag(root: string, tag: string): Promise<void> {
+    if (Buffer.byteLength(tag) > MAX_GIT_TAG_BYTES || tag === "HEAD" || tag.startsWith("-") || tag.includes("\0")
+      || (await this.git(root, ["check-ref-format", `refs/tags/${tag}`], [1])).code !== 0) {
+      throw httpError(400, "GIT_TAG_INVALID");
+    }
+    const candidate = tag.toLowerCase();
+    const refs = (await this.git(root, ["for-each-ref", "--format=%(refname:strip=2)", "refs/tags"])).stdout;
+    if (refs.split(/\r?\n/).some((name) => {
+      const existing = name.toLowerCase();
+      return existing === candidate || existing.startsWith(`${candidate}/`) || candidate.startsWith(`${existing}/`);
+    })) throw httpError(409, "GIT_TAG_EXISTS", { tag });
   }
 
   async push(project: ProjectRow): Promise<ProjectGitStatus> {
@@ -314,7 +399,7 @@ export class ProjectGitService {
     const branch = await this.currentBranch(root);
     if (!branch) throw httpError(409, "GIT_DETACHED_HEAD");
     const token = decryptToken(this.config, account.token_ciphertext!);
-    await this.git(root, ["push", "--set-upstream", "origin", `HEAD:refs/heads/${branch}`], [], this.authEnvironment(token));
+    await this.git(root, ["push", "--follow-tags", "--set-upstream", "origin", `HEAD:refs/heads/${branch}`], [], this.authEnvironment(token));
     return this.status(project);
   }
 
@@ -324,7 +409,16 @@ export class ProjectGitService {
     if (!branch) return [];
     const result = await this.git(root, ["log", "-n", "100", "--format=%H%x1f%h%x1f%an%x1f%ae%x1f%aI%x1f%s", `refs/heads/${branch}`, "--"], [128]);
     if (result.code !== 0 || !result.stdout.trim()) return [];
-    return result.stdout.trim().split("\n").map(parseCommit);
+    const commits = result.stdout.trim().split("\n").map(parseCommit);
+    const bySha = new Map(commits.map((commit) => [commit.sha, commit]));
+    const tags = (await this.git(root, ["for-each-ref",
+      "--format=%(objecttype)%00%(objectname)%00%(*objecttype)%00%(*objectname)%00%(refname:strip=2)", "refs/tags"])).stdout;
+    for (const line of tags.split(/\r?\n/)) {
+      const [type, sha, targetType, targetSha, name] = line.split("\0");
+      const commit = type === "commit" ? bySha.get(sha) : targetType === "commit" ? bySha.get(targetSha) : undefined;
+      if (commit && name) (commit.tags ??= []).push(name);
+    }
+    return commits;
   }
 
   async diff(project: ProjectRow, revision?: string): Promise<ProjectGitDiff> {
@@ -415,15 +509,6 @@ export class ProjectGitService {
     // branch. Recover if there's exactly one local branch, never guess
     // between branches and never create one from a remote tracking ref.
     return branches.length === 1 ? branches[0] : null;
-  }
-
-  private async ensureRepository(project: ProjectRow, initialBranch: string): Promise<void> {
-    const root = sourceRoot(this.config, project.id);
-    assertNoSourceSymlinks(this.config, project.id);
-    fs.mkdirSync(root, { recursive: true, mode: 0o700 });
-    if (this.gitDirectoryExists(root)) return;
-    await this.git(root, ["init"]);
-    await this.initializeBranch(root, initialBranch);
   }
 
   private async initializeBranch(root: string, initialBranch: string): Promise<void> {

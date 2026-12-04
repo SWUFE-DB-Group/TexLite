@@ -81,6 +81,8 @@ export const zhHantMessages: Record<ServerErrorCode, string> = {
   GIT_REPOSITORY_RESPONSE_INVALID: "GitHub 未傳回有效的儲存庫資訊。",
   GIT_REVISION_INVALID: "請選擇要切換的 Git 版本。",
   GIT_TOKEN_INVALID: "請輸入 GitHub 個人存取權杖。",
+  GIT_TAG_INVALID: "請輸入有效的 Git 標籤名稱（最多 128 位元組）。",
+  GIT_TAG_EXISTS: "Git 標籤「{{tag}}」與現有標籤衝突，請改用其他名稱。",
   GIT_TOKEN_NOT_CONFIGURED: "請先設定 GitHub 存取權杖。",
   GIT_TOKEN_REJECTED: "GitHub 未接受此存取權杖。權杖可能無效、已過期，或權限不足。",
   GIT_UNAVAILABLE: "伺服器未安裝 Git。",

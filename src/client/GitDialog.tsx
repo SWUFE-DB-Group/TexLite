@@ -2,12 +2,12 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   AlertTriangle, ChevronDown, ChevronRight, CloudUpload, ExternalLink, Eye, EyeOff, FolderGit2, GitBranch, GitCommitHorizontal, GitCompareArrows,
-  LoaderCircle, Maximize2, Minimize2, Minus, Plus, RotateCcw, Undo2
+  LoaderCircle, Maximize2, Minimize2, Minus, Plus, RotateCcw, Tag, Undo2
 } from "lucide-react";
 import { ApiError, api } from "./api";
 import { Modal } from "./Dialog";
 import type { GitCommit, Project, ProjectGitStatus } from "./types";
-import type { PendingGitRepository, ProjectGitDiff } from "../shared/gitProtocol";
+import { MAX_GIT_TAG_BYTES, type GitCommitResult, type PendingGitRepository, type ProjectGitDiff } from "../shared/gitProtocol";
 import { GitHubIcon } from "./GitHubIcon";
 import { InfoPopover } from "./InfoPopover";
 import { formatDateTime } from "./dateTime";
@@ -39,6 +39,7 @@ export function GitDialog({ open, project, onOpenChange, onBeforeMutation }: {
   const [isPrivate, setIsPrivate] = useState(true);
   const [reportedPendingRepository, setReportedPendingRepository] = useState<PendingGitRepository | null>(null);
   const [commitMessage, setCommitMessage] = useState("");
+  const [commitTag, setCommitTag] = useState("");
   const [diff, setDiff] = useState<GitDiffResult | null>(null);
   const [checkoutTarget, setCheckoutTarget] = useState<GitCommit | "branch" | null>(null);
   const [forceCheckout, setForceCheckout] = useState(false);
@@ -57,8 +58,8 @@ export function GitDialog({ open, project, onOpenChange, onBeforeMutation }: {
     if (signal?.aborted) return;
     setStatus(result.status);
     if (resetSections) {
-      setAuthenticationExpanded(!result.status.tokenConfigured);
-      setRepositoryExpanded(!result.status.remoteUrl);
+      setAuthenticationExpanded(false);
+      setRepositoryExpanded(result.status.tokenConfigured && !result.status.remoteUrl);
       if (result.status.pendingRepository) {
         setRepositoryName(result.status.pendingRepository.name);
       }
@@ -132,8 +133,14 @@ export function GitDialog({ open, project, onOpenChange, onBeforeMutation }: {
   const pending = [reportedPendingRepository, status?.pendingRepository]
     .find((attempt) => attempt?.name.toLowerCase() === repositoryName.trim().toLowerCase());
   const visibilityConflict = pending && pending.isPrivate !== isPrivate ? pending : null;
+  const initialize = () => run("init", async () => {
+    if (!(await onBeforeMutation())) throw new Error(t("errors.collaborationUnavailable"));
+    const result = await api<{ status: ProjectGitStatus }>(`/api/projects/${project.id}/git/init`, { method: "POST" });
+    setStatus(result.status);
+  });
   const createRepository = () => run("repository", async () => {
     try {
+      if (!status?.initialized && !(await onBeforeMutation())) throw new Error(t("errors.collaborationUnavailable"));
       const result = await api<{ status: ProjectGitStatus }>(`/api/projects/${project.id}/git/repository`, {
         method: "POST", body: JSON.stringify({ name: repositoryName, private: isPrivate })
       });
@@ -157,14 +164,22 @@ export function GitDialog({ open, project, onOpenChange, onBeforeMutation }: {
 
   const commit = () => run("commit", async () => {
     if (!(await onBeforeMutation())) throw new Error(t("errors.collaborationUnavailable"));
-    const result = await api<{ commit: GitCommit; status: ProjectGitStatus }>(`/api/projects/${project.id}/git/commit`, {
-      method: "POST", body: JSON.stringify({ message: commitMessage })
+    const tag = commitTag.trim();
+    const result = await api<GitCommitResult & { status: ProjectGitStatus }>(`/api/projects/${project.id}/git/commit`, {
+      method: "POST", body: JSON.stringify({ message: commitMessage, tag: tag || undefined })
     });
     setStatus(result.status);
     setCommits((current) => current === null ? null : [result.commit, ...current.filter((item) => item.sha !== result.commit.sha)].slice(0, 100));
     setCommitMessage("");
+    setCommitTag("");
     setDiff(null);
-    setNotice(result.status.ahead > 0 ? t("git.committedPending", { count: result.status.ahead }) : t("git.committed"));
+    if (result.tagFailed) {
+      setError(t("git.tagCreationFailed", { tag: result.tagFailed }));
+      return;
+    }
+    const commitNotice = result.status.remoteUrl && result.status.ahead > 0
+      ? t("git.committedPending", { count: result.status.ahead }) : t("git.committed");
+    setNotice(tag ? `${commitNotice} ${t("git.tagCreated", { tag })}` : commitNotice);
   }, undefined, t("git.commitFailed"));
 
   const push = () => run("push", async () => {
@@ -238,18 +253,59 @@ export function GitDialog({ open, project, onOpenChange, onBeforeMutation }: {
           {(["project", "history"] as const).map((item) => <button key={item} type="button" role="tab" aria-selected={tab === item} disabled={Boolean(busy)} onClick={() => { setTab(item); setDiff(null); setDiffFullscreen(false); if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined); }}>{t(item === "project" ? "git.projectTab" : "git.history")}</button>)}
         </div>
         {tab === "project" && <>
+        <section className="git-section git-local-section">
+          <div className="git-local-header">
+            <div className="git-section-heading"><FolderGit2 size={16} aria-hidden="true" /><strong>{t("git.localRepository")}</strong></div>
+            <span className={`git-local-status${status.initialized ? " is-managed" : ""}`} role="status">
+              {t(status.initialized ? "git.localReady" : "git.localPending")}
+            </span>
+          </div>
+          {!status.initialized && <div className="git-local-setup">
+            <p className="git-account-guidance">{t("git.initializeHint")}</p>
+            <button type="button" className="git-primary-action" disabled={Boolean(busy)} onClick={initialize}>
+              {busy === "init" ? <LoaderCircle className="spin" size={14} aria-hidden="true" /> : <Plus size={14} aria-hidden="true" />}{t("git.initialize")}
+            </button>
+          </div>}
+        </section>
+
+        {status.initialized && <section className="git-section">
+          <div className="git-section-heading"><GitCommitHorizontal size={16} /><div><div className="git-section-title"><strong>{t(status.remoteUrl ? "git.commitAndPush" : "git.localCommits")}</strong><InfoPopover label={t("git.commandsInfo")} content={<GitCommandsHelp hasCommit={Boolean(status.latestCommit)} hasRemote={Boolean(status.remoteUrl)} />} /></div><small className="git-identity-line">{status.branch
+            ? <>{t("git.identityPrefix")}{" "}<span className="git-identity-name">{status.commitIdentity.name}</span>{" <"}<span className="git-identity-email">{status.commitIdentity.email}</span>{">"}</>
+            : t(status.defaultBranch ? "git.detachedHead" : "git.backupBranchMissing")}</small></div></div>
+          <p className="git-backup-status">
+            <strong><GitBranch size={14} aria-hidden="true" />{status.branch ?? t("git.detachedAt", { revision: status.latestCommit?.shortSha ?? "HEAD" })}</strong>
+            <span><span aria-hidden="true">·</span>{status.dirty ? t("git.changedFiles", { count: status.changedFiles }) : t("git.clean")}</span>
+            {status.branch && status.remoteUrl && <span><span aria-hidden="true">·</span>{t("git.pendingPush", { count: status.ahead })}</span>}
+          </p>
+          <div className="git-commit-fields">
+            <label className="form-field git-commit-message">{t("git.commitMessage")}<textarea rows={3} value={commitMessage} placeholder={t("git.commitPlaceholder")} disabled={busy === "commit"} onChange={(event) => setCommitMessage(event.target.value)} /></label>
+            <label className="form-field git-commit-tag">{t("git.commitTag")}<input value={commitTag} placeholder="v1.0.0" maxLength={MAX_GIT_TAG_BYTES} spellCheck={false} autoCapitalize="none" autoComplete="off" disabled={busy === "commit"} onChange={(event) => setCommitTag(event.target.value)} /></label>
+          </div>
+          <div className="git-action-row">
+            <button type="button" aria-pressed={workingDiffOpen} className={workingDiffOpen ? "is-active" : undefined} disabled={Boolean(busy) || (!status.dirty && !workingDiffOpen)} onClick={() => toggleDiff()}>
+              {busy === "diff" ? <LoaderCircle className="spin" size={14} /> : workingDiffOpen ? <EyeOff size={14} /> : <Eye size={14} />}{t("git.workingDiff")}
+            </button>
+            <button type="button" title={!status.dirty ? t("git.noChangesToCommit") : undefined} disabled={Boolean(busy) || !status.branch || !status.dirty || !commitMessage.trim()} onClick={commit}>
+              {busy === "commit" ? <LoaderCircle className="spin" size={14} /> : <GitCommitHorizontal size={14} />}{t("git.commit")}
+            </button>
+            {status.remoteUrl && <button type="button" disabled={Boolean(busy) || !status.branch || !status.tokenConfigured || !status.latestCommit || status.ahead === 0} onClick={push}>
+              {busy === "push" ? <LoaderCircle className="spin" size={14} /> : <CloudUpload size={14} />}{t("git.push")}
+            </button>}
+            {!status.branch && status.defaultBranch && <button type="button" disabled={Boolean(busy)} onClick={() => { setForceCheckout(false); setCheckoutTarget("branch"); }}><GitBranch size={14} />{t("git.returnToBranch", { branch: status.defaultBranch })}</button>}
+          </div>
+        </section>}
+
         <section className="git-section">
           <button className="git-section-toggle" type="button" aria-expanded={authenticationExpanded} onClick={() => setAuthenticationExpanded((current) => !current)}><span className="git-section-heading"><GitHubIcon size={16} /><span><strong>{t("git.authentication")}</strong><small>{status.tokenConfigured ? t("git.connectedAs", { login: status.githubLogin }) : t("git.authenticationHint")}</small></span></span>{authenticationExpanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}</button>
           {authenticationExpanded && <div className="git-section-content">
-            {status.tokenConfigured
-              ? <p className="git-account-guidance">{t("git.accountTokenManaged", { login: status.githubLogin })}</p>
-              : <p className="warning" role="status"><AlertTriangle size={15} aria-hidden="true" /><span>{t("git.accountTokenMissing")}</span></p>}
+            <p className="git-account-guidance">{status.tokenConfigured ? t("git.accountTokenManaged", { login: status.githubLogin }) : t("git.accountTokenMissing")}</p>
           </div>}
         </section>
 
         <section className="git-section">
-          <button className="git-section-toggle" type="button" aria-expanded={repositoryExpanded} onClick={() => setRepositoryExpanded((current) => !current)}><span className="git-section-heading"><FolderGit2 size={16} /><span><strong>{t("git.repository")}</strong><small>{status.remoteUrl ? status.repositoryName ?? status.remoteUrl : status.initialized ? t("git.localReady") : t("git.localPending")}</small></span></span>{repositoryExpanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}</button>
+          <button className="git-section-toggle" type="button" aria-expanded={repositoryExpanded} onClick={() => setRepositoryExpanded((current) => !current)}><span className="git-section-heading"><CloudUpload size={16} /><span><strong>{t("git.repository")}</strong><small>{status.remoteUrl ? status.repositoryName ?? status.remoteUrl : t("git.remoteNotConfigured")}</small></span></span>{repositoryExpanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}</button>
           {repositoryExpanded && <div className="git-section-content">{status.remoteUrl ? <div className="git-repository-card"><strong>{status.repositoryName ?? t("git.origin")}</strong>{status.repositoryHtmlUrl && <a href={status.repositoryHtmlUrl} target="_blank" rel="noreferrer"><ExternalLink size={14} />{t("git.openGitHub")}</a>}</div> : <>
+              {!status.initialized && status.tokenConfigured && <p className="git-account-guidance">{t("git.remoteInitializesLocal")}</p>}
               <label className="form-field">{t("git.repositoryName")}<input value={repositoryName} onChange={(event) => setRepositoryName(event.target.value)} /></label>
               <label className="checkbox-field"><input type="checkbox" checked={isPrivate} onChange={(event) => setIsPrivate(event.target.checked)} />{t("git.privateRepository")}</label>
               {visibilityConflict && <p className="warning" role="alert"><AlertTriangle size={15} aria-hidden="true" />
@@ -258,30 +314,6 @@ export function GitDialog({ open, project, onOpenChange, onBeforeMutation }: {
               <button className="git-primary-action" disabled={Boolean(busy) || Boolean(visibilityConflict) || !status.tokenConfigured || !repositoryName.trim()} onClick={createRepository}>{busy === "repository" ? <LoaderCircle className="spin" size={14} /> : <GitHubIcon size={14} />}{t(pending ? "git.retryRepositorySetup" : "git.createRepository")}</button>
             </>}</div>}
         </section>
-
-        {status.initialized && <section className="git-section">
-          <div className="git-section-heading"><GitCommitHorizontal size={16} /><div><div className="git-section-title"><strong>{t("git.commitAndPush")}</strong><InfoPopover label={t("git.commandsInfo")} content={<GitCommandsHelp hasCommit={Boolean(status.latestCommit)} />} /></div><small className="git-identity-line">{status.branch
-            ? <>{t("git.identityPrefix")}{" "}<span className="git-identity-name">{status.commitIdentity.name}</span>{" <"}<span className="git-identity-email">{status.commitIdentity.email}</span>{">"}</>
-            : t(status.defaultBranch ? "git.detachedHead" : "git.backupBranchMissing")}</small></div></div>
-          <p className="git-backup-status">
-            <strong><GitBranch size={14} aria-hidden="true" />{status.branch ?? t("git.detachedAt", { revision: status.latestCommit?.shortSha ?? "HEAD" })}</strong>
-            <span><span aria-hidden="true">·</span>{status.dirty ? t("git.changedFiles", { count: status.changedFiles }) : t("git.clean")}</span>
-            {status.branch && <span><span aria-hidden="true">·</span>{t("git.pendingPush", { count: status.ahead })}</span>}
-          </p>
-          <label className="form-field">{t("git.commitMessage")}<textarea rows={3} value={commitMessage} placeholder={t("git.commitPlaceholder")} onChange={(event) => setCommitMessage(event.target.value)} /></label>
-          <div className="git-action-row">
-            <button type="button" aria-pressed={workingDiffOpen} className={workingDiffOpen ? "is-active" : undefined} disabled={Boolean(busy) || (!status.dirty && !workingDiffOpen)} onClick={() => toggleDiff()}>
-              {busy === "diff" ? <LoaderCircle className="spin" size={14} /> : workingDiffOpen ? <EyeOff size={14} /> : <Eye size={14} />}{t("git.workingDiff")}
-            </button>
-            <button type="button" title={!status.dirty ? t("git.noChangesToCommit") : undefined} disabled={Boolean(busy) || !status.branch || !status.dirty || !commitMessage.trim()} onClick={commit}>
-              {busy === "commit" ? <LoaderCircle className="spin" size={14} /> : <GitCommitHorizontal size={14} />}{t("git.commit")}
-            </button>
-            <button type="button" title={status.ahead === 0 && status.branch && status.remoteUrl && status.tokenConfigured && status.latestCommit ? t("git.noUnpushedCommits") : undefined} disabled={Boolean(busy) || !status.branch || !status.tokenConfigured || !status.remoteUrl || !status.latestCommit || status.ahead === 0} onClick={push}>
-              {busy === "push" ? <LoaderCircle className="spin" size={14} /> : <CloudUpload size={14} />}{t("git.push")}
-            </button>
-            {!status.branch && status.defaultBranch && <button type="button" disabled={Boolean(busy)} onClick={() => { setForceCheckout(false); setCheckoutTarget("branch"); }}><GitBranch size={14} />{t("git.returnToBranch", { branch: status.defaultBranch })}</button>}
-          </div>
-        </section>}
 
         </>}
 
@@ -310,7 +342,10 @@ export function GitDialog({ open, project, onOpenChange, onBeforeMutation }: {
             </div> : commits === null ? <div className="git-loading" role="status"><LoaderCircle className="spin" size={18} aria-hidden="true" />{t("common.loading")}</div>
             : <div className="git-history">{commits.map((commitItem) => {
             const diffOpen = diff?.revision === commitItem.sha;
-            return <article key={commitItem.sha}><code>{commitItem.shortSha}</code><div><strong>{commitItem.message}</strong><small>{commitItem.authorName} · {formatDateTime(commitItem.authoredAt, i18n.resolvedLanguage)}</small></div><span data-texlite-tooltip-always><button type="button" className={diffOpen ? "is-active" : undefined} title={t(diffOpen ? "git.hideCommitDiff" : "git.viewCommitDiff")} aria-label={t(diffOpen ? "git.hideCommitDiff" : "git.viewCommitDiff")} aria-pressed={diffOpen} disabled={Boolean(busy)} onClick={() => toggleDiff(commitItem.sha)}>{diffOpen ? <EyeOff size={14} /> : <Eye size={14} />}</button><button type="button" title={t("git.checkoutVersion")} disabled={Boolean(busy)} onClick={() => { setForceCheckout(false); setCheckoutTarget(commitItem); }}><Undo2 size={14} /></button></span></article>;
+            return <article key={commitItem.sha}><code>{commitItem.shortSha}</code><div><strong>{commitItem.message}</strong><small>{commitItem.authorName} · {formatDateTime(commitItem.authoredAt, i18n.resolvedLanguage)}</small>
+              {Boolean(commitItem.tags?.length) && <ul className="git-history-tags" aria-label={t("git.tags")}>{commitItem.tags?.map((tag) =>
+                <li key={tag}><Tag size={11} aria-hidden="true" />{tag}</li>)}</ul>}
+            </div><span data-texlite-tooltip-always><button type="button" className={diffOpen ? "is-active" : undefined} title={t(diffOpen ? "git.hideCommitDiff" : "git.viewCommitDiff")} aria-label={t(diffOpen ? "git.hideCommitDiff" : "git.viewCommitDiff")} aria-pressed={diffOpen} disabled={Boolean(busy)} onClick={() => toggleDiff(commitItem.sha)}>{diffOpen ? <EyeOff size={14} /> : <Eye size={14} />}</button><button type="button" title={t("git.checkoutVersion")} disabled={Boolean(busy)} onClick={() => { setForceCheckout(false); setCheckoutTarget(commitItem); }}><Undo2 size={14} /></button></span></article>;
           })}</div>}
         </section>}
       </>}
@@ -324,16 +359,19 @@ export function GitDialog({ open, project, onOpenChange, onBeforeMutation }: {
   </>;
 }
 
-function GitCommandsHelp({ hasCommit }: { hasCommit: boolean }) {
+function GitCommandsHelp({ hasCommit, hasRemote }: { hasCommit: boolean; hasRemote: boolean }) {
   const { t } = useTranslation();
   return <ul className="git-command-help">
     <li><strong>{t("git.commit")}</strong>
       <code><b>git add</b> --all{"\n"}<b>git commit</b> -m "…"</code>
       <p>{t("git.commandsLocalOnly")}</p>
     </li>
-    <li><strong>{t("git.push")}</strong>
-      <code><b>git push</b> --set-upstream origin HEAD:refs/heads/&lt;branch&gt;</code>
+    <li><strong>{t("git.commitTag")}</strong>
+      <code><b>git tag</b> -a &lt;tag&gt; -m "…"</code>
     </li>
+    {hasRemote && <li><strong>{t("git.push")}</strong>
+      <code><b>git push</b> --follow-tags --set-upstream origin HEAD:refs/heads/&lt;branch&gt;</code>
+    </li>}
     <li><strong>{t("git.workingDiff")}</strong>
       <code><b>git diff</b> --no-ext-diff --unified=3 {hasCommit ? "HEAD" : "<empty-tree>"} --</code>
       {!hasCommit && <p>{t("git.commandsEmptyTree")}</p>}
