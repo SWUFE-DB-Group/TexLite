@@ -1,11 +1,11 @@
 import type { LucideIcon } from "lucide-react";
-import { File, FileArchive, FileAudio, FileCode2, FileCog, FileImage, FileSpreadsheet, FileVideo, LibraryBig, NotepadText, Workflow } from "lucide-react";
+import { File, FileArchive, FileAudio, FileCode2, FileCog, FileImage, FileSpreadsheet, FileVideo, GitBranchMinus, LibraryBig, NotepadText, Workflow } from "lucide-react";
 import { MarkdownDocumentIcon } from "./MarkdownDocumentIcon";
 import { PdfDocumentIcon } from "./PdfDocumentIcon";
 import { TexDocumentIcon } from "./TexDocumentIcon";
 
 /** Semantic groups used by the project file tree. */
-export type FileIconKind = "drawio" | "pdf" | "tex" | "bib" | "latexmkrc" | "image" | "markdown" | "text" | "code" | "spreadsheet" | "archive" | "audio" | "video" | "file";
+export type FileIconKind = "drawio" | "pdf" | "tex" | "bib" | "latexmkrc" | "gitignore" | "image" | "markdown" | "text" | "code" | "spreadsheet" | "archive" | "audio" | "video" | "file";
 
 const imageExtensions = new Set(["avif", "bmp", "gif", "ico", "jpeg", "jpg", "png", "svg", "webp", "eps"]);
 const texExtensions = new Set(["latex", "ltx", "tex"]);
@@ -20,13 +20,13 @@ const audioExtensions = new Set(["m4a", "mp3", "ogg", "wav"]);
 const videoExtensions = new Set(["avi", "mkv", "mov", "mp4", "webm"]);
 
 /**
- * Return the visual category for a project path. Matching is intentionally
- * extension-based and conservative so an unknown resource always has a
- * useful generic file icon.
+ * Match specific control filenames, then known extensions; use a generic icon
+ * for unknown resources.
  */
 export function fileIconKind(filePath: string): FileIconKind {
   const basename = filePath.split("/").at(-1)?.toLocaleLowerCase() ?? "";
   if (basename === ".latexmkrc" || basename === "latexmkrc") return "latexmkrc";
+  if (basename === ".gitignore") return "gitignore";
   if (basename === "makefile" || basename === "dockerfile") return "code";
   if (basename === "readme") return "markdown";
   const extension = basename.includes(".") ? basename.slice(basename.lastIndexOf(".") + 1) : "";
@@ -49,6 +49,7 @@ const icons: Record<Exclude<FileIconKind, "pdf" | "tex" | "markdown">, LucideIco
   drawio: Workflow,
   bib: LibraryBig,
   latexmkrc: FileCog,
+  gitignore: GitBranchMinus,
   image: FileImage,
   text: NotepadText,
   code: FileCode2,

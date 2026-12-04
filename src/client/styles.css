@@ -912,6 +912,7 @@ td button { margin-right: 8px; border: 1px solid var(--ui-border, #cdd2ce); back
 :is(.file-entry-main, .quick-open-results, .project-search-results, .editor-tab-icon) .file-type-icon-image { color: var(--ui-purple, #7b55a5); }
 :is(.file-entry-main, .quick-open-results, .project-search-results, .editor-tab-icon, .new-file-types) .file-type-icon-bib { color: var(--ui-info, #176b8f); }
 :is(.file-entry-main, .quick-open-results, .project-search-results, .editor-tab-icon) .file-type-icon-latexmkrc { color: var(--ui-info, #656c8d); }
+:is(.file-entry-main, .quick-open-results, .project-search-results, .editor-tab-icon) .file-type-icon-gitignore { color: var(--ui-warning, #7d520c); }
 :is(.file-entry-main, .quick-open-results, .project-search-results, .editor-tab-icon, .new-file-types) .file-type-icon-markdown { color: var(--ui-info, #3d6da8); }
 :is(.file-entry-main, .quick-open-results, .project-search-results, .editor-tab-icon, .new-file-types) .file-type-icon-text { color: var(--ui-muted, #69766f); }
 :is(.file-entry-main, .quick-open-results, .project-search-results, .editor-tab-icon) .file-type-icon-code { color: var(--ui-accent, #28724e); }

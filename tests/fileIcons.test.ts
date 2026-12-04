@@ -24,4 +24,11 @@ describe("project file icons", () => {
     expect(renderToStaticMarkup(createElement(FileTypeIcon, { path: "unknown.custom" }))).toContain("file-type-icon-file");
     expect(renderToStaticMarkup(createElement(FileTypeIcon, { path: "unknown.custom" }))).not.toContain("lucide-file-text");
   });
+
+  it("uses a dedicated Git ignore icon for the exact basename, including nested paths", () => {
+    expect(fileIconKind(".gitignore")).toBe("gitignore");
+    expect(fileIconKind("chapters/.gitignore")).toBe("gitignore");
+    expect(fileIconKind(".gitignore.txt")).toBe("text");
+    expect(renderToStaticMarkup(createElement(FileTypeIcon, { path: ".gitignore" }))).toContain("lucide-git-branch-minus");
+  });
 });
