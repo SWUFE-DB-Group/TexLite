@@ -352,7 +352,31 @@ Avoid putting a password into shell history on a shared host.
 | `texlite logs` | Stream PM2-managed logs. |
 | `texlite requirements` | Check host tools without loading TexLite configuration or data. |
 | `texlite doctor` | Show configuration/application checks and a table of required and optional host software. Add `--json` for scripts. |
+| `texlite clean` | Clean disposable files and caches for a stopped TexLite instance. Use `--dry-run` to preview or `--json` for counts and issues. |
 | `texlite config` | Print effective configuration and paths without changing them. |
+
+### Cleaning unused files
+
+Use `texlite clean --dry-run` to estimate what can be removed. Stop the server
+with your normal service manager, then run `texlite clean` (with the same
+`--config` if you use one). The command refuses to delete anything while
+another TexLite process owns the data directory. It does not stop or restart
+the service for you.
+
+Cleaning is limited to this instance's data directory: temporary downloads,
+upload staging files, template download caches, incremental LaTeX caches, and
+unpublished compiler run directories. The latest published PDF and its run
+(including SyncTeX, artifacts and submission inputs) are kept. Project files,
+the database, logs, snapshots, recovery backups, agent data and host-wide
+temporary directories are not touched. Cleared caches are rebuilt or fetched
+again when needed.
+
+The command reports file and directory counts and the total size of the files
+removed. It prints `Nothing to clean.` when no candidates exist, and reports
+skipped paths if it cannot safely finish. `--json` gives the same counts
+without interactive progress output.
+
+### Managed service
 
 `start`, `stop`, `restart`, `status`, and `logs` use the PM2 runtime bundled
 with the global npm package—no separate global PM2 install is necessary.

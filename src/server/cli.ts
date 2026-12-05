@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { createInterface } from "node:readline/promises";
-import { stdin, stdout } from "node:process";
+import { stderr, stdin, stdout } from "node:process";
 import { fileURLToPath } from "node:url";
 import { CONFIG_DEFAULTS, loadConfig } from "./config.js";
 import { activeAdminCount, openDatabase } from "./db.js";
@@ -16,11 +16,13 @@ import { resolveConfigPath } from "./runtimePaths.js";
 import { basePathHref } from "../shared/basePath.js";
 import { isValidUsername } from "../shared/usernames.js";
 import { TikzGalleryLibrary } from "./tikzGallery.js";
+import { cleanDataDirectory, type CleanupProgress, type CleanupReport } from "./dataCleanup.js";
 
 export interface CliOptions {
   command: string;
   configPath?: string;
   json: boolean;
+  dryRun?: true;
 }
 
 export interface DoctorApplicationCheck {
@@ -57,6 +59,7 @@ Commands:
   restart       Restart (or start) the PM2-managed server.
   logs          Stream logs from the PM2-managed server.
   doctor        Check configuration, application state, and host dependencies.
+  clean         Remove disposable files and caches from a stopped TexLite instance.
   requirements  Check host software without loading TexLite configuration.
   config        Print the effective configuration as JSON without changing it.
   help          Show this help message.
@@ -65,7 +68,8 @@ Commands:
 Options:
   --config PATH  Use this configuration file instead of TEXLITE_CONFIG or the XDG default.
                  Requirements does not accept this option.
-  --json         Print status, doctor, or requirements results as JSON for scripts.
+  --json         Print status, doctor, clean, or requirements results as JSON for scripts.
+  --dry-run      Show what clean would remove without deleting anything.
   -h, --help     Show this help message.
   -v, --version  Print the installed TexLite version.
 `;
@@ -74,12 +78,14 @@ export function parseArgs(args: string[]): CliOptions {
   let command = "help";
   let configPath: string | undefined;
   let json = false;
+  let dryRun = false;
   for (let index = 0; index < args.length; index += 1) {
     const argument = args[index];
     if (!argument) continue;
     if (argument === "-h" || argument === "--help") return { command: "help", configPath, json };
     if (argument === "-v" || argument === "--version") return { command: "version", configPath, json };
     if (argument === "--json") { json = true; continue; }
+    if (argument === "--dry-run") { dryRun = true; continue; }
     if (argument === "--config") {
       const value = args[++index];
       if (!value) throw new Error("--config requires a configuration file path");
@@ -99,7 +105,8 @@ export function parseArgs(args: string[]): CliOptions {
   if (command === "requirements" && configPath) {
     throw new Error("`texlite requirements` does not use --config.");
   }
-  return { command, configPath, json };
+  if (dryRun && command !== "clean") throw new Error("--dry-run is only supported by `texlite clean`.");
+  return { command, configPath, json, ...(dryRun ? { dryRun: true } : {}) };
 }
 
 function output(message: string): void {
@@ -225,6 +232,45 @@ async function requirements(options: CliOptions): Promise<void> {
   const report: RequirementsReport = { hostTools, ok: hostRequirementsSatisfied(hostTools) };
   output(options.json ? JSON.stringify(report, null, 2) : formatRequirementsReport(report, terminalColorsEnabled()));
   if (!report.ok) process.exitCode = 2;
+}
+
+function cleanupSize(bytes: number): string {
+  const units = ["B", "KiB", "MiB", "GiB", "TiB"];
+  let unit = 0;
+  while (bytes >= 1024 && unit < units.length - 1) { bytes /= 1024; unit++; }
+  return `${unit ? bytes.toFixed(1) : bytes} ${units[unit]}`;
+}
+
+export function formatCleanupReport(report: CleanupReport): string {
+  const counts = report.dryRun ? report.candidates : report.removed;
+  const hasItems = counts.files > 0 || counts.directories > 0;
+  const stats = `${counts.files} file${counts.files === 1 ? "" : "s"} and ${counts.directories} director${counts.directories === 1 ? "y" : "ies"} (${cleanupSize(counts.bytes)}).`;
+  const result = hasItems ? `${report.dryRun ? "Would remove" : "Removed"} ${stats}`
+    : report.issues.length ? (report.dryRun ? "No safe cleanup candidates found." : "No items cleaned.") : "Nothing to clean.";
+  return [result, ...report.issues.map(({ path, message }) => `  Skipped ${JSON.stringify(path)}: ${message}`)].join("\n");
+}
+
+async function clean(options: CliOptions): Promise<void> {
+  const { config } = await loadValidatedConfig(options);
+  let progressWritten = false;
+  let lastUpdate = 0;
+  if (!options.json) stderr.write("Scanning for disposable TexLite files…\n");
+  const onProgress = options.json ? undefined : ({ completed, total, removed }: CleanupProgress) => {
+    if (!stderr.isTTY) {
+      if (!completed) stderr.write(`Cleaning ${total} item${total === 1 ? "" : "s"}…\n`);
+      return;
+    }
+    if (completed && completed < total && Date.now() - lastUpdate < 80) return;
+    lastUpdate = Date.now();
+    progressWritten = true;
+    const filled = Math.floor(20 * completed / total);
+    stderr.write(`\r\u001b[2KCleaning [${"#".repeat(filled)}${"-".repeat(20 - filled)}] ${completed}/${total} · ${cleanupSize(removed.bytes)}`);
+  };
+  let report: CleanupReport;
+  try { report = await cleanDataDirectory(config, { dryRun: options.dryRun, onProgress }); }
+  finally { if (progressWritten) stderr.write("\n"); }
+  output(options.json ? JSON.stringify(report, null, 2) : formatCleanupReport(report));
+  if (report.issues.length) process.exitCode = 2;
 }
 
 function inspectDoctorApplication(config: Awaited<ReturnType<typeof loadValidatedConfig>>["config"], configPath: string): DoctorApplicationCheck[] {
@@ -515,6 +561,7 @@ async function run(options: CliOptions): Promise<void> {
     case "status": await status(options); return;
     case "stop": await stop(options); return;
     case "doctor": await doctor(options); return;
+    case "clean": await clean(options); return;
     case "requirements": await requirements(options); return;
     case "config": await printConfig(options); return;
     case "logs": {

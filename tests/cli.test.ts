@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatDoctorReport, formatProcessStatus, formatRequirementsReport, parseArgs, type DoctorReport, type RequirementsReport } from "../src/server/cli.js";
+import { formatCleanupReport, formatDoctorReport, formatProcessStatus, formatRequirementsReport, parseArgs, type DoctorReport, type RequirementsReport } from "../src/server/cli.js";
 import type { ProcessStatus } from "../src/server/pm2.js";
 
 describe("CLI argument parsing", () => {
@@ -34,6 +34,15 @@ describe("CLI argument parsing", () => {
 
   it("rejects the obsolete Git-only doctor flag", () => {
     expect(() => parseArgs(["doctor", "--git"])).toThrow("Unknown option: --git");
+  });
+
+  it("accepts clean previews and reports an empty scan explicitly", () => {
+    expect(parseArgs(["--dry-run", "clean", "--json"])).toEqual({ command: "clean", configPath: undefined, json: true, dryRun: true });
+    expect(() => parseArgs(["start", "--dry-run"])).toThrow("only supported by `texlite clean`");
+    const empty = { files: 0, directories: 0, bytes: 0 };
+    expect(formatCleanupReport({ dryRun: false, candidates: empty, removed: empty, issues: [] })).toBe("Nothing to clean.");
+    expect(formatCleanupReport({ dryRun: true, candidates: { ...empty, files: 1, bytes: 1024 }, removed: empty, issues: [] }))
+      .toBe("Would remove 1 file and 0 directories (1.0 KiB).");
   });
 
   it("formats a healthy process like a service status", () => {
