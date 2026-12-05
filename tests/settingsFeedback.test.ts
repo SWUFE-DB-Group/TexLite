@@ -36,7 +36,8 @@ afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi
 
 const status = () => host.querySelector(".operation-success")?.textContent;
 const autosaveFeedback = () => host.querySelector(".settings-autosave-status")?.textContent;
-const saveFeedback = () => host.querySelector(".drawer-settings-save span")?.textContent;
+const compilerSave = "#settings-panel-compiler .settings-save";
+const saveFeedback = () => host.querySelector(compilerSave)?.textContent;
 const click = (selector: string) => act(async () => host.querySelector<HTMLButtonElement>(selector)!.click());
 function changeText(input: HTMLInputElement, value: string) {
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
@@ -59,7 +60,7 @@ describe("settings save feedback", () => {
     expect([...engine.options].filter((option) => !option.disabled).map((option) => option.value)).toEqual(["xelatex"]);
     expect(engine.selectedOptions[0]).toMatchObject({ disabled: true });
     expect(engine.selectedOptions[0].textContent).toContain("LuaLaTeX");
-    await click(".drawer-settings-save");
+    await click(compilerSave);
     expect(vi.mocked(api).mock.calls.some(([, options]) => options?.method === "PATCH")).toBe(false);
   });
 
@@ -71,7 +72,7 @@ describe("settings save feedback", () => {
       (select) => select.parentElement?.textContent?.includes("projectSettings.engine")
     )!;
     expect(engine.value).toBe("xelatex");
-    await click(".drawer-settings-save");
+    await click(compilerSave);
     expect(vi.mocked(api).mock.calls.some(([, options]) => options?.method === "PATCH")).toBe(false);
   });
 
@@ -112,7 +113,7 @@ describe("settings save feedback", () => {
       textarea.dispatchEvent(new Event("input", { bubbles: true }));
     });
     vi.mocked(api).mockResolvedValueOnce({ project: { ...project, texFmtConfig: "wrap = true\nwraplen = 90" } });
-    await click(".drawer-settings-save");
+    await click(compilerSave);
     const patchCall = vi.mocked(api).mock.calls.find(([, options]) => options?.method === "PATCH")!;
     expect(JSON.parse(patchCall[1]!.body as string)).toEqual({
       texFmtConfig: "wrap = true\nwraplen = 90",
@@ -130,7 +131,7 @@ describe("settings save feedback", () => {
   it("auto-applies local editor and terminal preferences immediately and keeps explicit save for compiler settings", async () => {
     const onEditorPreferences = vi.fn();
     await settings(onEditorPreferences);
-    expect(host.querySelector(".drawer-settings-save")).toBeNull();
+    expect(host.querySelector(".settings-drawer-title .save-button")).toBeNull();
     expect(host.querySelector("#settings-panel-appearance .settings-save")).toBeNull();
     await click('#settings-panel-appearance input[type="checkbox"]');
     expect(onEditorPreferences).toHaveBeenCalledOnce();
@@ -140,7 +141,7 @@ describe("settings save feedback", () => {
     expect(autosaveFeedback()).toBeUndefined();
 
     await click("#settings-tab-terminal");
-    expect(host.querySelector(".drawer-settings-save")).toBeNull();
+    expect(host.querySelector(".settings-drawer-title .save-button")).toBeNull();
     expect(host.querySelector("#settings-panel-terminal .settings-save")).toBeNull();
     await click('#settings-panel-terminal input[type="checkbox"]');
     expect(autosaveFeedback()).toBe("editor.saved");
@@ -148,8 +149,9 @@ describe("settings save feedback", () => {
     expect(autosaveFeedback()).toBeUndefined();
 
     await click("#settings-tab-compiler");
-    expect(host.querySelector(".drawer-settings-save")?.textContent).toBe("common.save");
-    expect(host.querySelector("#settings-panel-compiler .settings-save")?.textContent).toBe("projectSettings.saveCompiler");
+    expect(host.querySelector(".settings-drawer-title .save-button")).toBeNull();
+    expect(host.querySelectorAll(".project-settings .save-button")).toHaveLength(1);
+    expect(saveFeedback()).toBe("projectSettings.saveCompiler");
   });
 
   it("allows a read-only collaborator to hide the PDF outline as a local preference", async () => {
@@ -187,26 +189,26 @@ describe("settings save feedback", () => {
     await click('#settings-panel-compiler input[type="checkbox"]');
     let resolve!: (value: { project: Project }) => void;
     vi.mocked(api).mockImplementationOnce(() => new Promise((yes) => { resolve = yes; }));
-    await click(".drawer-settings-save");
-    expect(saveFeedback()).toBe("common.save"); expect(host.querySelector<HTMLButtonElement>(".drawer-settings-save")!.disabled).toBe(true);
-    await click(".drawer-settings-save");
+    await click(compilerSave);
+    expect(saveFeedback()).toBe("projectSettings.saveCompiler"); expect(host.querySelector<HTMLButtonElement>(compilerSave)!.disabled).toBe(true);
+    await click(compilerSave);
     expect(vi.mocked(api).mock.calls.filter(([, options]) => options?.method === "PATCH")).toHaveLength(1);
     const request = vi.mocked(api).mock.calls.find(([, options]) => options?.method === "PATCH")!;
     expect(JSON.parse(request[1]!.body as string)).toEqual({ chktexEnabled: true, expectedSettings: { chktexEnabled: false } });
     await act(async () => resolve({ project: { ...project, chktexEnabled: true } }));
     expect(onProject).toHaveBeenCalledOnce(); expect(saveFeedback()).toBe("editor.saved");
-    expect(host.querySelector(".settings-save")?.textContent).toBe("editor.saved");
+    expect(autosaveFeedback()).toBeUndefined();
     expect(status()).toBeUndefined();
   });
 
   it("distinguishes unchanged settings from an unsuccessful server save", async () => {
     await settings(); await click("#settings-tab-compiler");
-    await click(".drawer-settings-save"); expect(saveFeedback()).toBe("common.noChangesToSave");
+    await click(compilerSave); expect(saveFeedback()).toBe("common.noChangesToSave");
     expect(status()).toBeUndefined();
     await click('#settings-panel-compiler input[type="checkbox"]');
     vi.mocked(api).mockRejectedValueOnce(new Error("Server rejected save"));
-    await click(".drawer-settings-save");
-    expect(saveFeedback()).toBe("common.save"); expect(host.querySelector(".error")).not.toBeNull();
+    await click(compilerSave);
+    expect(saveFeedback()).toBe("projectSettings.saveCompiler"); expect(host.querySelector(".error")).not.toBeNull();
   });
 
   it("does not show another tab's success, including a compiler response arriving after switching tabs", async () => {
@@ -218,15 +220,14 @@ describe("settings save feedback", () => {
     await click('#settings-panel-compiler input[type="checkbox"]');
     let resolve!: (value: { project: Project }) => void;
     vi.mocked(api).mockImplementationOnce(() => new Promise((yes) => { resolve = yes; }));
-    await click(".drawer-settings-save");
+    await click(compilerSave);
     await click("#settings-tab-terminal");
     await act(async () => resolve({ project: { ...project, chktexEnabled: true } }));
     expect(autosaveFeedback()).toBeUndefined();
     await click("#settings-tab-compiler");
     expect(saveFeedback()).toBe("editor.saved");
     await act(async () => vi.advanceTimersByTime(2000));
-    expect(saveFeedback()).toBe("common.save");
-    expect(host.querySelector(".settings-save")?.textContent).toBe("projectSettings.saveCompiler");
+    expect(saveFeedback()).toBe("projectSettings.saveCompiler");
   });
 
   it("restarts feedback for consecutive changes instead of clearing at the first deadline", async () => {

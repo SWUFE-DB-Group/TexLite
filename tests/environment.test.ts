@@ -15,7 +15,7 @@ describe("startup environment checks", () => {
   it("checks all compiler engines and honors the configured latexmk executable", async () => {
     const tools = await inspectCompilerEnvironment(testConfig());
     expect(tools.find(({ id }) => id === "latexmk")).toMatchObject({ command: process.execPath, status: "installed", version: process.version });
-    expect(tools.map(({ id }) => id)).toEqual(["texlive", "pdflatex", "xelatex", "lualatex", "latexmk", "bibtex", "biber", "texcount", "chktex"]);
+    expect(tools.map(({ id }) => id)).toEqual(["texlive", "pdflatex", "xelatex", "lualatex", "latexmk", "latexdiff", "bibtex", "biber", "texcount", "chktex"]);
     expect(tools.every(({ requirement }) => requirement === "optional")).toBe(true);
   });
 

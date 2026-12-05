@@ -1507,8 +1507,6 @@ button.pdf-outline-item:hover, .pdf-outline-close:hover { background: var(--ui-h
 .drawer-title button:hover { background: var(--ui-hover, #edf1ee); }
 .drawer-title-actions { min-width: 0; display: flex; align-items: center; gap: 4px; }
 .settings-drawer-title > strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-:root .drawer-title .drawer-settings-save { width: auto; min-width: 0; min-height: 28px; padding: 0 7px; font-size: 11px; line-height: 1; }
-.drawer-title .drawer-settings-save span { overflow: hidden; text-overflow: ellipsis; }
 .settings-autosave-status { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border-radius: 999px; background: var(--ui-accent-bg, #e5f1ea); color: var(--ui-accent, #176b44); font-size: 11px; font-weight: 600; white-space: nowrap; animation: fade-in var(--motion-fast, 120ms) ease-out; }
 .drawer-title .drawer-mention-read-all { width: auto; min-width: 0; display: inline-flex; align-items: center; gap: 4px; padding: 4px 6px; border: 1px solid var(--ui-info-border, #cbd8f1); border-radius: 5px; background: var(--ui-surface, #f4f8ff); color: var(--ui-info, #285a99); font-size: 11px; font-weight: 700; line-height: 1; white-space: nowrap; }
 .drawer-title .drawer-mention-read-all:hover { border-color: var(--ui-info-border, #91add5); background: var(--ui-hover, #e7f0ff); color: var(--ui-info, #174d8e); }

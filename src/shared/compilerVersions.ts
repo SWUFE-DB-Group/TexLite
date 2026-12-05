@@ -4,6 +4,7 @@ export const COMPILER_VERSION_TOOLS = [
   { id: "texlive", name: "TeX Live" },
   ...LATEX_ENGINES.map((id) => ({ id, name: LATEX_ENGINE_LABELS[id] })),
   { id: "latexmk", name: "latexmk" },
+  { id: "latexdiff", name: "latexdiff" },
   { id: "bibtex", name: "BibTeX" },
   { id: "biber", name: "Biber" },
   { id: "texcount", name: "TeXcount" },

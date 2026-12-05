@@ -219,7 +219,6 @@ export function ProjectSettings({ onClose, project, projectId, site, files, dict
     if (saveTerminalPreferences(next)) confirmSave("terminal");
     else setError(t("projectSettings.appearanceSaveFailed"));
   };
-  const showCompilerSave = settingsTab === "compiler" && canManage;
   const addDictionaryWord = async () => {
     const word = dictionaryValue.trim();
     if (!word) return;
@@ -239,9 +238,13 @@ export function ProjectSettings({ onClose, project, projectId, site, files, dict
       setDictionaryError("");
     } catch (requestError) { setDictionaryError(errorMessage(requestError)); }
   };
-  return <><div className="drawer-title settings-drawer-title"><strong>{t("editor.projectSettings")}</strong><div className="drawer-title-actions">{showCompilerSave
-    ? <SaveButton className="drawer-settings-save" feedback={saveFeedback} saving={savingCompiler} onClick={() => void saveCompilerSettings()}>{t("common.save")}</SaveButton>
-    : saveFeedback && <span className="settings-autosave-status" role="status" aria-live="polite"><CheckCircle2 size={13} aria-hidden="true" /><span>{saveFeedback}</span></span>}<button type="button" aria-label={t("common.close")} onClick={onClose}><X size={17} /></button></div></div>
+  return <><div className="drawer-title settings-drawer-title">
+    <strong>{t("editor.projectSettings")}</strong>
+    <div className="drawer-title-actions">
+      {settingsTab !== "compiler" && saveFeedback && <span className="settings-autosave-status" role="status" aria-live="polite"><CheckCircle2 size={13} aria-hidden="true" /><span>{saveFeedback}</span></span>}
+      <button type="button" aria-label={t("common.close")} onClick={onClose}><X size={17} /></button>
+    </div>
+  </div>
     <div className="settings project-settings padded">
     {error && <p className="error">{error}</p>}
     <div className="settings-tabs" role="tablist" aria-label={t("common.settings")}>

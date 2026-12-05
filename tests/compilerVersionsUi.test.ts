@@ -47,11 +47,12 @@ describe("compiler version disclosure", () => {
     expect(api).toHaveBeenCalledTimes(1);
 
     await act(async () => finish({ tools: [
-      { id: "texlive", version: "2026" }, { id: "pdflatex", version: "1.40.29" }, { id: "xelatex", version: null }
+      { id: "texlive", version: "2026" }, { id: "pdflatex", version: "1.40.29" }, { id: "xelatex", version: null },
+      { id: "latexdiff", version: "1.4.0" }
     ] }));
     expect(host.querySelector('[aria-busy="true"]')).toBeNull();
     expect(displayedVersions()).toMatchObject({
-      "TeX Live": "2026", pdfLaTeX: "1.40.29",
+      "TeX Live": "2026", pdfLaTeX: "1.40.29", latexdiff: "1.4.0",
       XeLaTeX: i18n.t("projectSettings.unknownVersion"), latexmk: i18n.t("projectSettings.unknownVersion")
     });
   });

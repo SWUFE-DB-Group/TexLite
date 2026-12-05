@@ -2479,7 +2479,7 @@ Another UniqueTerm appears here.
     expect(response.statusCode).toBe(200);
     expect(response.headers["cache-control"]).toBe("no-store");
     const tools = response.json().tools as { id: string; version: string | null }[];
-    expect(tools.map(({ id }) => id)).toEqual(["texlive", "pdflatex", "xelatex", "lualatex", "latexmk", "bibtex", "biber", "texcount", "chktex"]);
+    expect(tools.map(({ id }) => id)).toEqual(["texlive", "pdflatex", "xelatex", "lualatex", "latexmk", "latexdiff", "bibtex", "biber", "texcount", "chktex"]);
     expect(tools.every((tool) => Object.keys(tool).sort().join(",") === "id,version")).toBe(true);
     expect(tools.every(({ version }) => version === null || /^\d[\w.-]*$/.test(version))).toBe(true);
   });
