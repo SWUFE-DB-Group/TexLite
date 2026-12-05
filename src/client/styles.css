@@ -2257,6 +2257,8 @@ button.pdf-outline-item:hover, .pdf-outline-close:hover { background: var(--ui-h
 .citation-collection-import > .info-popover-trigger { flex: none; margin-right: 6px; }
 .citation-folder-import p { margin: 0; overflow-wrap: anywhere; }
 .markdown-content { min-width: 0; color: var(--ui-text, #293d30); font-size: 13px; line-height: 1.7; overflow-wrap: anywhere; }
+/* Prose should remain emphasized even when the UI font has only upright faces. */
+.markdown-content :is(em, strong) { font-synthesis: weight style; }
 .markdown-content > :first-child { margin-top: 0; }
 .markdown-content > :last-child { margin-bottom: 0; }
 .markdown-content :is(h1, h2, h3, h4, h5, h6) { margin: 1.3em 0 .5em; color: inherit; font-size: 15px; font-weight: 600; line-height: 1.4; }

@@ -72,6 +72,15 @@ describe("Markdown preview", () => {
     return { ...handlers, ref };
   }
 
+  it("renders standard italic, bold, and combined Markdown emphasis", async () => {
+    await render({ source: "Plain *斜体* and _italic_; **bold**, __粗体__, ***bold italic***, and `**literal**`." });
+    const paragraph = host.querySelector(".workspace-markdown p")!;
+    expect([...paragraph.querySelectorAll("em")].map((node) => node.textContent)).toEqual(["斜体", "italic", "bold italic"]);
+    expect([...paragraph.querySelectorAll("strong")].map((node) => node.textContent)).toEqual(["bold", "粗体", "bold italic"]);
+    expect(paragraph.querySelector("em > strong, strong > em")?.textContent).toBe("bold italic");
+    expect(paragraph.querySelector("code")?.textContent).toBe("**literal**");
+  });
+
   it("renders project images and links inside the project, external links in a new tab, and no raw HTML", async () => {
     const { onOpenPath } = await render();
     const images = [...host.querySelectorAll("img")].map((image) => image.getAttribute("src"));
