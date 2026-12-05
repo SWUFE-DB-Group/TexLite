@@ -1,6 +1,7 @@
 import os from "node:os";
 import path from "node:path";
 import { agentLaunch, copyAgentSetting, executeAgentCommand, inspectTranscriptSession, transcriptIds } from "./common.js";
+import { refreshCodexAuth } from "./codexAuth.js";
 import type { AgentAdapter } from "./types.js";
 
 export const codexAdapter: AgentAdapter = {
@@ -19,7 +20,9 @@ export const codexAdapter: AgentAdapter = {
   async prepare(context) {
     const host = process.env.CODEX_HOME ?? path.join(os.homedir(), ".codex");
     const target = path.join(context.stateDirectory, "codex");
-    await copyAgentSetting(path.join(host, "auth.json"), path.join(target, "auth.json"));
+    const hostAuth = path.join(host, "auth.json"), taskAuth = path.join(target, "auth.json");
+    await copyAgentSetting(hostAuth, taskAuth);
+    if (context.nativeSessionId) await refreshCodexAuth(hostAuth, taskAuth);
     await copyAgentSetting(path.join(host, "config.toml"), path.join(target, "config.toml"));
   },
   start(context) {

@@ -42,6 +42,28 @@ function fakeSharedOpenCode(sessions: string[] = ["ses_native"]): string {
 function sharedSessionId(): string { return `ses_texlite${context.taskId.replaceAll("-", "")}`; }
 function privateDatabasePath(): string { return path.join(context.stateDirectory, "data", "opencode", "opencode.db"); }
 
+function codexLogin(lastRefresh: string, label: string, {
+  issuer = "https://example.test", subject = "fixture-user", workspace = "fixture-workspace"
+} = {}): string {
+  const payload = Buffer.from(JSON.stringify({ iss: issuer, sub: subject })).toString("base64url");
+  return JSON.stringify({ auth_mode: "chatgpt", last_refresh: lastRefresh, tokens: {
+    id_token: `e30.${payload}.fixture`, account_id: workspace,
+    access_token: `access-${label}`, refresh_token: `refresh-${label}`
+  } });
+}
+
+function codexAuthFiles(hostContents: string | null, taskContents: string) {
+  const host = path.join(root, "host-codex");
+  const task = path.join(context.stateDirectory, "codex");
+  fs.mkdirSync(host);
+  fs.mkdirSync(task, { recursive: true });
+  const hostAuth = path.join(host, "auth.json"), taskAuth = path.join(task, "auth.json");
+  if (hostContents !== null) fs.writeFileSync(hostAuth, hostContents);
+  fs.writeFileSync(taskAuth, taskContents);
+  vi.stubEnv("CODEX_HOME", host);
+  return { hostAuth, taskAuth, task };
+}
+
 beforeEach(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), "texlite-agent-adapters-"));
   vi.stubEnv("XDG_DATA_HOME", path.join(root, "host-data"));
@@ -83,6 +105,62 @@ describe("native agent adapters", () => {
     expect(fs.readFileSync(auth, "utf8")).toBe("refreshed task credentials");
     await codexAdapter.cleanup(context);
     expect(fs.readFileSync(path.join(host, "sessions", "unrelated"), "utf8")).toBe("keep");
+  });
+
+  it("copies a newer host login only when resuming, regardless of file modification time", async () => {
+    const oldLogin = codexLogin("2026-10-01T00:00:00Z", "task");
+    const newLogin = codexLogin("2026-10-02T00:00:00.123456Z", "host");
+    const { hostAuth, taskAuth, task } = codexAuthFiles(newLogin, oldLogin);
+    fs.utimesSync(hostAuth, new Date("2026-10-01"), new Date("2026-10-01"));
+    fs.utimesSync(taskAuth, new Date("2026-10-03"), new Date("2026-10-03"));
+    const sessions = path.join(task, "sessions");
+    fs.mkdirSync(sessions);
+    const transcript = path.join(sessions, `rollout-${context.taskId}.jsonl`);
+    fs.writeFileSync(transcript, "fixture transcript");
+
+    await codexAdapter.prepare(context);
+    expect(fs.readFileSync(taskAuth, "utf8")).toBe(oldLogin);
+
+    const resumed = { ...context, nativeSessionId: context.taskId };
+    await codexAdapter.prepare(resumed);
+    expect(fs.readFileSync(taskAuth, "utf8")).toBe(newLogin);
+    expect(fs.readFileSync(hostAuth, "utf8")).toBe(newLogin);
+    expect(fs.readFileSync(transcript, "utf8")).toBe("fixture transcript");
+    expect(codexAdapter.resume(resumed).args.slice(0, 2)).toEqual(["resume", context.taskId]);
+    if (process.platform !== "win32") expect(fs.statSync(taskAuth).mode & 0o777).toBe(0o600);
+    expect(fs.readdirSync(task).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+  });
+
+  it.each([
+    ["an older login", codexLogin("2026-09-30T00:00:00Z", "host")],
+    ["an equal refresh time", codexLogin("2026-10-01T00:00:00Z", "host")],
+    ["an invalid refresh time", codexLogin("not a date", "host")],
+    ["another user in the same workspace", codexLogin("2026-10-02T00:00:00Z", "host", { subject: "another-user" })],
+    ["another workspace for the same user", codexLogin("2026-10-02T00:00:00Z", "host", { workspace: "another-workspace" })],
+    ["another issuer", codexLogin("2026-10-02T00:00:00Z", "host", { issuer: "https://another.example.test" })],
+    ["an API key", '{"auth_mode":"apikey","OPENAI_API_KEY":"fixture-only","last_refresh":"2026-10-02T00:00:00Z"}'],
+    ["a malformed host file", "invalid JSON"],
+    ["no host auth file", null]
+  ] as const)("keeps the task's existing Codex login when the host has %s", async (_scenario, hostLogin) => {
+    const saved = codexLogin("2026-10-01T00:00:00Z", "task");
+    const { taskAuth } = codexAuthFiles(hostLogin, saved);
+    await codexAdapter.prepare({ ...context, nativeSessionId: context.taskId });
+    expect(fs.readFileSync(taskAuth, "utf8")).toBe(saved);
+  });
+
+  it("does not replace a task login whose identity cannot be determined", async () => {
+    const { taskAuth } = codexAuthFiles(codexLogin("2026-10-02T00:00:00Z", "host"), "unrecognized task credentials");
+    await codexAdapter.prepare({ ...context, nativeSessionId: context.taskId });
+    expect(fs.readFileSync(taskAuth, "utf8")).toBe("unrecognized task credentials");
+  });
+
+  it("keeps the old Codex login intact if installing the replacement fails", async () => {
+    const saved = codexLogin("2026-10-01T00:00:00Z", "task");
+    const { taskAuth, task } = codexAuthFiles(codexLogin("2026-10-02T00:00:00Z", "host"), saved);
+    vi.spyOn(fs.promises, "rename").mockRejectedValueOnce(new Error("fixture write failure"));
+    await expect(codexAdapter.prepare({ ...context, nativeSessionId: context.taskId })).rejects.toThrow("fixture write failure");
+    expect(fs.readFileSync(taskAuth, "utf8")).toBe(saved);
+    expect(fs.readdirSync(task)).toEqual(["auth.json"]);
   });
 
   it("locates only a unique Codex context rather than selecting another task's latest conversation", async () => {

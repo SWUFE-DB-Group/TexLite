@@ -743,6 +743,11 @@ identified retrospectively.
 | OpenCode | New V2 tasks share the host database, sign-ins and native history. Bind a separate session ID per task and use `--standalone` to own the execution process tree. Existing private conversations keep their original state. | Delete only the task's registered native session, verify deletion, then remove its task directory. Never remove the shared database or host credentials. |
 | Claude Code | Share the service account's native configuration, credentials and initialization state; start with a task UUID and resume that exact ID. | Remove only the registered session's transcripts and session-scoped files; keep host settings and unrelated conversations. |
 
+When resuming Codex, TexLite replaces the task's existing file-backed ChatGPT
+login only if the service account's `auth.json` belongs to the same user and
+workspace and has a newer `last_refresh`. File modification times are ignored.
+This does not change the task's conversation or the host's credentials.
+
 Task deletion records native-cleanup completion in the database before removing
 the task's local files. If local removal fails or the service restarts, retrying
 deletion finishes that step without needing a removed session binding or an
