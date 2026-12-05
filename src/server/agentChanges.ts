@@ -24,7 +24,7 @@ export interface AgentChangeStep {
   spans: readonly EditHistorySpan[];
 }
 
-/** Grouped changes larger than this have no line diff preview. */
+/** Each side of a grouped change is bounded independently. */
 export const MAX_AGENT_CHANGE_PREVIEW_CHARS = 8_000;
 /** Replacements from one write this close together are reviewed as one change. */
 const GROUP_GAP_CHARS = 80;
@@ -36,6 +36,7 @@ interface TrackedChange {
   deleted: string;
   inserted: string;
   pieces: AgentChangeRange[];
+  truncated: boolean;
   /** Position of a pure deletion; null for a replacement or insertion. */
   anchor: number | null;
   /** Someone later inserted text at this deletion, so its preview would be wrong. */
@@ -57,6 +58,7 @@ export function collectAgentChanges(steps: readonly AgentChangeStep[], content: 
         at: step.createdAt,
         deleted: span.truncated ? "" : span.deletedPreview,
         inserted: span.truncated ? "" : span.insertedPreview,
+        truncated: span.truncated,
         pieces: span.insertedLength > 0 ? [{ from: span.afterStart, to: span.afterEnd }] : [],
         anchor: span.insertedLength > 0 ? null : span.afterStart
       });
@@ -149,38 +151,16 @@ function groupChanges(changes: readonly TrackedChange[], content: string): Agent
   return groups.map((group) => describe(group, content));
 }
 
-/** Letters and digits of scripts written with spaces; a CJK run is not one word. */
-const WORD_CHARACTER = /(?![\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}])[\p{L}\p{N}]/u;
-
-interface DisplayPiece extends AgentChangeRange { intact: boolean }
-
-/**
- * Highlighted ranges. A character diff keeps letters that a rewrite happens to
- * share, so "paper" can come back as "p", "ape" and "r". Text that still stands
- * as written is shown in whole words, joined across plain spaces; text a later
- * edit trimmed keeps its exact surviving ranges.
- */
-function displayPieces(group: readonly Located[], content: string): AgentChangeRange[] {
-  const pieces: DisplayPiece[] = group.flatMap((change) => {
-    const intact = change.pieces.length === 1 && change.inserted.length > 0
-      && content.slice(change.pieces[0].from, change.pieces[0].to) === change.inserted;
-    return change.pieces.map((piece) => {
-      if (!intact) return { ...piece, intact };
-      let { from, to } = piece;
-      if (WORD_CHARACTER.test(content[from])) while (from > 0 && WORD_CHARACTER.test(content[from - 1])) from -= 1;
-      if (WORD_CHARACTER.test(content[to - 1])) while (to < content.length && WORD_CHARACTER.test(content[to])) to += 1;
-      return { from, to, intact };
-    });
-  }).sort((left, right) => left.from - right.from);
-  const merged: DisplayPiece[] = [];
+/** Coalesce touching ranges without ever colouring the context between them. */
+function mergePieces(pieces: AgentChangeRange[]): AgentChangeRange[] {
+  const merged: AgentChangeRange[] = [];
+  pieces.sort((left, right) => left.from - right.from);
   for (const piece of pieces) {
     const last = merged.at(-1);
-    if (last && (piece.from <= last.to || (last.intact && piece.intact && /^[ \t]+$/.test(content.slice(last.to, piece.from))))) {
-      last.to = Math.max(last.to, piece.to);
-      last.intact &&= piece.intact;
-    } else merged.push({ ...piece });
+    if (last && piece.from <= last.to) last.to = Math.max(last.to, piece.to);
+    else merged.push({ ...piece });
   }
-  return merged.map(({ from, to }) => ({ from, to }));
+  return merged;
 }
 
 function describe(group: readonly Located[], content: string): AgentChange {
@@ -188,22 +168,28 @@ function describe(group: readonly Located[], content: string): AgentChange {
   const end = Math.max(...group.map((change) => change.end));
   // lastIndexOf treats -1 as 0, and would find a newline at the very start.
   const lineStart = start === 0 ? 0 : content.lastIndexOf("\n", start - 1) + 1;
-  const pieces = displayPieces(group, content);
-  const from = Math.min(start, pieces[0]?.from ?? start);
-  const to = Math.max(end, pieces.at(-1)?.to ?? end);
+  const pieces = mergePieces(group.flatMap((change) => change.pieces));
   const newline = content.indexOf("\n", end);
-  const lineEnd = newline < 0 ? content.length : newline;
+  // Include the newline if needed to complete a CRLF split by a recorded
+  // edit, on either side of the comparison.
+  const trailingCr = content[newline - 1] === "\r";
+  const changedLineEnding = newline === end && (trailingCr
+    || group.some((change) => change.end === end && change.deleted.endsWith("\r")));
+  const lineEnd = newline < 0 ? content.length
+    : changedLineEnding ? newline + 1 : trailingCr ? newline - 1 : newline;
   const after = lineEnd - lineStart <= MAX_AGENT_CHANGE_PREVIEW_CHARS ? content.slice(lineStart, lineEnd) : null;
+  const before = after === null ? null : reconstructBefore(group, after, lineStart);
   return {
     id: group[0].id,
     ids: group.map((change) => change.id),
     at: group.reduce((latest, change) => change.at > latest ? change.at : latest, group[0].at),
-    from,
-    to,
+    from: start,
+    to: end,
     line: lineAndColumnAt(content, start).line,
     pieces,
     anchors: group.flatMap((change) => change.anchor === null ? [] : [change.anchor]),
-    before: after === null ? null : reconstructBefore(group, after, lineStart),
+    before: before?.text ?? null,
+    beforePieces: before?.pieces ?? [],
     after,
     afterFrom: lineStart
   };
@@ -214,20 +200,47 @@ function describe(group: readonly Located[], content: string): AgentChange {
  * every replacement still stands as written; otherwise later edits are mixed
  * in and no preview is offered rather than a misleading one.
  */
-function reconstructBefore(group: readonly Located[], after: string, offset: number): string | null {
-  let before = after;
-  for (const change of [...group].reverse()) {
-    if (change.anchor !== null) {
-      if (change.touched) return null;
-      before = before.slice(0, change.anchor - offset) + change.deleted + before.slice(change.anchor - offset);
-      continue;
-    }
-    const [piece] = change.pieces;
-    if (change.pieces.length !== 1 || piece.to - piece.from !== change.inserted.length
-      || after.slice(piece.from - offset, piece.to - offset) !== change.inserted) return null;
-    before = before.slice(0, piece.from - offset) + change.deleted + before.slice(piece.to - offset);
+function reconstructBefore(group: readonly Located[], after: string, offset: number): { text: string; pieces: AgentChangeRange[] } | null {
+  const parts: string[] = [];
+  const pieces: AgentChangeRange[] = [];
+  let cursor = 0, length = 0;
+  for (const change of group) {
+    const from = change.start - offset, to = change.end - offset;
+    if (change.truncated || change.touched || from < cursor || to > after.length) return null;
+    if (change.anchor === null && (change.pieces.length !== 1 || after.slice(from, to) !== change.inserted)) return null;
+    const context = after.slice(cursor, from);
+    const deletedFrom = length + context.length;
+    length = deletedFrom + change.deleted.length;
+    if (length > MAX_AGENT_CHANGE_PREVIEW_CHARS) return null;
+    parts.push(context, change.deleted);
+    if (length > deletedFrom) pieces.push({ from: deletedFrom, to: length });
+    cursor = to;
   }
-  return before;
+  if (length + after.length - cursor > MAX_AGENT_CHANGE_PREVIEW_CHARS) return null;
+  parts.push(after.slice(cursor));
+  return { text: parts.join(""), pieces: mergePieces(pieces) };
+}
+
+function normalizeSource(text: string): { source: string; position: (offset: number) => number } {
+  if (!text.includes("\r")) return { source: text, position: (offset) => offset };
+  const removed: number[] = [];
+  for (let index = text.indexOf("\r\n"); index >= 0; index = text.indexOf("\r\n", index + 2)) removed.push(index);
+  return {
+    source: text.replace(/\r\n?/g, "\n"),
+    position: (offset) => {
+      let low = 0;
+      let high = removed.length;
+      while (low < high) {
+        const middle = (low + high) >> 1;
+        if (removed[middle] < offset) low = middle + 1; else high = middle;
+      }
+      return offset - low;
+    }
+  };
+}
+
+function normalizedPieces(pieces: AgentChangeRange[], position: (offset: number) => number): AgentChangeRange[] {
+  return mergePieces(pieces.map(({ from, to }) => ({ from: position(from), to: position(to) })).filter(({ from, to }) => from < to));
 }
 
 /**
@@ -236,33 +249,28 @@ function reconstructBefore(group: readonly Located[], after: string, offset: num
  * and offsets land on the same characters.
  */
 export function normalizeAgentChangeLineEndings(changes: readonly AgentChange[], content: string): { source: string; changes: readonly AgentChange[] } {
-  if (!content.includes("\r")) return { source: content, changes };
-  const removed: number[] = [];
-  for (let index = content.indexOf("\r\n"); index >= 0; index = content.indexOf("\r\n", index + 2)) removed.push(index);
-  const position = (offset: number) => {
-    let low = 0;
-    let high = removed.length;
-    while (low < high) {
-      const middle = (low + high) >> 1;
-      if (removed[middle] < offset) low = middle + 1; else high = middle;
-    }
-    return offset - low;
-  };
-  const source = content.replace(/\r\n?/g, "\n");
-  // A preview ends where the line's "\n" begins, which can leave its "\r" behind.
-  const preview = (value: string | null) => value?.replace(/\r$/, "").replace(/\r\n?/g, "\n") ?? null;
+  if (!content.includes("\r") && !changes.some((change) => change.before?.includes("\r"))) return { source: content, changes };
+  const { source, position } = normalizeSource(content);
   return {
     source,
-    changes: changes.map((change) => ({
-      ...change,
-      from: position(change.from),
-      to: position(change.to),
-      line: lineAndColumnAt(source, position(change.from)).line,
-      pieces: change.pieces.map((piece) => ({ from: position(piece.from), to: position(piece.to) })),
-      anchors: change.anchors.map(position),
-      before: preview(change.before),
-      after: preview(change.after),
-      afterFrom: position(change.afterFrom)
-    }))
+    changes: changes.flatMap((change) => {
+      const before = change.before === null ? null : normalizeSource(change.before);
+      const after = change.after?.replace(/\r\n?/g, "\n") ?? null;
+      // The editor does not expose changes that only switch EOL representation.
+      if (before && before.source === after) return [];
+      const from = position(change.from);
+      return [{
+        ...change,
+        from,
+        to: position(change.to),
+        line: lineAndColumnAt(source, from).line,
+        pieces: normalizedPieces(change.pieces, position),
+        anchors: change.anchors.map(position),
+        before: before?.source ?? null,
+        beforePieces: before ? normalizedPieces(change.beforePieces, before.position) : [],
+        after,
+        afterFrom: position(change.afterFrom)
+      }];
+    })
   };
 }

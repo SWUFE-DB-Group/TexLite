@@ -1,25 +1,44 @@
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, CheckCheck, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, FileText, GitCompareArrows, LoaderCircle, RefreshCw } from "lucide-react";
+import type { AgentChangeRange } from "../../shared/agentProtocol";
 import { formatDateTime } from "../dateTime";
-import { SuggestionDiff } from "../workspace/SuggestionDiff";
 import type { AgentChangeReview, PendingAgentChange } from "./useAgentChanges";
 
-/** The affected lines after the change, with the agent's surviving text marked. */
-function NewContent({ change }: { change: PendingAgentChange }) {
-  const after = change.after ?? "";
-  const parts: Array<{ text: string; agent: boolean }> = [];
+function HighlightedSource({ source, pieces, offset = 0, emphasis: Tag }: {
+  source: string; pieces: readonly AgentChangeRange[]; offset?: number; emphasis: "mark" | "ins" | "del";
+}) {
+  const parts = [];
   let cursor = 0;
-  for (const piece of [...change.pieces].sort((left, right) => left.from - right.from)) {
-    const from = Math.max(cursor, piece.from - change.afterFrom);
-    const to = Math.min(after.length, piece.to - change.afterFrom);
+  for (const piece of pieces) {
+    const from = Math.max(cursor, piece.from - offset);
+    const to = Math.min(source.length, piece.to - offset);
     if (to <= from) continue;
-    if (from > cursor) parts.push({ text: after.slice(cursor, from), agent: false });
-    parts.push({ text: after.slice(from, to), agent: true });
+    if (from > cursor) parts.push(<span key={cursor}>{source.slice(cursor, from)}</span>);
+    parts.push(<Tag key={from}>{source.slice(from, to)}</Tag>);
     cursor = to;
   }
-  if (cursor < after.length) parts.push({ text: after.slice(cursor), agent: false });
-  return <pre className="agent-review-content">{parts.map((part, index) => part.agent ? <mark key={index}>{part.text}</mark> : <span key={index}>{part.text}</span>)}</pre>;
+  if (cursor < source.length) parts.push(<span key={cursor}>{source.slice(cursor)}</span>);
+  return <>{parts}</>;
+}
+
+/** Keep the versions intact instead of weaving red and green fragments into one line. */
+function ChangeDiff({ before, beforePieces, after, pieces, afterFrom }: Pick<PendingAgentChange, "beforePieces" | "pieces" | "afterFrom"> & {
+  before: string; after: string;
+}) {
+  const { t } = useTranslation();
+  const beforeLabel = t("agents.beforeChange");
+  const afterLabel = t("agents.afterChange");
+  return <div className="agent-review-versions" role="group" aria-label={t("agents.diffTab")} tabIndex={0}>
+    <div className="agent-review-version">
+      <div className="agent-review-version-label" aria-hidden="true">{beforeLabel}</div>
+      <pre className="agent-review-source" aria-label={beforeLabel}><HighlightedSource source={before} pieces={beforePieces} emphasis="del" /></pre>
+    </div>
+    <div className="agent-review-version">
+      <div className="agent-review-version-label" aria-hidden="true">{afterLabel}</div>
+      <pre className="agent-review-source" aria-label={afterLabel}><HighlightedSource source={after} pieces={pieces} offset={afterFrom} emphasis="ins" /></pre>
+    </div>
+  </div>;
 }
 
 /**
@@ -112,9 +131,11 @@ export function AgentChangesReview({ review, activeId, onShow, focus = null }: {
       </div>
       <div id="agent-review-panel" role="tabpanel" aria-labelledby={`agent-review-tab-${view}-${current.id}`}>
         {view === "content"
-          ? current.after !== null ? <NewContent change={current} /> : <p className="agent-review-unavailable">{t("agents.contentUnavailable")}</p>
+          ? current.after !== null
+            ? <pre className="agent-review-source agent-review-content"><HighlightedSource source={current.after} pieces={current.pieces} offset={current.afterFrom} emphasis="mark" /></pre>
+            : <p className="agent-review-unavailable">{t("agents.contentUnavailable")}</p>
           : current.before !== null && current.after !== null
-            ? <SuggestionDiff original={current.before} replacement={current.after} />
+            ? <ChangeDiff key={current.id} before={current.before} beforePieces={current.beforePieces} after={current.after} pieces={current.pieces} afterFrom={current.afterFrom} />
             : <p className="agent-review-unavailable">{t("agents.changePreviewUnavailable")}</p>}
       </div>
       <div className="agent-review-actions">

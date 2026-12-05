@@ -101,6 +101,8 @@ export interface AgentChange {
   pieces: AgentChangeRange[];
   anchors: number[];
   before: string | null;
+  /** Deleted text ranges relative to `before`, not the current source. */
+  beforePieces: AgentChangeRange[];
   after: string | null;
   /** Source offset where `after` starts (the start of the first affected line). */
   afterFrom: number;

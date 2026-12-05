@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { collectAgentChanges, mapPosition, mapRange, normalizeAgentChangeLineEndings, type AgentChangeStep } from "../src/server/agentChanges.js";
+import { collectAgentChanges, mapPosition, mapRange, MAX_AGENT_CHANGE_PREVIEW_CHARS, normalizeAgentChangeLineEndings, type AgentChangeStep } from "../src/server/agentChanges.js";
 import { createEditHistorySpan, type EditHistorySpan } from "../src/server/editHistory.js";
 
 /** One step replacing `deleted` at `at` with `inserted`. */
@@ -45,6 +45,7 @@ describe("collecting agent changes", () => {
       before: "The result is good.", after: "The result is significant."
     });
     expect(source.slice(change.pieces[0].from, change.pieces[0].to)).toBe("significant");
+    expect(change.beforePieces.map(({ from, to }) => change.before?.slice(from, to))).toEqual(["good"]);
     expect(collectAgentChanges([direct.step], source)).toEqual([]);
   });
 
@@ -84,11 +85,13 @@ describe("collecting agent changes", () => {
 
   const write = (id: string, spans: EditHistorySpan[]): AgentChangeStep => ({ id, agent: true, createdAt: "2026-01-01T10:00:00.000Z", spans });
 
-  it("highlights whole words across a character-level rewrite, and joins them over spaces only", () => {
+  it("groups a fragmented rewrite, but never highlights the unchanged letters or spaces between edits", () => {
     // "a paper here, ok" from "a pxxer there, ok": the diff kept scattered letters.
     const source = "a paper here, ok";
     const [change] = collectAgentChanges([write("a", [span(2, 2, "", "p"), span(4, 4, "xx", "pe"), span(8, 8, "t", ""), span(12, 12, "", ",")])], source);
-    expect(change.pieces.map((piece) => source.slice(piece.from, piece.to))).toEqual(["paper", ","]);
+    expect(change.pieces.map(({ from, to }) => source.slice(from, to))).toEqual(["p", "pe", ","]);
+    expect(change.beforePieces.map(({ from, to }) => change.before?.slice(from, to))).toEqual(["xx", "t"]);
+    expect(change.ids).toEqual(["a:0", "a:1", "a:2", "a:3"]);
     expect(source.slice(change.from, change.to)).toBe("paper here,");
   });
 
@@ -101,13 +104,35 @@ describe("collecting agent changes", () => {
     expect(comma.pieces.map((piece) => punctuation.slice(piece.from, piece.to))).toEqual([","]);
   });
 
-  it("joins words only while each still stands as written", () => {
-    let source = "new text";
+  it("does not join highlights across unchanged whitespace, and trims later edits", () => {
+    const source = "new text";
     const agent = write("a", [span(0, 0, "", "new"), span(3, 4, "", "text")]);
+    const [initial] = collectAgentChanges([agent], source);
+    expect(initial.pieces.map(({ from, to }) => source.slice(from, to))).toEqual(["new", "text"]);
     const human = replace("h", false, source, "ext", "EXT");
-    source = human.after;
-    const [change] = collectAgentChanges([agent, human.step], source);
-    expect(change.pieces.map((piece) => source.slice(piece.from, piece.to))).toEqual(["new", "t"]);
+    const [change] = collectAgentChanges([agent, human.step], human.after);
+    expect(change.pieces.map(({ from, to }) => human.after.slice(from, to))).toEqual(["new", "t"]);
+  });
+
+  it("does not absorb human text added to the same word after an agent edit", () => {
+    const agent = replace("agent", true, "color", "", "s", 5);
+    const human = replace("human", false, agent.after, "", "dis", 0);
+    const [change] = collectAgentChanges([agent.step, human.step], human.after);
+    expect(change).toMatchObject({ before: "discolor", after: "discolors", beforePieces: [], pieces: [{ from: 8, to: 9 }] });
+  });
+
+  it("preserves the exact deleted occurrence when surrounding text is repeated", () => {
+    const agent = replace("a", true, "foo foo foo", "foo ", "", 0);
+    const [change] = collectAgentChanges([agent.step], agent.after);
+    expect(change).toMatchObject({ before: "foo foo foo", beforePieces: [{ from: 0, to: 4 }], after: "foo foo", anchors: [0], pieces: [] });
+  });
+
+  it("keeps the current content available when the deleted side is truncated or too large", () => {
+    const large = "a".repeat(MAX_AGENT_CHANGE_PREVIEW_CHARS + 1);
+    for (const deletion of [span(0, 0, large, ""), { ...span(0, 0, "old ", ""), truncated: true }]) {
+      const [change] = collectAgentChanges([write("a", [deletion])], "rest");
+      expect(change).toMatchObject({ before: null, beforePieces: [], after: "rest", anchors: [0] });
+    }
   });
 
   it("drops a deletion once its text is put back, and offers no preview after other text lands there", () => {
@@ -132,7 +157,28 @@ describe("collecting agent changes", () => {
     expect(source).toBe("one\ntwo\nthree\n");
     expect(source.slice(changes[0].pieces[0].from, changes[0].pieces[0].to)).toBe("two");
     expect(changes[0]).toMatchObject({ line: 2, afterFrom: 4, after: "two" });
+    expect(changes[0].beforePieces).toEqual([{ from: 0, to: 3 }]);
     const plain = "no carriage returns";
     expect(normalizeAgentChangeLineEndings([change], plain).source).toBe(plain);
+  });
+
+  it("maps deletion offsets across CRLF in the original preview, independent of current line endings", () => {
+    const original = "first\r\nold\r\nlast";
+    const agent = replace("a", true, original, "first\r\nold\r\n", "new\n");
+    const [change] = collectAgentChanges([agent.step], agent.after);
+    const [normalized] = normalizeAgentChangeLineEndings([change], agent.after).changes;
+    expect(normalized).toMatchObject({
+      before: "first\nold\nlast", beforePieces: [{ from: 0, to: 10 }],
+      after: "new\nlast", pieces: [{ from: 0, to: 4 }]
+    });
+  });
+
+  it("does not show spurious text changes when only the newline encoding changes", () => {
+    const windows = "first\r\nlast";
+    const unix = "first\nlast";
+    for (const agent of [replace("a", true, windows, "\r", ""), replace("a", true, unix, "", "\r", 5)]) {
+      expect(normalizeAgentChangeLineEndings(collectAgentChanges([agent.step], agent.after), agent.after))
+        .toEqual({ source: unix, changes: [] });
+    }
   });
 });

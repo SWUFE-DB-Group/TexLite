@@ -34,6 +34,7 @@ const en = {
   changePreviewUnavailable: "This change was edited afterwards or is too large to compare. Open it in the editor.",
   contentUnavailable: "This change is too large to preview. Open it in the editor.",
   contentTab: "New content", diffTab: "Diff", openReview: "Open in agent review",
+  beforeChange: "Before", afterChange: "After",
   askAboutComment: "Ask Agent about this comment",
   commentAgentUnavailable: "Start a Coding Agent task first.",
   commentAgentTimedOut: "Could not paste into the terminal. Check that the task is running and retry."
@@ -66,6 +67,7 @@ const zh: Record<keyof typeof en, string> = {
   changePreviewUnavailable: "此修改之后又被编辑过，或内容过大，无法对比。请在编辑器中查看。",
   contentUnavailable: "此修改内容过大，无法预览。请在编辑器中查看。",
   contentTab: "新内容", diffTab: "差异", openReview: "在 Agent 审阅中查看",
+  beforeChange: "修改前", afterChange: "修改后",
   askAboutComment: "让 Agent 分析批注",
   commentAgentUnavailable: "请先启动 Coding Agent 任务",
   commentAgentTimedOut: "未能粘贴到终端，请确认任务正在运行后重试"
@@ -98,6 +100,7 @@ const zhHant: Record<keyof typeof en, string> = {
   changePreviewUnavailable: "檔案後續又有變更，或內容過大，無法顯示差異。請在編輯器中查看。",
   contentUnavailable: "內容過大，無法預覽。請在編輯器中查看。",
   contentTab: "新內容", diffTab: "差異", openReview: "查看 Agent 修改",
+  beforeChange: "變更前", afterChange: "變更後",
   askAboutComment: "讓 Agent 分析批註",
   commentAgentUnavailable: "請先啟動 Coding Agent 任務",
   commentAgentTimedOut: "無法貼上至終端機，請確認任務正在執行後重試"

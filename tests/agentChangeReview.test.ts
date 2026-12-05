@@ -35,7 +35,7 @@ const source = "Intro.\nA stronger claim.\nEnd.\n";
 const change = (id: string, text: string, extra: Partial<AgentChange> = {}): AgentChange => {
   const from = source.indexOf(text);
   return { id, ids: [id], at: "2026-01-01T10:00:00.000Z", from, to: from + text.length, line: source.slice(0, from).split("\n").length,
-    pieces: [{ from, to: from + text.length }], anchors: [], before: "Old claim.", after: "A stronger claim.",
+    pieces: [{ from, to: from + text.length }], anchors: [], before: "Old claim.", beforePieces: [{ from: 0, to: 3 }], after: "A stronger claim.",
     afterFrom: source.lastIndexOf("\n", from - 1) + 1, ...extra };
 };
 
@@ -195,7 +195,7 @@ describe("agent change review bar", () => {
     expect(host.querySelector(".agent-review-file")?.textContent).toBe("intro.tex:5");
     expect(host.querySelector(".agent-review-unavailable")).not.toBeNull();
     await act(async () => button("Previous change").click());
-    expect(host.querySelector(".suggestion-diff del")?.textContent).toBe("Old");
+    expect(host.querySelector(".agent-review-versions del")?.textContent).toBe("Old");
     await act(async () => button("Open in editor").click());
     expect(onShow).toHaveBeenLastCalledWith(changes[0], true);
     await act(async () => button("Mark reviewed").click());
@@ -203,6 +203,32 @@ describe("agent change review bar", () => {
     expect(onShow).toHaveBeenLastCalledWith(changes[1], false);
     await act(async () => button("Mark all reviewed").click());
     expect(state.markAllReviewed).toHaveBeenCalledOnce();
+  });
+
+  it("shows intact before/after blocks and matches the new-content highlight without colouring the rest of a cite key", async () => {
+    const before = String.raw`See \cite{Smith2023,Lee2021}.`;
+    const after = String.raw`See \cite{Smith2024,Lee2021}.`;
+    const digit = before.indexOf("2023") + 3;
+    const afterFrom = 30;
+    const current = pending("a", "main.tex", 2, {
+      before,
+      beforePieces: [{ from: digit, to: digit + 1 }],
+      after,
+      afterFrom,
+      pieces: [{ from: afterFrom + digit, to: afterFrom + digit + 1 }]
+    });
+    await act(async () => root.render(createElement(AgentChangesReview, {
+      review: review([current]), activeId: null, onShow: vi.fn(), focus: { id: "a", nonce: 1 }
+    })));
+    const original = host.querySelector('pre[aria-label="Before"]');
+    const updated = host.querySelector('pre[aria-label="After"]');
+    expect(original?.textContent).toBe(before);
+    expect(updated?.textContent).toBe(after);
+    expect(original?.querySelector("del")?.textContent).toBe("3");
+    expect(updated?.querySelector("ins")?.textContent).toBe("4");
+    await act(async () => button("New content").click());
+    expect(host.querySelector(".agent-review-content")?.textContent).toBe(after);
+    expect(host.querySelector(".agent-review-content mark")?.textContent).toBe("4");
   });
 });
 
