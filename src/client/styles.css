@@ -1817,7 +1817,13 @@ button.pdf-outline-item:hover, .pdf-outline-close:hover { background: var(--ui-h
 .settings-group-title > svg { flex: none; color: var(--ui-accent, #31523e); }
 .settings-group-title strong { min-width: 0; font-weight: 700; overflow-wrap: anywhere; }
 .settings-subsection-title { display: flex; align-items: center; gap: 6px; margin-top: 4px; color: var(--ui-muted, #5f6b63); font-size: 12px; }
-.dictionary-heading { flex-wrap: wrap; }
+.spelling-provider { min-inline-size: 0; margin: 5px 0 0; padding: 0 9px; border: 0; }
+.spelling-provider legend { padding: 0; color: var(--ui-muted, #5f6b63); font-size: 11px; font-weight: 600; }
+.settings .spelling-provider label { flex-direction: row; align-items: center; gap: 7px; min-height: var(--ui-control-height); font-weight: 400; cursor: pointer; }
+.settings .spelling-provider label:has(input:disabled) { color: var(--ui-muted, #6d776f); cursor: default; }
+.settings .spelling-provider input[type="radio"] { flex: none; width: auto; min-height: auto; margin: 0; padding: 0; accent-color: var(--ui-accent, #176b44); }
+.spelling-provider-harper { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; }
+.spelling-provider .settings-description + .settings-description { margin-top: 4px; }
 .harper-cli-status { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; padding: 3px 6px; border: 1px solid var(--ui-border, #d9ded9); border-radius: 999px; background: var(--ui-surface, #f7f9f7); color: var(--ui-muted, #6d776f); font-size: 11px; line-height: 1.2; }
 .harper-cli-status.available { border-color: var(--ui-accent-border, #bddbc7); background: var(--ui-accent-bg, #f0f8f2); color: var(--ui-accent, #187348); }
 .harper-cli-status.error { border-color: var(--ui-danger-border, #e7beb9); background: var(--ui-danger-bg, #fff3f1); color: var(--ui-danger, #a3342c); }
@@ -1852,7 +1858,7 @@ button.pdf-outline-item:hover, .pdf-outline-close:hover { background: var(--ui-h
 .settings .editor-checkbox input { width: auto; margin: 0; accent-color: var(--ui-accent, #176b44); }
 /* After the compact sizes above, so touch screens keep full-size targets. */
 @media (pointer: coarse) {
-  .settings :is(input:not([type="checkbox"]), select), .settings .editor-checkbox { min-height: var(--ui-touch-target); }
+  .settings :is(input:not([type="checkbox"]), select), .settings .editor-checkbox, .settings .spelling-provider label { min-height: var(--ui-touch-target); }
 }
 .spell-check-result { display: inline-flex; align-items: center; gap: 6px; color: var(--ui-muted, #66716a); font-size: 11px; }
 .spell-check-result.has-issues { color: var(--ui-danger, #a3342c); font-weight: 650; }

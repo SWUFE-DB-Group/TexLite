@@ -719,8 +719,7 @@ function editorAppearance(preferences: EditorPreferences, nativeSpellCheck: bool
   return [
     editorColorScheme(theme),
     EditorView.contentAttributes.of({
-      // The optional host Harper CLI normally provides server-side checks. If
-      // it is unavailable, enable the browser checker as a lightweight fallback.
+      // Browser checking is independent of Harper and follows the active provider.
       spellcheck: nativeSpellCheck ? "true" : "false",
       autocorrect: "off",
       autocapitalize: "off",

@@ -25,6 +25,7 @@ import { isStandaloneTikz } from "../../shared/tikzStandalone";
 import { useProjectCompilation } from "../workspace/useProjectCompilation";
 import { isEditableTextFile, parentFolders, pathContains, useProjectFiles } from "../workspace/useProjectFiles";
 import { useSpellCheck } from "../workspace/useSpellCheck";
+import { useHarperAvailability } from "../workspace/useHarperAvailability";
 import { useChktex } from "../workspace/useChktex";
 import { canSyncSourceToPdf, useSyncTeX } from "../workspace/useSyncTeX";
 import { useWorkspaceLayout } from "../workspace/useWorkspaceLayout";
@@ -382,7 +383,11 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
 
   const writingSourceReady = Boolean(project && activeFile && loadedFile === activeFile && collaborationSynced);
   const chktexActive = writingSourceReady && Boolean(project?.chktexEnabled) && supportsChktexChecks(activeFile);
-  const harperActive = writingSourceReady && editorPreferences.spellCheck && supportsWritingChecks(activeFile);
+  const prefersHarper = editorPreferences.spellCheckProvider === "harper";
+  const harper = useHarperAvailability(projectId, project?.id === projectId &&
+    (sidePanel === "settings" || (editorPreferences.spellCheck && prefersHarper)));
+  const spellingActive = project?.id === projectId && loadedFile === activeFile && editorPreferences.spellCheck && supportsWritingChecks(activeFile);
+  const harperActive = writingSourceReady && spellingActive && prefersHarper && harper.status === "available";
   const chktex = useChktex({
     active: chktexActive,
     projectId,
@@ -1747,8 +1752,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
     <div className={`compile-status-slot${showEditor && terminalOpen ? " is-floating" : ""}`} role="status">
       {compileStatusMessage && <div className={`compile-status-strip${compileOutcome === "failed" ? " failed" : ""}`}><LoaderCircle className={compileBusy ? "spin" : ""} size={14} aria-hidden="true" /><span>{compileStatusMessage}</span></div>}
     </div>
-    {(spellCheck.error || chktex.error || formatterRecovery || remoteFormatLease) && <div className="client-tool-recoveries">
-      {spellCheck.error && <div className="client-tool-recovery" role="alert" title={spellCheck.error}><AlertTriangle size={15} /><span><strong>{t("editor.harperRecoveryTitle")}</strong>{t("editor.harperFallbackHint")}</span><div className="client-tool-recovery-actions"><button type="button" onClick={spellCheck.retry}>{t("common.retry")}</button></div><button type="button" className="formatter-diagnostics-dismiss" title={t("common.close")} aria-label={t("common.close")} onClick={spellCheck.dismissError}><X size={13} /></button></div>}
+    {(chktex.error || formatterRecovery || remoteFormatLease) && <div className="client-tool-recoveries">
       {chktex.error && <div className="client-tool-recovery" role="alert" title={chktex.error}><AlertTriangle size={15} /><span><strong>{t("chktex.recoveryTitle")}</strong>{t("chktex.recoveryHint")}</span><div className="client-tool-recovery-actions"><button type="button" onClick={chktex.retry}>{t("common.retry")}</button></div><button type="button" className="formatter-diagnostics-dismiss" title={t("common.close")} aria-label={t("common.close")} onClick={chktex.dismissError}><X size={13} /></button></div>}
       {showFormatterRecovery && <div className="client-tool-recovery" role="alert" title={formatterRecovery.detail}><AlertTriangle size={15} /><span><strong>{t(formatterRecovery.kind === "format" ? "editor.texFmtOptionsRecoveryTitle" : formatterRecovery.kind === "load" ? "editor.texFmtRecoveryTitle" : "editor.texFmtRuntimeRecoveryTitle")}</strong>{t("editor.clientToolRecoveryHint")}</span><div className="client-tool-recovery-actions"><button type="button" disabled={formatting || readOnly} onClick={() => void retryFormatter()}>{t("common.retry")}</button>{project.permission === "owner" && formatterRecovery.kind === "format" && projectTexFmtConfig.trim() && <button type="button" disabled={formatting || readOnly} onClick={() => void retryFormatter(true)}>{t("editor.resetFormatterOptions")}</button>}<button type="button" onClick={() => window.location.reload()}>{t("common.reload")}</button></div><button type="button" className="formatter-diagnostics-dismiss" title={t("common.close")} aria-label={t("common.close")} onClick={() => setFormatterRecovery(null)}><X size={13} /></button></div>}
       {remoteFormatLease && <div className="client-tool-recovery format-lease-status" role="status"><LoaderCircle className="spin" size={15} /><span>{t("editor.formattingBy", { name: remoteFormatLease.holderName })}</span></div>}
@@ -1805,7 +1809,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
         project={project} projectId={projectId} activeFile={activeFile} mainFile={activeMainFile} openTabs={openTabs}
         content={content} loadedFile={loadedFile} readOnly={readOnly} comments={comments}
         focusComment={focusComment} editorPreferences={editorPreferences} onVimActiveFileChange={setVimActiveFile} completionIndex={completionIndex}
-        nativeSpellCheck={spellCheck.nativeFallback} spellCheckIssues={spellCheck.issues}
+        nativeSpellCheck={spellingActive && (!harperActive || spellCheck.nativeFallback)} spellCheckIssues={spellCheck.issues}
         spellCheckJump={spellCheck.jump} sourceJump={sourceJump} onSourceJumpHandled={finishSourceJump} collaborativeText={collaborativeText}
         collaborationAwareness={collaboration.awareness} undoManager={activeFile && canTrackUndo ? collaboration.getUndoManager(activeFile) : undefined}
         editorNotice={editorNotice} activateTab={activateTab} closeTab={closeTab}
@@ -1859,7 +1863,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
         onEditCommentReply={editCommentReply} onDeleteCommentReply={deleteCommentReply}
         onAskAgentAboutComment={agentAccess.enabled && project.permission !== "read" && !phone ? askAgentAboutComment : undefined}
         dictionaryWords={dictionaryWords} onDictionaryChange={setDictionaryWords}
-        editorPreferences={editorPreferences} onEditorPreferences={updateEditorPreferences}
+        editorPreferences={editorPreferences} onEditorPreferences={updateEditorPreferences} harper={harper}
         writingChecks={{ ...spellCheck.overview, jumpToIssue: (index) => navigateFromDrawio(() => {
           if (workspaceLayoutRef.current === "pdf-only") setWorkspaceLayout("editor-pdf");
           spellCheck.overview.jumpToIssue(index);

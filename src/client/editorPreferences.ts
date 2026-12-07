@@ -3,6 +3,7 @@ import { readStorageJson, writeStorageJson } from "./browserStorage";
 import { DEFAULT_TEX_FMT_CONFIG } from "../shared/texFmt";
 
 export type EditorFont = "jetbrains" | "source-code" | "ibm-plex" | "fira-code" | "iosevka";
+export type SpellCheckProvider = "browser" | "harper";
 
 export interface EditorPreferences {
   font: EditorFont;
@@ -12,6 +13,7 @@ export interface EditorPreferences {
   /** Show ordinary workspace control hover hints. */
   showTooltips: boolean;
   spellCheck: boolean;
+  spellCheckProvider: SpellCheckProvider;
   mathPreviewOnHover: boolean;
   citationHover: boolean;
   showPdfOutline: boolean;
@@ -37,6 +39,7 @@ export const defaultEditorPreferences: EditorPreferences = {
   lineWrapping: true,
   showTooltips: false,
   spellCheck: true,
+  spellCheckProvider: "browser",
   mathPreviewOnHover: false,
   citationHover: true,
   showPdfOutline: true,
@@ -65,6 +68,7 @@ export function loadEditorPreferences(userId: string, projectId: string): Editor
       lineWrapping: typeof stored.lineWrapping === "boolean" ? stored.lineWrapping : defaultEditorPreferences.lineWrapping,
       showTooltips: typeof stored.showTooltips === "boolean" ? stored.showTooltips : defaultEditorPreferences.showTooltips,
       spellCheck: typeof stored.spellCheck === "boolean" ? stored.spellCheck : defaultEditorPreferences.spellCheck,
+      spellCheckProvider: stored.spellCheckProvider === "harper" ? "harper" : "browser",
       mathPreviewOnHover: typeof stored.mathPreviewOnHover === "boolean" ? stored.mathPreviewOnHover : defaultEditorPreferences.mathPreviewOnHover,
       citationHover: typeof stored.citationHover === "boolean" ? stored.citationHover : defaultEditorPreferences.citationHover,
       showPdfOutline: typeof stored.showPdfOutline === "boolean" ? stored.showPdfOutline : defaultEditorPreferences.showPdfOutline,

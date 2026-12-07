@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import type { Comment, CommentMention, FileEntry, Project, SiteConfig } from "../types";
 import type { EditorPreferences } from "../editorPreferences";
 import type { WritingCheckOverview } from "../writingIssues";
+import type { HarperAvailability } from "./useHarperAvailability";
 import { CommentThread } from "./Comments";
 import { CommentParticipantFilter } from "./CommentParticipantFilter";
 import { LazyPanel } from "../LazyLoadBoundary";
@@ -71,6 +72,7 @@ export interface WorkspaceContextPanelProps {
   editorPreferences: EditorPreferences;
   onEditorPreferences: (preferences: EditorPreferences) => void;
   writingChecks?: WritingCheckOverview;
+  harper: HarperAvailability;
   onProject: (project: Project) => void;
 }
 
@@ -83,7 +85,7 @@ export function WorkspaceContextPanel({
   targetCommentId, targetReplyId, onFocusComment,
   onToggleComment, onReplyComment, onEditComment, onDeleteComment, onEditCommentReply,
   onDeleteCommentReply, onAskAgentAboutComment, dictionaryWords, onDictionaryChange, editorPreferences,
-  onEditorPreferences, writingChecks, onProject
+  onEditorPreferences, writingChecks, harper, onProject
 }: WorkspaceContextPanelProps) {
   const { t } = useTranslation();
   const singleCommentMode = Boolean(singleCommentId);
@@ -311,7 +313,7 @@ export function WorkspaceContextPanel({
             </div>}
           </div>
         </>}
-        {sidePanel === "settings" && <LazyPanel onClose={onClose}><ProjectSettings key={projectId} onClose={onClose} project={project} projectId={projectId} site={site} files={files} dictionaryWords={dictionaryWords} onDictionaryChange={onDictionaryChange} editorPreferences={editorPreferences} onEditorPreferences={onEditorPreferences} writingChecks={writingChecks} onProject={onProject} /></LazyPanel>}
+        {sidePanel === "settings" && <LazyPanel onClose={onClose}><ProjectSettings key={projectId} onClose={onClose} project={project} projectId={projectId} site={site} files={files} dictionaryWords={dictionaryWords} onDictionaryChange={onDictionaryChange} editorPreferences={editorPreferences} onEditorPreferences={onEditorPreferences} writingChecks={writingChecks} harper={harper} onProject={onProject} /></LazyPanel>}
       </aside>;
   // A stable portal target lets responsive CSS switch inline/drawer layout
   // without remounting threads, losing reply forms or resetting review filters.

@@ -30,7 +30,7 @@ function render(overrides: Partial<WorkspaceContextPanelProps> = {}) {
     onFocusComment: () => {}, onToggleComment: async () => {}, onReplyComment: async () => true,
     onEditComment: async () => true, onDeleteComment: async () => true, onEditCommentReply: async () => true,
     onDeleteCommentReply: async () => true, dictionaryWords: [], onDictionaryChange: () => {},
-    editorPreferences: defaultEditorPreferences, onEditorPreferences: () => {}, onProject: () => {}, ...overrides
+    editorPreferences: defaultEditorPreferences, onEditorPreferences: () => {}, harper: { status: "checking", recheck: () => {} }, onProject: () => {}, ...overrides
   };
   return renderToStaticMarkup(withDiscussionQueries(createElement(Group, { orientation: "horizontal" },
     createElement(Panel, { defaultSize: "80%" }, "Editor"), createElement(WorkspaceContextPanel, props))));

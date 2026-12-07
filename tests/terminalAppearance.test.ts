@@ -166,7 +166,7 @@ describe("terminal appearance", () => {
     const site: SiteConfig = { siteName: "TexLite", adminEmail: "", basePath: "/", minPasswordLength: 8, maxCitationBibtexBytes: 10000,
       maxUploadSizeMB: 50, maxCollaborativeFileSizeMB: 3 };
     await act(async () => root.render(createElement(ProjectSettings, { project, projectId: "paper", site, files: [], dictionaryWords: [],
-      editorPreferences: defaultEditorPreferences, onEditorPreferences, onDictionaryChange: vi.fn(), onProject, onClose: vi.fn() })));
+      editorPreferences: defaultEditorPreferences, onEditorPreferences, onDictionaryChange: vi.fn(), harper: { status: "checking", recheck: vi.fn() }, onProject, onClose: vi.fn() })));
     await act(async () => container.querySelector<HTMLButtonElement>("#settings-tab-terminal")!.click());
     const panel = container.querySelector("#settings-panel-terminal")!;
     expect(panel).not.toBeNull();

@@ -50,6 +50,15 @@ describe("editor preference scope", () => {
     expect(loadEditorPreferences("alice", "paper")).toEqual({ ...defaultEditorPreferences, fontSize: 18, showPdfOutline: true });
   });
 
+  it("defaults old spelling preferences to the browser and preserves an explicit Harper choice", () => {
+    storage.setItem("texlite-editor-preferences:alice:paper", JSON.stringify({ spellCheck: false }));
+    expect(loadEditorPreferences("alice", "paper")).toMatchObject({ spellCheck: false, spellCheckProvider: "browser" });
+    expect(defaultEditorPreferences).toMatchObject({ spellCheck: true, spellCheckProvider: "browser" });
+    saveEditorPreferences("alice", "paper", { ...defaultEditorPreferences, spellCheckProvider: "harper" });
+    expect(loadEditorPreferences("alice", "paper").spellCheckProvider).toBe("harper");
+    expect(loadEditorPreferences("alice", "another-paper").spellCheckProvider).toBe("browser");
+  });
+
   it("enables citation hover by default and preserves an explicit choice", () => {
     expect(defaultEditorPreferences.citationHover).toBe(true);
     storage.setItem("texlite-editor-preferences:alice:paper", JSON.stringify({ citationHover: false }));

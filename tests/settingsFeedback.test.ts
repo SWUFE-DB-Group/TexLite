@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, createElement, type ReactNode } from "react";
+import { act, createElement, type ComponentProps, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ProjectSettings } from "../src/client/workspace/ProjectSettings";
@@ -43,14 +43,41 @@ function changeText(input: HTMLInputElement, value: string) {
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
   input.dispatchEvent(new Event("input", { bubbles: true }));
 }
-async function settings(onEditorPreferences = vi.fn(), settingsProject = project, settingsSite = site) {
+async function settings(onEditorPreferences = vi.fn(), settingsProject = project, settingsSite = site, overrides: Partial<ComponentProps<typeof ProjectSettings>> = {}) {
   const onProject = vi.fn();
   await act(async () => root.render(createElement(ProjectSettings, { project: settingsProject, projectId: settingsProject.id, site: settingsSite, files: [], dictionaryWords: [],
-    editorPreferences: defaultEditorPreferences, onEditorPreferences, onDictionaryChange: vi.fn(), onProject, onClose: vi.fn() })));
+    editorPreferences: defaultEditorPreferences, onEditorPreferences, onDictionaryChange: vi.fn(), onProject, onClose: vi.fn(),
+    harper: { status: "unavailable", recheck: vi.fn() }, ...overrides })));
   return { onProject, onEditorPreferences };
 }
 
 describe("settings save feedback", () => {
+  it("defaults to browser spelling and only lets the user choose Harper when available", async () => {
+    const save = vi.fn(), recheck = vi.fn();
+    const browser = () => host.querySelector<HTMLInputElement>('.spelling-provider [value="browser"]')!;
+    const harper = () => host.querySelector<HTMLInputElement>('.spelling-provider [value="harper"]')!;
+    await settings(save, project, site, { harper: { status: "unavailable", recheck } });
+    expect(browser().checked).toBe(true);
+    expect(browser().disabled).toBe(false);
+    expect(harper().disabled).toBe(true);
+    await act(async () => harper().click());
+    expect(save).not.toHaveBeenCalled();
+    await click(".harper-cli-status button");
+    expect(recheck).toHaveBeenCalledOnce();
+    await settings(save, project, site, { harper: { status: "available", recheck } });
+    await act(async () => harper().click());
+    expect(harper().checked).toBe(true);
+    expect(browser().checked).toBe(false);
+    expect(save).toHaveBeenLastCalledWith({ ...defaultEditorPreferences, spellCheckProvider: "harper" });
+    await settings(save, project, site, {
+      harper: { status: "unavailable", recheck },
+      editorPreferences: { ...defaultEditorPreferences, spellCheckProvider: "harper" }
+    });
+    expect(harper().disabled).toBe(true);
+    expect(host.querySelector(".spelling-provider")?.textContent).toContain("projectSettings.harperUsingBrowser");
+    await act(async () => browser().click());
+    expect(save).toHaveBeenLastCalledWith(defaultEditorPreferences);
+  });
   it("offers only available engines without silently changing the saved engine", async () => {
     await settings(vi.fn(), { ...project, engine: "lualatex" }, { ...site, allowedEngines: ["xelatex"] });
     await click("#settings-tab-compiler");

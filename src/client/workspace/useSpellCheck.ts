@@ -25,26 +25,20 @@ interface HarperResult {
 export function useSpellCheck({ active, harperEnabled = true, projectId, activeFile, content, dictionaryWords, chktex }: UseSpellCheckOptions) {
   const [result, setResult] = useState<HarperResult | null>(null);
   const [navigation, setNavigation] = useState<{ key: string; jump: SpellCheckJump } | null>(null);
-  const [failure, setFailure] = useState<string | null>(null);
-  const [failureDismissed, setFailureDismissed] = useState(false);
-  const [retryToken, setRetryToken] = useState(0);
+  const [failed, setFailed] = useState(false);
   const request = useRef(0);
-  const autoRetryRef = useRef(false);
-  const failureDismissedRef = useRef(false);
   const contentRef = useRef(content);
   const activeFileRef = useRef(activeFile);
   const jumpNonce = useRef(0);
   contentRef.current = content;
   activeFileRef.current = activeFile;
-  failureDismissedRef.current = failureDismissed;
 
   useEffect(() => {
     setResult(null);
     // A failure is scoped to one file/dictionary request. Do not carry a
     // transient Harper/network failure into the next file or dictionary
     // revision, where it would otherwise suppress checking indefinitely.
-    setFailure(null);
-    setFailureDismissed(false);
+    setFailed(false);
   }, [projectId, activeFile, dictionaryWords, harperEnabled]);
 
   useEffect(() => {
@@ -53,7 +47,7 @@ export function useSpellCheck({ active, harperEnabled = true, projectId, activeF
 
   useEffect(() => {
     const currentRequest = ++request.current;
-    if (!active || !activeFile || !harperEnabled || failure) {
+    if (!active || !activeFile || !harperEnabled || failed) {
       setResult(null);
       return;
     }
@@ -61,7 +55,6 @@ export function useSpellCheck({ active, harperEnabled = true, projectId, activeF
     const file = activeFile;
     let cancelled = false;
     const timer = window.setTimeout(() => {
-      setFailure(null);
       void (async () => {
         try {
           const { lintLatex, isHarperLintSupersededError } = await import("../spellCheck");
@@ -74,19 +67,11 @@ export function useSpellCheck({ active, harperEnabled = true, projectId, activeF
             throw error;
           }
           if (cancelled || currentRequest !== request.current || contentRef.current !== source || activeFileRef.current !== file) return;
-          autoRetryRef.current = false;
-          setFailureDismissed(false);
           setResult({ projectId, file, source, dictionaryWords, issues: nextIssues });
-        } catch (error) {
+        } catch {
           if (cancelled || currentRequest !== request.current || contentRef.current !== source || activeFileRef.current !== file) return;
           setResult(null);
-          setFailure(error instanceof Error ? error.message : String(error));
-          const wasAutoRetry = autoRetryRef.current;
-          autoRetryRef.current = false;
-          // Keep a deliberately dismissed banner closed across background
-          // retries. A manual retry or a new file/dictionary revision resets
-          // the dismissal state explicitly.
-          setFailureDismissed(wasAutoRetry ? failureDismissedRef.current : false);
+          setFailed(true);
         }
       })();
     }, 700);
@@ -94,10 +79,10 @@ export function useSpellCheck({ active, harperEnabled = true, projectId, activeF
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [active, harperEnabled, projectId, activeFile, content, dictionaryWords, retryToken, failure]);
+  }, [active, harperEnabled, projectId, activeFile, content, dictionaryWords, failed]);
 
   useEffect(() => {
-    if (!failure || !active || !harperEnabled) return;
+    if (!failed || !active || !harperEnabled) return;
     // Host Harper is a best-effort service. Keep the browser spellchecker fallback
     // active immediately, but retry in the background so one temporary
     // network/worker failure does not become a permanent state. Going back
@@ -107,9 +92,7 @@ export function useSpellCheck({ active, harperEnabled = true, projectId, activeF
     const retry = () => {
       if (retried) return;
       retried = true;
-      autoRetryRef.current = true;
-      setFailure(null);
-      setRetryToken((current) => current + 1);
+      setFailed(false);
     };
     const timer = window.setTimeout(retry, 15_000);
     window.addEventListener("online", retry, { once: true });
@@ -117,11 +100,11 @@ export function useSpellCheck({ active, harperEnabled = true, projectId, activeF
       window.clearTimeout(timer);
       window.removeEventListener("online", retry);
     };
-  }, [failure, active, harperEnabled]);
+  }, [failed, active, harperEnabled]);
 
   const harperIssues = active && harperEnabled && result?.projectId === projectId && result.file === activeFile
     && result.source === content && result.dictionaryWords === dictionaryWords ? result.issues : undefined;
-  const harperStatus: WritingCheckStatus = !active || !harperEnabled ? "disabled" : harperIssues ? "ready" : failure ? "failed" : "checking";
+  const harperStatus: WritingCheckStatus = !active || !harperEnabled ? "disabled" : harperIssues ? "ready" : failed ? "failed" : "checking";
   const chktexStatus = active ? chktex?.status ?? "disabled" : "disabled";
   const chktexIssues = chktexStatus === "ready" ? chktex?.issues : undefined;
   const visibleIssues = useMemo(() => mergeWritingIssues([...(harperIssues ?? []), ...(chktexIssues ?? [])]), [harperIssues, chktexIssues]);
@@ -150,17 +133,6 @@ export function useSpellCheck({ active, harperEnabled = true, projectId, activeF
     issues: visibleIssues,
     jump: currentIssue ? navigation?.jump ?? null : null,
     overview,
-    error: active && harperEnabled && !failureDismissed ? failure : null,
-    nativeFallback: active && harperEnabled && Boolean(failure),
-    retry: () => {
-      autoRetryRef.current = false;
-      setFailure(null);
-      setFailureDismissed(false);
-      setRetryToken((current) => current + 1);
-    },
-    dismissError: () => {
-      autoRetryRef.current = false;
-      setFailureDismissed(true);
-    }
+    nativeFallback: active && harperEnabled && failed
   };
 }

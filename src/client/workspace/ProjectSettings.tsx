@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import type { ReactNode } from "react";
 import { AlertCircle, AlertTriangle, AlignLeft, BookMarked, BookOpen, CheckCircle2, Eye, FileCheck2, FileCog, Keyboard, ListTree, LoaderCircle, MessageCircleQuestion, Palette, PanelsTopLeft, PencilLine, RefreshCw, Settings, Sigma, SpellCheck, SpellCheck2, Terminal, Type, WrapText, X } from "lucide-react";
 import { api, isAbortError } from "../api";
 import { texFmtToolStatus, type ClientToolRuntimeState } from "../clientToolStatus";
 import { editorFonts, type EditorPreferences } from "../editorPreferences";
+import type { HarperAvailability } from "./useHarperAvailability";
 import { DEFAULT_TEX_FMT_CONFIG, MAX_TEX_FMT_CONFIG_LENGTH } from "../../shared/texFmt";
 import { errorMessage } from "../errors";
 import { preloadTexFmt, reloadTexFmt } from "../latexFormatter";
@@ -40,15 +41,17 @@ function BrowserToolStatus({ name, state, label, reloadLabel, onReload, compact 
   return <div className={`browser-tool-status ${state.status}`} title={state.error || undefined}>{contents}</div>;
 }
 
-export function ProjectSettings({ onClose, project, projectId, site, files, dictionaryWords, onDictionaryChange, editorPreferences, onEditorPreferences, writingChecks, onProject }: {
+export function ProjectSettings({ onClose, project, projectId, site, files, dictionaryWords, onDictionaryChange, editorPreferences, onEditorPreferences, writingChecks, harper, onProject }: {
   onClose: () => void;
   project: Project; projectId: string; site: SiteConfig; files: FileEntry[]; dictionaryWords: string[];
   onDictionaryChange: (words: string[]) => void;
   editorPreferences: EditorPreferences; onEditorPreferences: (preferences: EditorPreferences) => void;
   writingChecks?: WritingCheckOverview;
+  harper: HarperAvailability;
   onProject: (project: Project) => void;
 }) {
   const { t } = useTranslation();
+  const checkerId = useId();
   const initialTexFmtConfig = project.texFmtConfig ?? DEFAULT_TEX_FMT_CONFIG;
   const [engine, setEngine] = useState(project.engine);
   const [rcEnabled, setRcEnabled] = useState(Boolean(project.latexmkrc));
@@ -68,8 +71,7 @@ export function ProjectSettings({ onClose, project, projectId, site, files, dict
   const savedNotice = useSuccessNotice();
   const [dictionaryValue, setDictionaryValue] = useState("");
   const [dictionaryError, setDictionaryError] = useState("");
-  const [harperCliStatus, setHarperCliStatus] = useState<"checking" | "available" | "unavailable" | "error">("checking");
-  const [harperProbeToken, setHarperProbeToken] = useState(0);
+  const harperCliStatus = harper.status;
   const [settingsTab, setSettingsTab] = useState<"appearance" | "terminal" | "compiler">("appearance");
   const [savedTab, setSavedTab] = useState<typeof settingsTab | null>(null);
   const saveFeedback = savedTab === settingsTab ? savedNotice.message : "";
@@ -106,19 +108,6 @@ export function ProjectSettings({ onClose, project, projectId, site, files, dict
     // Opening settings eagerly initializes the browser formatter Worker.
     void preloadTexFmt().catch(texFmtToolStatus.failed);
   }, [projectId]);
-  useEffect(() => {
-    const controller = new AbortController();
-    setHarperCliStatus("checking");
-    void api<{ available: boolean }>(`/api/projects/${projectId}/spellcheck/status`, { signal: controller.signal })
-      .then((result) => {
-        if (!controller.signal.aborted) setHarperCliStatus(result.available ? "available" : "unavailable");
-      })
-      .catch(() => {
-        // A network/authentication error is not evidence of a missing CLI.
-        if (!controller.signal.aborted) setHarperCliStatus("error");
-      });
-    return () => controller.abort();
-  }, [projectId, harperProbeToken]);
   const reloadTexFmtRuntime = () => {
     void reloadTexFmt().catch(texFmtToolStatus.failed);
   };
@@ -299,14 +288,33 @@ export function ProjectSettings({ onClose, project, projectId, site, files, dict
       <SettingsGroup id="settings-group-writing" icon={<SpellCheck2 size={15} aria-hidden />} title={t("projectSettings.groupWriting")}>
         <div className="editor-preference">
           <label className="editor-checkbox"><input type="checkbox" checked={appearancePreferences.spellCheck} onChange={(event) => applyAppearancePreferences({ ...appearancePreferences, spellCheck: event.target.checked })} /><SpellCheck size={15} /><span>{t("projectSettings.spellCheck")}</span></label>
-          <p className="field-hint">{t("projectSettings.writingCheckDescription")} <a href="https://writewithharper.com/docs/integrations/language-server" target="_blank" rel="noreferrer">Harper</a></p>
+          <fieldset className="spelling-provider">
+            <legend>{t("projectSettings.spellCheckProvider")}</legend>
+            <label>
+              <input type="radio" name={checkerId} value="browser" checked={appearancePreferences.spellCheckProvider === "browser"}
+                disabled={!appearancePreferences.spellCheck} onChange={() => applyAppearancePreferences({ ...appearancePreferences, spellCheckProvider: "browser" })} />
+              <span>{t("projectSettings.browserSpellCheck")}</span>
+            </label>
+            <div className="spelling-provider-harper">
+              <label>
+                <input type="radio" name={checkerId} value="harper" checked={appearancePreferences.spellCheckProvider === "harper"}
+                  disabled={!appearancePreferences.spellCheck || harperCliStatus !== "available"} aria-describedby={`${checkerId}-harper-hint ${checkerId}-harper-status`}
+                  onChange={() => applyAppearancePreferences({ ...appearancePreferences, spellCheckProvider: "harper" })} />
+                <span>{t("projectSettings.harperSpellCheck")}</span>
+              </label>
+              <span className={`harper-cli-status ${harperCliStatus}`}>
+                {harperCliStatus === "checking" ? <LoaderCircle className="spin" size={12} aria-hidden /> : harperCliStatus === "available" ? <CheckCircle2 size={12} aria-hidden /> : <AlertCircle size={12} aria-hidden />}
+                <span id={`${checkerId}-harper-status`} role="status">{t(`projectSettings.harperCliStatus.${harperCliStatus}`)}</span>
+                {(harperCliStatus === "error" || harperCliStatus === "unavailable") && <button type="button" title={t("projectSettings.harperCliRetry")} aria-label={t("projectSettings.harperCliRetry")} onClick={harper.recheck}><RefreshCw size={12} aria-hidden /></button>}
+              </span>
+            </div>
+            <p id={`${checkerId}-harper-hint`} className="settings-description">{t("projectSettings.writingCheckDescription")}</p>
+            {appearancePreferences.spellCheck && appearancePreferences.spellCheckProvider === "harper" && harperCliStatus !== "available" &&
+              <p className="settings-description" role="status">{t("projectSettings.harperUsingBrowser")}</p>}
+          </fieldset>
           {writingChecks && <WritingCheckResults checks={writingChecks} />}
         </div>
-        <div className="settings-subsection-title dictionary-heading"><BookOpen size={14} /><strong>{t("projectSettings.dictionary")}</strong><span className={`harper-cli-status ${harperCliStatus}`} role="status" aria-live="polite">
-          {harperCliStatus === "checking" ? <LoaderCircle className="spin" size={12} aria-hidden="true" /> : harperCliStatus === "available" ? <CheckCircle2 size={12} aria-hidden="true" /> : <AlertCircle size={12} aria-hidden="true" />}
-          <span>Harper CLI · {t(`projectSettings.harperCliStatus.${harperCliStatus}`)}</span>
-          {(harperCliStatus === "error" || harperCliStatus === "unavailable") && <button type="button" title={t("projectSettings.harperCliRetry")} aria-label={t("projectSettings.harperCliRetry")} onClick={() => setHarperProbeToken((value) => value + 1)}><RefreshCw size={12} /></button>}
-        </span></div>
+        <div className="settings-subsection-title"><BookOpen size={14} aria-hidden /><strong>{t("projectSettings.dictionary")}</strong></div>
         <p className="settings-description">{t("projectSettings.dictionaryDescription")}</p>
         {dictionaryError && <p className="error dictionary-error">{dictionaryError}</p>}
         {canManageDictionary && <div className="dictionary-add"><input value={dictionaryValue} placeholder={t("projectSettings.dictionaryPlaceholder")} onChange={(event) => setDictionaryValue(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void addDictionaryWord(); } }} /><button type="button" disabled={!dictionaryValue.trim()} onClick={() => void addDictionaryWord()}>{t("projectSettings.addWord")}</button></div>}

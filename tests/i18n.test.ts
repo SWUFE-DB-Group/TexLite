@@ -29,7 +29,8 @@ describe("i18n resources", () => {
     expect(strings["common.readOnly"]).toBe("唯讀");
     expect(strings["common.comments"]).toBe("批註");
     expect(strings["editor.destinationFolder"]).toBe("目標資料夾");
-    expect(strings["projectSettings.spellCheck"]).toBe("拼字與文法檢查");
+    expect(strings["projectSettings.browserSpellCheck"]).toBe("瀏覽器拼字檢查");
+    expect(strings["projectSettings.writingCheckDescription"]).toContain("英文拼字和文法");
     expect(strings["git.repository"]).toBe("GitHub 儲存庫");
   });
 

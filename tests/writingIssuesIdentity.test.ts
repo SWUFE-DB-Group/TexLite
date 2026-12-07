@@ -104,6 +104,19 @@ describe("writing issue identity", () => {
     expect(check.jump?.from).toBe(failed === "Harper" ? earlier.from : issue.from);
   });
 
+  it("falls back to browser checking and retries Harper without user interaction", async () => {
+    vi.mocked(lintLatex).mockRejectedValueOnce(new Error("unavailable")).mockResolvedValueOnce([issue]);
+    await render(false);
+    await advance(700);
+    expect(check.nativeFallback).toBe(true);
+    expect(check.overview.statuses.harper).toBe("failed");
+    await advance(15_000);
+    await advance(700);
+    expect(lintLatex).toHaveBeenCalledTimes(2);
+    expect(check.nativeFallback).toBe(false);
+    expect(check.overview.statuses.harper).toBe("ready");
+  });
+
   it("preserves the selected issue when slower results arrive, and clears it on edit", async () => {
     vi.mocked(lintLatex).mockResolvedValueOnce([issue]);
     vi.mocked(lintChktex).mockResolvedValueOnce([earlier]);
