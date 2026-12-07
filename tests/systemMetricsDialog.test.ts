@@ -39,20 +39,35 @@ afterEach(async () => {
 });
 
 describe("system resource tooltips", () => {
-  it.each([
-    [1, 1, 2, "1 session", "1 room · 2 dirty files"],
-    [2, 2, 1, "2 sessions", "2 rooms · 1 dirty file"],
-    [0, 0, 0, "0 sessions", "0 rooms · 0 dirty files"]
-  ])("pluralizes sessions, rooms and dirty files independently (%i, %i, %i)", async (sessions, rooms, dirtyFiles, value, detail) => {
+  it("keeps the compile count on one line without opting long notes out of wrapping", async () => {
     await i18n.changeLanguage("en");
-    vi.mocked(api).mockResolvedValue({ ...metrics, collaboration: { sessions, rooms, dirtyFiles } });
+    await act(async () => root.render(createElement(SystemMetricsDialog, { open: true, onOpenChange: () => {} })));
+    const [queue, collaboration] = host.querySelectorAll<HTMLButtonElement>(".metric-runtime-detail");
+    await act(async () => queue.click());
+    expect(host.querySelector(".info-popover-content.is-single-line")?.textContent).toBe("0 pending");
+    await act(async () => queue.click());
+    await act(async () => collaboration.click());
+    expect(host.querySelector(".info-popover-content:not(.is-single-line)")?.textContent).toBe(i18n.t("metrics.collaborationNote"));
+  });
+
+  it.each([
+    [2, 1, "2 / 1"],
+    [0, 2, "0 / 2"],
+    [0, 0, "0 / 0"]
+  ])("shows sessions / rooms and explains the counts (%i, %i)", async (sessions, rooms, value) => {
+    await i18n.changeLanguage("en");
+    vi.mocked(api).mockResolvedValue({ ...metrics, collaboration: { sessions, rooms, dirtyFiles: 2 } });
     await act(async () => root.render(createElement(SystemMetricsDialog, { open: true, onOpenChange: () => {} })));
     const collaboration = host.querySelectorAll(".metric-runtime-item")[2];
-    expect(collaboration.querySelector("strong")?.textContent).toBe(value);
+    const counts = collaboration.querySelector('.metric-collaboration-counts[aria-hidden="true"]')!;
+    expect(counts.textContent).toBe(value);
+    expect(counts.querySelector(".metric-collaboration-count:first-child sup .lucide-messages-square")).not.toBeNull();
+    expect(counts.querySelector(".metric-collaboration-count:last-child sup .lucide-folder-open-dot")).not.toBeNull();
+    expect(collaboration.querySelector(".sr-only")?.textContent).toBe(i18n.t("metrics.collaborationCounts", { sessions, rooms }));
     const help = collaboration.querySelector<HTMLButtonElement>(".metric-runtime-detail")!;
     expect(help.hasAttribute("data-tooltip")).toBe(false);
     await act(async () => help.click());
-    expect(document.querySelector(".info-popover-content")?.textContent).toBe(detail);
+    expect(document.querySelector(".info-popover-content")?.textContent).toBe(i18n.t("metrics.collaborationNote"));
     await act(async () => help.click());
     expect(document.querySelector(".info-popover-content")).toBeNull();
   });

@@ -1,6 +1,6 @@
 import { formatBytes } from "./formatBytes";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { Activity, Clock3, Cpu, Layers3, MemoryStick, RefreshCw, Timer, Users, type LucideIcon } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { Activity, Clock3, Cpu, FolderOpenDot, Layers3, MemoryStick, MessagesSquare, RefreshCw, Timer, Users, type LucideIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { api } from "./api";
 import { Modal } from "./Dialog";
@@ -21,7 +21,7 @@ interface SystemMetrics extends ResourceSample {
   memory: { rssBytes: number; heapUsedBytes: number; heapTotalBytes: number };
   eventLoopDelay: { p50Ms: number | null; p95Ms: number | null; maxMs: number | null };
   compileQueue: { concurrency: number; running: number; pending: number };
-  collaboration: { rooms: number; sessions: number; dirtyFiles: number };
+  collaboration: { rooms: number; sessions: number };
   durationsMs: Record<string, MetricSummary>;
 }
 
@@ -75,8 +75,8 @@ export function SystemMetricsDialog({ open, onOpenChange }: { open: boolean; onO
       </div>
       <div className="metric-runtime">
         <RuntimeMetric icon={Clock3} label={t("metrics.uptime")} value={formatDuration(metrics.uptimeSeconds)} />
-        <RuntimeMetric icon={Layers3} label={t("metrics.compileQueue")} value={`${metrics.compileQueue.running} / ${metrics.compileQueue.concurrency}`} detail={t("metrics.pending", { count: metrics.compileQueue.pending })} />
-        <RuntimeMetric icon={Users} label={t("metrics.collaboration")} value={t("metrics.sessions", { count: metrics.collaboration.sessions })} detail={t("metrics.roomsAndDirty", { rooms: t("metrics.rooms", { count: metrics.collaboration.rooms }), dirty: t("metrics.dirtyFiles", { count: metrics.collaboration.dirtyFiles }) })} />
+        <RuntimeMetric icon={Layers3} label={t("metrics.compileQueue")} value={`${metrics.compileQueue.running} / ${metrics.compileQueue.concurrency}`} detail={t("metrics.pending", { count: metrics.compileQueue.pending })} singleLineDetail />
+        <RuntimeMetric icon={Users} label={t("metrics.collaboration")} value={<CollaborationCounts {...metrics.collaboration} />} detail={t("metrics.collaborationNote")} />
       </div>
       <section className="metric-section metric-latency">
         <MetricHeading icon={Activity} label={t("metrics.eventLoop")} note={t("metrics.eventLoopNote")} />
@@ -179,9 +179,21 @@ function MemoryValue({ bytes, unavailable }: { bytes: number | null; unavailable
   return <>{number}<span className="metric-value-unit">{unit}</span></>;
 }
 
-function RuntimeMetric({ icon: Icon, label, value, detail }: { icon: LucideIcon; label: string; value: string; detail?: string }) {
+function CollaborationCounts({ sessions, rooms }: SystemMetrics["collaboration"]) {
+  const { t } = useTranslation();
+  return <>
+    <span className="sr-only">{t("metrics.collaborationCounts", { sessions, rooms })}</span>
+    <span className="metric-collaboration-counts" aria-hidden="true">
+      <span className="metric-collaboration-count">{sessions}<sup><MessagesSquare /></sup></span>
+      {" "}
+      <span className="metric-collaboration-count">/ {rooms}<sup><FolderOpenDot /></sup></span>
+    </span>
+  </>;
+}
+
+function RuntimeMetric({ icon: Icon, label, value, detail, singleLineDetail }: { icon: LucideIcon; label: string; value: ReactNode; detail?: string; singleLineDetail?: boolean }) {
   return <div className="metric-runtime-item">
-    <span className="metric-runtime-label"><Icon aria-hidden="true" size={14} />{label}{detail && <InfoPopover className="metric-runtime-detail" content={detail} label={`${label}: ${detail}`} size={13} />}</span>
+    <span className="metric-runtime-label"><Icon aria-hidden="true" size={14} />{label}{detail && <InfoPopover className="metric-runtime-detail" content={detail} label={`${label}: ${detail}`} size={13} singleLine={singleLineDetail} />}</span>
     <strong>{value}</strong>
   </div>;
 }

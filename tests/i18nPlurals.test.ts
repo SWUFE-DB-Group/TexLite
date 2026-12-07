@@ -39,9 +39,6 @@ const countedNouns = [
   ["selectionHistory.description", "character", "characters"],
   ["projectSettings.writingIssues", "issue", "issues"],
   ["git.changedFiles", "file", "files"],
-  ["metrics.sessions", "session", "sessions"],
-  ["metrics.rooms", "room", "rooms"],
-  ["metrics.dirtyFiles", "file", "files"],
   ["completions.projectCommandArgs", "argument", "arguments"],
   ["editor.showEarlierReplies", "reply", "replies"],
   ["tags.projectCount", "project", "projects"],
@@ -63,19 +60,15 @@ describe("count-aware translations", () => {
   });
 
   describe.each([
-    { language: "zh", project: "个项目", mention: "条未读", session: "个会话", file: "个文件", word: "字", room: "个房间", dirty: "个待保存文件" },
-    { language: "zh-Hant", project: "個專案", mention: "條未讀", session: "個工作階段", file: "個檔案", word: "詞", room: "個協作空間", dirty: "個待儲存檔案" }
+    { language: "zh", project: "个项目", mention: "条未读", file: "个文件", word: "字" },
+    { language: "zh-Hant", project: "個專案", mention: "條未讀", file: "個檔案", word: "詞" }
   ])("$language quantities", (expected) => {
     const t = translations.getFixedT(expected.language);
     it.each([0, 1, 2])("keeps quantities natural (%i)", (count) => {
       expect(t("tags.projectCount", { count })).toBe(`${count} ${expected.project}`);
       expect(t("projects.unreadMentionsTooltip", { count })).toBe(`${count} ${expected.mention}`);
-      expect(t("metrics.sessions", { count })).toBe(`${count} ${expected.session}`);
       expect(t("history.fileCount", { count })).toBe(`${count} ${expected.file}`);
       expect(t("editor.wordCountWordsUnit", { count })).toBe(expected.word);
-      expect(t("metrics.roomsAndDirty", {
-        rooms: t("metrics.rooms", { count }), dirty: t("metrics.dirtyFiles", { count })
-      })).toBe(`${count} ${expected.room} · ${count} ${expected.dirty}`);
     });
   });
 
