@@ -623,9 +623,10 @@ export function LatexEditor({
     const position = Math.min(line.to, line.from + Math.max(0, jumpTo.column - 1));
     // Only search jumps have a selection, and only while the exact text is
     // still here. Line/column also work when the editor normalizes CRLF.
-    const match = jumpTo.matchText;
+    const match = jumpTo.matchText?.replace(/\r\n?/g, "\n");
     const end = position + (match?.length ?? 0);
-    const matches = match && lineNumber === jumpTo.line && end <= line.to && editor.state.sliceDoc(position, end) === match;
+    const matches = match && lineNumber === jumpTo.line && jumpTo.column <= line.length + 1
+      && end <= editor.state.doc.length && editor.state.doc.sliceString(position, end) === match;
     editor.dispatch({
       selection: { anchor: position, head: matches ? end : position },
       effects: EditorView.scrollIntoView(position, { y: "center", yMargin: 60 })

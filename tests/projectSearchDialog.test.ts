@@ -63,15 +63,44 @@ describe("project search dialog", () => {
   it("debounces, groups matches and navigates to an unopened source with case and word options", async () => {
     vi.mocked(api).mockResolvedValue(result);
     await enter("key"); expect(api).not.toHaveBeenCalled(); await advance();
-    expect(api).toHaveBeenLastCalledWith("/api/projects/project/search", expect.objectContaining({ method: "POST", body: JSON.stringify({ query: "key", caseSensitive: true, wholeWord: true }) }));
+    expect(api).toHaveBeenLastCalledWith("/api/projects/project/search", expect.objectContaining({ method: "POST", body: JSON.stringify({ query: "key", caseSensitive: true, wholeWord: true, flexibleWhitespace: true }) }));
     expect([...document.querySelectorAll(".project-search-results summary > span")].map((node) => node.textContent)).toEqual(["chapters/intro.tex", "library.bib"]);
     expect(document.querySelector(".project-search-summary")!.textContent).toContain("2 matches");
     expect([...document.querySelectorAll(".project-search-match mark")].map((node) => node.textContent)).toEqual(["key", "key"]);
     for (const button of document.querySelectorAll<HTMLButtonElement>(".project-search-input button")) await act(async () => button.click());
     await advance();
-    expect(JSON.parse(vi.mocked(api).mock.calls.at(-1)![1]!.body as string)).toEqual({ query: "key", caseSensitive: false, wholeWord: false });
+    expect(JSON.parse(vi.mocked(api).mock.calls.at(-1)![1]!.body as string)).toEqual({ query: "key", caseSensitive: false, wholeWord: false, flexibleWhitespace: false });
     await act(async () => document.querySelector<HTMLButtonElement>(".project-search-match")!.click());
     expect(navigate).toHaveBeenCalledWith("chapters/intro.tex", 3, 7, "key"); expect(close).toHaveBeenCalledOnce();
+  });
+
+  it("previews and replaces full multiline matches without submitting already identical text", async () => {
+    const inline = { ...result.matches[0], from: 0, to: 7, line: 1, column: 1, preview: "foo bar", matchStart: 0, matchEnd: 7 };
+    const multiline = { ...inline, from: 9, to: 19, line: 2, preview: "foo\r\n  bar", matchEnd: 10 };
+    vi.mocked(api).mockResolvedValueOnce({ matches: [inline, multiline], limited: false });
+    await enter("foo bar"); await advance();
+    const toggle = document.querySelector<HTMLButtonElement>(`[aria-label="${i18n.t("editor.search.flexibleWhitespace")}"]`)!;
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    await act(async () => document.querySelectorAll<HTMLButtonElement>(".project-search-match")[1].click());
+    expect(navigate).toHaveBeenCalledWith(multiline.path, 2, 1, "foo\r\n  bar");
+    await enterReplacement("foo bar");
+    expect([...document.querySelectorAll<HTMLButtonElement>(".project-replace-match")].map(button => button.disabled)).toEqual([true, false]);
+    expect(document.querySelector(".project-search-match del")?.textContent).toBe("foo\r\n  bar");
+    await act(async () => document.querySelector<HTMLButtonElement>(".project-replace-all")!.click());
+    const confirm = document.querySelectorAll('[role="dialog"]')[1];
+    expect(confirm.textContent).toContain(i18n.t("projectSearch.confirmReplace", { count: 1 }));
+    vi.mocked(api).mockResolvedValueOnce({ replaced: 1, files: 1 });
+    await act(async () => confirm.querySelectorAll<HTMLButtonElement>(".dialog-footer button")[1].click());
+    expect(JSON.parse(vi.mocked(api).mock.calls[1][1]!.body as string)).toMatchObject({
+      flexibleWhitespace: true, replacement: "foo bar",
+      targets: [{ path: multiline.path, ranges: [{ from: 9, to: 19 }] }]
+    });
+    vi.mocked(api).mockResolvedValueOnce({ matches: [inline], limited: false });
+    await act(async () => toggle.click());
+    expect(document.querySelectorAll(".project-search-match")).toHaveLength(0);
+    await advance();
+    expect(JSON.parse(vi.mocked(api).mock.calls.at(-1)![1]!.body as string)).toMatchObject({ flexibleWhitespace: false });
+    expect(document.querySelectorAll(".project-search-match")).toHaveLength(1);
   });
 
   it("aborts obsolete requests and never shows their late results or errors", async () => {

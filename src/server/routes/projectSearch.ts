@@ -17,8 +17,10 @@ function searchOptions(body: Record<string, unknown> | null): ProjectSearchOptio
   if (!body || typeof body.query !== "string" || body.query.length === 0
     || body.query.length > PROJECT_SEARCH_MAX_QUERY_LENGTH || /[\r\n\0]/.test(body.query)
     || (body.caseSensitive !== undefined && typeof body.caseSensitive !== "boolean")
-    || (body.wholeWord !== undefined && typeof body.wholeWord !== "boolean")) throw httpError(400, "REQUEST_INVALID");
-  return { query: body.query, caseSensitive: body.caseSensitive !== false, wholeWord: body.wholeWord !== false };
+    || (body.wholeWord !== undefined && typeof body.wholeWord !== "boolean")
+    || (body.flexibleWhitespace !== undefined && typeof body.flexibleWhitespace !== "boolean")) throw httpError(400, "REQUEST_INVALID");
+  return { query: body.query, caseSensitive: body.caseSensitive !== false, wholeWord: body.wholeWord !== false,
+    flexibleWhitespace: body.flexibleWhitespace !== false };
 }
 
 export function registerProjectSearchRoutes(app: FastifyInstance, { config, db, projectMutations, collaboration }: {

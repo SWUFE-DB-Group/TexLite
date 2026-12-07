@@ -1,7 +1,7 @@
 import type { TFunction } from "i18next";
 import { EditorView, runScopeHandlers, showPanel, type KeyBinding, type Panel, type ViewUpdate } from "@codemirror/view";
 import { SearchQuery, gotoLine, selectNextOccurrence, selectSelectionMatches, setSearchQuery } from "@codemirror/search";
-import { editorSearchHighlights, editorSearchState, getEditorSearchMatches, navigateEditorSearch, replaceEditorSearchMatch, setEditorSearchOpen } from "./editorSearch";
+import { editorSearchHighlights, editorSearchState, getEditorSearchMatches, isUnchangedSearchReplacement, navigateEditorSearch, replaceEditorSearchMatch, setEditorSearchOpen, setFlexibleSearchWhitespace } from "./editorSearch";
 
 // Lucide's official SVG paths (ISC, see THIRD_PARTY_NOTICES.md). This native
 // CodeMirror panel must expose its main field synchronously, without a React root.
@@ -10,6 +10,7 @@ const iconPaths = {
   foldVertical: ["M12 22v-6", "M12 8V2", "M4 12H2", "M10 12H8", "M16 12h-2", "M22 12h-2", "m15 19-3-3-3 3", "m15 5-3 3-3-3"],
   unfoldVertical: ["M12 22v-6", "M12 8V2", "M4 12H2", "M10 12H8", "M16 12h-2", "M22 12h-2", "m15 19-3 3-3-3", "m15 5-3-3-3 3"],
   close: ["M18 6 6 18", "m6 6 12 12"],
+  space: ["M22 17v1c0 .5-.5 1-1 1H3c-.5 0-1-.5-1-1v-1"],
   replace: ["M14 4a1 1 0 0 1 1-1", "M15 10a1 1 0 0 1-1-1", "M21 4a1 1 0 0 0-1-1", "M21 9a1 1 0 0 1-1 1", "m3 7 3 3 3-3", "M6 10V5a2 2 0 0 1 2-2h2"],
   replaceAll: ["M14 14a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1", "M19 14a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1"]
 };
@@ -100,6 +101,7 @@ class CompactSearchPanel implements Panel {
   private readonly replaceRow: HTMLDivElement;
   private readonly replaceHint: HTMLSpanElement;
   private readonly toggleReplace: HTMLButtonElement;
+  private readonly whitespaceOption: HTMLButtonElement;
   private readonly options: HTMLButtonElement[];
   private readonly actions: HTMLButtonElement[];
   private readonly replaceActions: HTMLButtonElement[];
@@ -124,6 +126,11 @@ class CompactSearchPanel implements Panel {
       tools.append(button);
       return button;
     });
+    this.whitespaceOption = this.iconButton("flexibleWhitespace", t("editor.search.flexibleWhitespace"), "space", () => {
+      const { flexibleWhitespace } = view.state.field(editorSearchState);
+      view.dispatch({ effects: setFlexibleSearchWhitespace.of(!flexibleWhitespace) });
+    });
+    tools.append(this.whitespaceOption);
     this.status = this.element("span", "cm-search-count");
     this.status.setAttribute("role", "status");
     this.status.setAttribute("aria-live", "polite");
@@ -162,10 +169,10 @@ class CompactSearchPanel implements Panel {
 
   mount(): void { this.searchField.focus(); this.searchField.select(); }
   update(update: ViewUpdate): void {
-    const { query } = update.state.field(editorSearchState);
     const editabilityChanged = update.startState.readOnly !== update.state.readOnly;
     if (editabilityChanged) this.updateEditability();
-    if (editabilityChanged || !query.eq(this.query) || query.literal !== this.query.literal || update.docChanged || update.selectionSet) this.refresh();
+    if (editabilityChanged || update.state.field(editorSearchState) !== update.startState.field(editorSearchState) ||
+        update.docChanged || update.selectionSet) this.refresh();
   }
 
   private element<K extends keyof HTMLElementTagNameMap>(tag: K, className: string): HTMLElementTagNameMap[K] {
@@ -207,11 +214,14 @@ class CompactSearchPanel implements Panel {
     if (!query.eq(this.query) || query.literal !== this.query.literal) this.view.dispatch({ effects: setSearchQuery.of(query) });
   }
   private refresh(): void {
-    this.query = this.view.state.field(editorSearchState).query;
+    const { state } = this.view;
+    const { query, flexibleWhitespace } = state.field(editorSearchState);
+    this.query = query;
     if (this.searchField.value !== this.query.search) this.searchField.value = this.query.search;
     if (this.replaceField.value !== this.query.replace) this.replaceField.value = this.query.replace;
     this.options.forEach((button, index) => button.setAttribute("aria-pressed", String(this.query[(["caseSensitive", "regexp", "wholeWord"] as const)[index]!])));
-    const { state } = this.view;
+    this.whitespaceOption.disabled = query.regexp;
+    this.whitespaceOption.setAttribute("aria-pressed", String(flexibleWhitespace && !query.regexp));
     const matches = getEditorSearchMatches(state, this.query);
     const count = matches.length;
     const error = !!this.query.search && (!this.query.valid || !count);
@@ -223,8 +233,7 @@ class CompactSearchPanel implements Panel {
     this.status.setAttribute("aria-label", !count ? this.status.textContent
       : `${this.t("editor.search.currentMatch")} ${current}, ${this.t("editor.search.matchCount", { count })}`);
     this.actions.forEach(button => { button.disabled = !count; });
-    // Literal, case-sensitive identical replacement cannot change the source.
-    const unchanged = !this.query.regexp && this.query.caseSensitive && this.query.search === this.query.replace;
+    const unchanged = isUnchangedSearchReplacement(query, flexibleWhitespace);
     this.replaceActions.forEach(button => { button.disabled = !matches.replaceable || unchanged || state.readOnly; });
     const skipped = count - matches.replaceable;
     this.replaceHint.hidden = !skipped;

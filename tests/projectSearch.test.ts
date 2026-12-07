@@ -88,12 +88,38 @@ describe("project-wide text search", () => {
     }
   });
 
+  it("matches phrases across whitespace by default and can require exact whitespace", async () => {
+    const source = "Setup\r\n😀 foo.  bar; FOO.\r\n  BAR\rfoo.\tbar\nfoox bar\nfoo. bar\nfoo.bar\nxfoo.  bar";
+    write("main.tex", source);
+    const response = await request("owner", { query: "foo. bar", wholeWord: true });
+    expect(response.statusCode, response.body).toBe(200);
+    const { matches } = response.json<ProjectSearchResult>();
+    expect(matches.map(({ from, to }) => source.slice(from, to))).toEqual(["foo.  bar", "FOO.\r\n  BAR", "foo.\tbar", "foo. bar"]);
+    expect(matches.map(({ line, column }) => [line, column])).toEqual([[2, 4], [2, 15], [4, 1], [6, 1]]);
+    const multiline = matches[1];
+    expect(multiline.preview.slice(multiline.matchStart, multiline.matchEnd)).toBe("FOO.\r\n  BAR");
+    expect((await request("owner", { query: "foo. bar", flexibleWhitespace: false })).json().matches).toHaveLength(1);
+  });
+
+  it("bounds a long multiline excerpt without truncating its replacement range", async () => {
+    const source = "foo" + "\r\n ".repeat(1200) + "bar\r\n";
+    write("main.tex", source);
+    const [match] = (await request("owner", { query: "foo bar" })).json<ProjectSearchResult>().matches;
+    expect(match).toMatchObject({ preview: "foo … bar", previewTruncated: true, from: 0, to: source.length - 2 });
+    const body = await replacement("foo bar", "foo bar");
+    expect((await replace("owner", { ...body, flexibleWhitespace: false })).statusCode).toBe(409);
+    const replaced = await replace("owner", body);
+    expect(replaced.statusCode, replaced.body).toBe(200);
+    expect(replaced.json()).toEqual({ replaced: 1, files: 1 });
+    expect(fs.readFileSync(resolveSourcePath(config, projectId, "main.tex"), "utf8")).toBe("foo bar\r\n");
+  });
+
   it("bounds match output and reports omitted oversized files", async () => {
     write("main.tex", "word ".repeat(501));
     const response = await request("owner", { query: "word" });
     expect(response.json().matches).toHaveLength(500); expect(response.json().limited).toBe(true);
     const smallConfig = { ...config, maxUploadBytes: 20 };
-    const skipped = await searchProject(smallConfig, projectId, { query: "word", caseSensitive: false, wholeWord: false });
+    const skipped = await searchProject(smallConfig, projectId, { query: "word", caseSensitive: false, wholeWord: false, flexibleWhitespace: true });
     expect(skipped).toEqual({ matches: [], limited: true });
   });
 
@@ -101,7 +127,7 @@ describe("project-wide text search", () => {
     expect((await request("anonymous", { query: "zou" })).statusCode).toBe(401);
     expect((await request("other", { query: "zou" })).statusCode).toBe(404);
     expect((await request("owner", { query: "zou" }, "missing")).statusCode).toBe(404);
-    for (const query of [{ query: "" }, { query: "x".repeat(257) }, { query: "a\nb" }, { query: "x", caseSensitive: "true" }, { query: "x", wholeWord: 1 }]) {
+    for (const query of [{ query: "" }, { query: "x".repeat(257) }, { query: "a\nb" }, { query: "x", caseSensitive: "true" }, { query: "x", wholeWord: 1 }, { query: "x", flexibleWhitespace: "false" }]) {
       expect((await request("owner", query)).statusCode).toBe(400);
     }
   });

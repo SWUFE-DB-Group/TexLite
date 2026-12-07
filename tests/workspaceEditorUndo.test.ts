@@ -310,4 +310,16 @@ describe("workspace source navigation", () => {
     await render(false, { sourceJump: { path: "main.tex", line: 1, column: 10, matchText: "obsolete", nonce: 2 } });
     expect(view().state.selection.main).toMatchObject({ from: 9, to: 9 });
   });
+
+  it("selects an exact multiline search hit even when the server returns CRLF", async () => {
+    const source = "setup\ntext foo\n  bar suffix";
+    text.delete(0, text.length);
+    text.insert(0, source);
+    const jump = { path: "main.tex", line: 2, column: 6, matchText: "foo\r\n  bar", nonce: 1 };
+    await render(false, { sourceJump: jump });
+    await act(async () => vi.dynamicImportSettled());
+    expect(view().state.selection.main).toMatchObject({ from: 11, to: 20 });
+    await render(false, { sourceJump: { ...jump, matchText: "foo\r\n different", nonce: 2 } });
+    expect(view().state.selection.main).toMatchObject({ from: 11, to: 11 });
+  });
 });

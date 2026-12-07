@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { CaseSensitive, Check, ChevronDown, FileSearch, LoaderCircle, Replace, ReplaceAll, Search, WholeWord } from "lucide-react";
+import { CaseSensitive, Check, ChevronDown, FileSearch, LoaderCircle, Replace, ReplaceAll, Search, Space, WholeWord } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { PROJECT_SEARCH_MAX_QUERY_LENGTH, PROJECT_SEARCH_MAX_REPLACEMENT_LENGTH, type ProjectReplaceResult, type ProjectReplaceTarget, type ProjectSearchMatch, type ProjectSearchResult } from "../shared/projectSearch";
 import { api } from "./api";
@@ -10,7 +10,7 @@ import { FileTypeIcon } from "./fileIcons";
 const matchedText = (match: ProjectSearchMatch) => match.preview.slice(match.matchStart, match.matchEnd);
 
 export function ProjectSearchDialog({ projectId, onClose, onNavigate, readOnly = false }: {
-  projectId: string; onClose: () => void; onNavigate: (path: string, line: number, column: number, matchText: string) => void; readOnly?: boolean;
+  projectId: string; onClose: () => void; onNavigate: (path: string, line: number, column: number, matchText?: string) => void; readOnly?: boolean;
 }) {
   const { t } = useTranslation();
   const input = useRef<HTMLInputElement>(null);
@@ -18,6 +18,7 @@ export function ProjectSearchDialog({ projectId, onClose, onNavigate, readOnly =
   const [query, setQuery] = useState("");
   const [caseSensitive, setCaseSensitive] = useState(true);
   const [wholeWord, setWholeWord] = useState(true);
+  const [flexibleWhitespace, setFlexibleWhitespace] = useState(true);
   const [replacement, setReplacement] = useState("");
   const [replacing, setReplacing] = useState(false);
   const [confirm, setConfirm] = useState(false);
@@ -27,7 +28,7 @@ export function ProjectSearchDialog({ projectId, onClose, onNavigate, readOnly =
   const immediateRefresh = useRef<string | null>(null);
   const [retry, setRetry] = useState(0);
   const [state, setState] = useState<{ criteria: string; request: string; result?: ProjectSearchResult; error?: string } | null>(null);
-  const criteriaKey = JSON.stringify([projectId, query, caseSensitive, wholeWord]);
+  const criteriaKey = JSON.stringify([projectId, query, caseSensitive, wholeWord, flexibleWhitespace]);
   const requestKey = JSON.stringify([criteriaKey, retry]);
   // Refreshing the same search retains its DOM, scroll position and collapsed
   // groups. Changed criteria must never display results from a previous search.
@@ -45,7 +46,7 @@ export function ProjectSearchDialog({ projectId, onClose, onNavigate, readOnly =
     immediateRefresh.current = null;
     const timer = window.setTimeout(() => {
       void api<ProjectSearchResult>(`/api/projects/${projectId}/search`, {
-        method: "POST", body: JSON.stringify({ query, caseSensitive, wholeWord }), signal: controller.signal
+        method: "POST", body: JSON.stringify({ query, caseSensitive, wholeWord, flexibleWhitespace }), signal: controller.signal
       }).then((value) => {
         if (!controller.signal.aborted) setState({ criteria: criteriaKey, request: requestKey, result: value });
       }).catch((reason) => {
@@ -54,7 +55,7 @@ export function ProjectSearchDialog({ projectId, onClose, onNavigate, readOnly =
       });
     }, delay);
     return () => { window.clearTimeout(timer); controller.abort(); };
-  }, [projectId, query, caseSensitive, wholeWord, criteriaKey, requestKey]);
+  }, [projectId, query, caseSensitive, wholeWord, flexibleWhitespace, criteriaKey, requestKey]);
   const groups = useMemo(() => {
     const files = new Map<string, ProjectSearchMatch[]>();
     for (const match of result?.matches ?? []) {
@@ -62,9 +63,9 @@ export function ProjectSearchDialog({ projectId, onClose, onNavigate, readOnly =
     }
     return [...files];
   }, [result]);
-  const canReplace = (matches: readonly ProjectSearchMatch[]) => !readOnly && !locked && !loading && !error && !mutationError
-    && !(caseSensitive && query === replacement)
-    && matches.some((match) => matchedText(match) !== replacement);
+  const needsReplacement = (match: ProjectSearchMatch) => match.previewTruncated || matchedText(match) !== replacement;
+  const replacements = readOnly ? [] : (result?.matches ?? []).filter(needsReplacement);
+  const canReplace = !readOnly && !locked && !loading && !error && !mutationError;
   const refresh = () => { setMutationError(""); immediateRefresh.current = criteriaKey; setRetry((value) => value + 1); };
   const replaceMatches = async (matches: readonly ProjectSearchMatch[]) => {
     if (busy.current || readOnly || !matches.length) return;
@@ -78,7 +79,7 @@ export function ProjectSearchDialog({ projectId, onClose, onNavigate, readOnly =
     }
     try {
       const value = await api<ProjectReplaceResult>(`/api/projects/${projectId}/search/replace`, { method: "POST",
-        body: JSON.stringify({ query, caseSensitive, wholeWord, replacement, targets: [...targets.values()] }) });
+        body: JSON.stringify({ query, caseSensitive, wholeWord, flexibleWhitespace, replacement, targets: [...targets.values()] }) });
       if (generation.current === currentGeneration) { setNotice(value.replaced); refresh(); }
     } catch (reason) {
       if (generation.current === currentGeneration) setMutationError(errorMessage(reason));
@@ -89,7 +90,7 @@ export function ProjectSearchDialog({ projectId, onClose, onNavigate, readOnly =
   const preview = (match: ProjectSearchMatch) => {
     const original = matchedText(match);
     return <>{match.preview.slice(0, match.matchStart)}
-      {!readOnly && replacement ? <><del>{original}</del><ins>{replacement}</ins></> : <mark>{original}</mark>}
+      {!readOnly && replacement && needsReplacement(match) ? <><del>{original}</del><ins>{replacement}</ins></> : <mark>{original}</mark>}
       {match.preview.slice(match.matchEnd)}</>;
   };
   return <><Modal open wide className="project-search-modal" title={t(readOnly ? "projectSearch.title" : "projectSearch.replaceTitle")} description={t("projectSearch.scope")}
@@ -104,6 +105,8 @@ export function ProjectSearchDialog({ projectId, onClose, onNavigate, readOnly =
           aria-label={t("projectSearch.query")} placeholder={t("projectSearch.query")} onChange={(event) => { setQuery(event.target.value); setNotice(null); setMutationError(""); }} />
         <button type="button" disabled={locked} aria-pressed={caseSensitive} aria-label={t("editor.search.matchCase")} title={t("editor.search.matchCase")} onClick={() => { setCaseSensitive((value) => !value); setMutationError(""); }}><CaseSensitive size={16} aria-hidden /></button>
         <button type="button" disabled={locked} aria-pressed={wholeWord} aria-label={t("editor.search.wholeWord")} title={t("editor.search.wholeWord")} onClick={() => { setWholeWord((value) => !value); setMutationError(""); }}><WholeWord size={16} aria-hidden /></button>
+        <button type="button" disabled={locked} aria-pressed={flexibleWhitespace} aria-label={t("editor.search.flexibleWhitespace")} title={t("editor.search.flexibleWhitespace")}
+          onClick={() => { setFlexibleWhitespace((value) => !value); setMutationError(""); }}><Space size={16} aria-hidden /></button>
       </div>
       {!readOnly && <div className="project-search-input project-replace-input"><Replace size={15} aria-hidden />
         <input value={replacement} disabled={locked} maxLength={PROJECT_SEARCH_MAX_REPLACEMENT_LENGTH} spellCheck={false}
@@ -115,7 +118,7 @@ export function ProjectSearchDialog({ projectId, onClose, onNavigate, readOnly =
           {(replacing || loading) && <LoaderCircle className="spin" size={14} aria-label={t(replacing ? "projectSearch.replacing" : "projectSearch.searching")} />}</>
           : replacing || loading ? <><LoaderCircle className="spin" size={14} aria-hidden />{t(replacing ? "projectSearch.replacing" : "projectSearch.searching")}</> : null}
       </div>
-      {!readOnly && <button type="button" className="project-replace-all" disabled={result?.limited || !canReplace(result?.matches ?? [])} onClick={() => setConfirm(true)}><ReplaceAll size={14} aria-hidden />{t("projectSearch.replaceAll")}</button>}
+      {!readOnly && <button type="button" className="project-replace-all" disabled={result?.limited || !canReplace || !replacements.length} onClick={() => setConfirm(true)}><ReplaceAll size={14} aria-hidden />{t("projectSearch.replaceAll")}</button>}
       </div>
     </div>
     {(error || mutationError) && <div className="error dialog-error project-search-error" role="alert"><span>{mutationError || error}</span><button type="button" disabled={locked} onClick={refresh}>{t(mutationError ? "projectSearch.refresh" : "common.retry")}</button></div>}
@@ -127,15 +130,15 @@ export function ProjectSearchDialog({ projectId, onClose, onNavigate, readOnly =
           <div>{matches.map((match) => <div className="project-search-row" key={`${match.line}:${match.column}`}>
             <button type="button" className="project-search-match" disabled={locked}
               aria-label={t("projectSearch.location", { path, line: match.line, column: match.column })}
-              onClick={() => { onNavigate(path, match.line, match.column, matchedText(match)); onClose(); }}>
+              onClick={() => { onNavigate(path, match.line, match.column, match.previewTruncated ? undefined : matchedText(match)); onClose(); }}>
               <span className="project-search-line">L{match.line}:{match.column}</span><code>{preview(match)}</code>
             </button>
-            {!readOnly && <button type="button" className="project-replace-match" disabled={!canReplace([match])}
+            {!readOnly && <button type="button" className="project-replace-match" disabled={!canReplace || !needsReplacement(match)}
               aria-label={t("projectSearch.replaceMatch", { line: match.line, column: match.column })} title={t("projectSearch.replaceMatch", { line: match.line, column: match.column })}
               onClick={() => void replaceMatches([match])}><Replace size={14} aria-hidden /></button>}
           </div>)}</div>
         </details>)}
     </div>
-  </Modal><ConfirmDialog open={confirm} title={t("projectSearch.replaceAll")} description={t("projectSearch.confirmReplace", { count: result?.matches.length ?? 0 })}
-    confirmLabel={t("projectSearch.replaceAll")} busy={replacing} onCancel={() => setConfirm(false)} onConfirm={() => void replaceMatches(result?.matches ?? [])} /></>;
+  </Modal><ConfirmDialog open={confirm} title={t("projectSearch.replaceAll")} description={t("projectSearch.confirmReplace", { count: replacements.length })}
+    confirmLabel={t("projectSearch.replaceAll")} busy={replacing} onCancel={() => setConfirm(false)} onConfirm={() => void replaceMatches(replacements)} /></>;
 }

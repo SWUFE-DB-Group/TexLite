@@ -88,6 +88,49 @@ describe("compact editor search panel", () => {
     expect(view.state.doc.toString()).toBe("xa x");
   });
 
+  it("finds and replaces a phrase across line breaks and indentation by default", () => {
+    const { view, status, button, type } = fixture(false, "foo bar\nfoo\n  bar\nfoo\t   bar\nfoobar");
+    type("search", "foo bar");
+    expect(button("flexibleWhitespace").getAttribute("aria-pressed")).toBe("true");
+    expect(status()).toBe("0 / 3");
+    button("next").click();
+    button("next").click();
+    const { from, to } = view.state.selection.main;
+    expect(view.state.sliceDoc(from, to)).toBe("foo\n  bar");
+    expect(status()).toBe("2 / 3");
+    expect([...view.dom.querySelectorAll(".cm-tl-search-match-selected")].map(el => el.textContent)).toEqual(["foo", "  bar"]);
+    button("caseSensitive").click();
+    type("replace", "foo bar");
+    button("replaceAll").click();
+    expect(view.state.doc.toString()).toBe("foo bar\nfoo bar\nfoo bar\nfoobar");
+    expect(undo(view)).toBe(true);
+    expect(view.state.doc.toString()).toBe("foo bar\nfoo\n  bar\nfoo\t   bar\nfoobar");
+  });
+
+  it("can require exact whitespace again and leaves whitespace to the pattern in regex mode", () => {
+    const { view, field, status, button, type } = fixture(false, "foo bar\nfoo\n bar");
+    const flexible = button("flexibleWhitespace");
+    type("search", "foo bar");
+    type("replace", "baz");
+    expect(status()).toBe("0 / 2");
+    flexible.click();
+    expect(status()).toBe("0 / 1");
+    closeSearchPanel(view);
+    openSearchPanel(view);
+    expect(button("flexibleWhitespace").getAttribute("aria-pressed")).toBe("false");
+    button("flexibleWhitespace").click();
+    button("regexp").click();
+    expect(button("flexibleWhitespace").disabled).toBe(true);
+    expect(status()).toBe("0 / 1");
+    type("search", "foo\\s+bar");
+    expect(status()).toBe("0 / 2");
+    type("search", "foo bar");
+    button("regexp").click();
+    expect(button("flexibleWhitespace").getAttribute("aria-pressed")).toBe("true");
+    expect(field("replace").value).toBe("baz");
+    expect(status()).toBe("0 / 2");
+  });
+
   it("keeps partial Unicode matches searchable but skips them during replacement", () => {
     const { view, button, type, status } = fixture(false, "café e");
     type("search", "e"); type("replace", "X");

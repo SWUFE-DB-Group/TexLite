@@ -1142,6 +1142,7 @@
       "matchCase": "區分大小寫",
       "regexp": "正規表示式",
       "wholeWord": "全字比對",
+      "flexibleWhitespace": "將空格、定位字元和換行視為相同",
       "replaceNext": "取代",
       "replaceAll": "全部取代",
       "currentMatch": "目前選取的搜尋結果",

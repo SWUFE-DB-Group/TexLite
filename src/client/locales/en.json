@@ -481,7 +481,7 @@
     "search": {
       "find": "Find", "replace": "Replace", "findReplace": "Find & replace", "findReplaceHint": "Find and replace in the current file", "findOnlyHint": "Find in the current file",
       "next": "Next", "previous": "Previous", "matchCase": "Match case", "regexp": "Regular expression",
-      "wholeWord": "Whole word", "replaceNext": "Replace", "replaceAll": "Replace all", "currentMatch": "Current match",
+      "wholeWord": "Whole word", "flexibleWhitespace": "Treat spaces, tabs, and line breaks as equivalent", "replaceNext": "Replace", "replaceAll": "Replace all", "currentMatch": "Current match",
       "onLine": "on line", "replacedMatchOnLine": "replaced match on line $", "replacedMatches": "replaced $ matches",
       "goToLine": "Go to line", "go": "Go", "matchCount_one": "{{count}} match", "matchCount_other": "{{count}} matches", "noMatches": "No results",
       "invalidQuery": "Invalid regular expression", "showReplace": "Show replace", "hideReplace": "Hide replace",

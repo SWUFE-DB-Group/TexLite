@@ -6,13 +6,14 @@ import { isCollaborativeTextFile, maxCollaborativeFileBytes } from "./collaborat
 import type { Config } from "./config.js";
 import { resolveSourcePath } from "./files.js";
 import { httpError } from "./http.js";
-import { searchPattern } from "./projectSearch.js";
+import { projectTextMatcher } from "./projectSearch.js";
 
 /** Prepare all files without yielding or writing. Hashes bind edits to the displayed results. */
 export function prepareProjectReplacement(config: Config, projectId: string, options: ProjectSearchOptions,
   replacement: string, targets: readonly ProjectReplaceTarget[]) {
   let replaced = 0;
   let totalBytes = 0;
+  const findMatches = projectTextMatcher(options);
   const files = targets.map((target) => {
     if (resourceFileKind(target.path) !== "text" || !isCollaborativeTextFile(target.path)) throw httpError(400, "FILE_CONTENT_INVALID");
     const absolute = resolveSourcePath(config, projectId, target.path);
@@ -34,12 +35,12 @@ export function prepareProjectReplacement(config: Config, projectId: string, opt
     const ranges = new Map(target.ranges.map((range) => [range.from, range.to]));
     const matchedRanges = new Set<number>();
     const edits: { from: number; to: number; insert: string }[] = [];
-    for (const match of before.matchAll(searchPattern(options))) {
-      if (ranges.get(match.index) !== match.index + match[0].length) continue;
-      matchedRanges.add(match.index);
-      if (match[0] === replacement) continue;
+    for (const { from, to } of findMatches(before)) {
+      if (ranges.get(from) !== to) continue;
+      matchedRanges.add(from);
+      if (before.slice(from, to) === replacement) continue;
       if (++replaced > PROJECT_SEARCH_MAX_MATCHES) throw httpError(409, "SEARCH_LIMITED");
-      edits.push({ from: match.index, to: match.index + match[0].length, insert: replacement });
+      edits.push({ from, to, insert: replacement });
     }
     if (matchedRanges.size !== ranges.size) throw httpError(409, "SEARCH_SOURCE_CHANGED");
     const pieces: string[] = []; let offset = 0;

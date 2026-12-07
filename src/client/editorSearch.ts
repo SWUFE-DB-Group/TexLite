@@ -1,15 +1,18 @@
-import { EditorSelection, StateEffect, StateField, type EditorState, type Text } from "@codemirror/state";
+import { EditorSelection, EditorState, StateEffect, StateField, Text } from "@codemirror/state";
 import { SearchQuery, setSearchQuery } from "@codemirror/search";
 import { Decoration, EditorView, ViewPlugin, type ViewUpdate } from "@codemirror/view";
+import { foldSearchQuery, foldSearchWhitespace } from "../shared/searchWhitespace";
 
 interface Match { from: number; to: number; precise: boolean; match?: RegExpExecArray }
 
 export const setEditorSearchOpen = StateEffect.define<boolean>();
-export const editorSearchState = StateField.define<{ open: boolean; query: SearchQuery }>({
-  create: () => ({ open: false, query: new SearchQuery({ search: "", literal: true }) }),
+export const setFlexibleSearchWhitespace = StateEffect.define<boolean>();
+export const editorSearchState = StateField.define<{ open: boolean; query: SearchQuery; flexibleWhitespace: boolean }>({
+  create: () => ({ open: false, query: new SearchQuery({ search: "", literal: true }), flexibleWhitespace: true }),
   update(value, transaction) {
     for (const effect of transaction.effects) {
       if (effect.is(setEditorSearchOpen)) value = { ...value, open: effect.value };
+      if (effect.is(setFlexibleSearchWhitespace)) value = { ...value, flexibleWhitespace: effect.value };
       // Vim also publishes this public CodeMirror effect. No stock search
       // extension is needed to consume it.
       if (effect.is(setSearchQuery) && !/[\r\n]/.test(effect.value.search)) value = { ...value, query: effect.value };
@@ -17,6 +20,40 @@ export const editorSearchState = StateField.define<{ open: boolean; query: Searc
     return value;
   }
 });
+
+function unquote(text: string, literal: boolean): string {
+  return literal ? text : text.replace(/\\([nrt\\])/g, (_, escape) =>
+    escape === "n" ? "\n" : escape === "r" ? "\r" : escape === "t" ? "\t" : "\\");
+}
+
+function flexibleSearchText(query: SearchQuery, enabled: boolean): string | null {
+  return enabled && !query.regexp ? foldSearchQuery(unquote(query.search, query.literal)) : null;
+}
+
+const foldedDocuments = new WeakMap<Text, { text: Text; sourceOffset: (position: number) => number }>();
+
+function foldWhitespace(doc: Text) {
+  const cached = foldedDocuments.get(doc);
+  if (cached) return cached;
+  const { text, sourceOffset } = foldSearchWhitespace(doc.toString());
+  const result = { text: Text.of([text]), sourceOffset };
+  foldedDocuments.set(doc, result);
+  return result;
+}
+
+function searchCursor(state: EditorState, query: SearchQuery, foldedQuery: string | null, wordChars: string) {
+  if (foldedQuery === null) return { cursor: query.getCursor(state) };
+  const { text, sourceOffset } = foldWhitespace(state.doc);
+  const { test } = query;
+  const search = new SearchQuery({ ...query, search: foldedQuery, literal: true, test: test && ((_match, _state, from, to) => {
+    const start = sourceOffset(from), end = sourceOffset(to);
+    return test(state.sliceDoc(start, end), state, start, end);
+  }) });
+  // Use the same CodeMirror literal matcher for case, Unicode precision, and
+  // language-specific word characters, then map results back to editor offsets.
+  const input = wordChars ? EditorState.create({ doc: text, extensions: EditorState.languageData.of(() => [{ wordChars }]) }) : text;
+  return { cursor: search.getCursor(input), sourceOffset };
+}
 
 /** One non-overlapping result set for navigation, counts, highlights, and edits. */
 export class EditorSearchMatches {
@@ -26,12 +63,15 @@ export class EditorSearchMatches {
   readonly lineStarts: number[] = [];
   replaceable = 0;
 
-  constructor(state: EditorState, query: SearchQuery) {
+  constructor(state: EditorState, query: SearchQuery, foldedQuery: string | null, wordChars: string) {
     if (!query.valid || !query.search) return;
     let lineEnd = -1;
-    const cursor = query.getCursor(state);
+    const { cursor, sourceOffset } = searchCursor(state, query, foldedQuery, wordChars);
     for (let next = cursor.next(); !next.done; next = cursor.next()) {
-      const { from, to, precise } = next.value as Match;
+      const match = next.value as Match;
+      const { precise } = match;
+      const from = sourceOffset ? sourceOffset(match.from) : match.from;
+      const to = sourceOffset ? sourceOffset(match.to) : match.to;
       this.starts.push(from);
       this.ends.push(precise ? to : ~to);
       if (precise) this.replaceable++;
@@ -65,17 +105,19 @@ export class EditorSearchMatches {
   }
 }
 
-const documentCache = new WeakMap<Text, { query: SearchQuery; wordChars: string; results: EditorSearchMatches }>();
-const stateCache = new WeakMap<EditorState, { query: SearchQuery; wordChars: string; results: EditorSearchMatches }>();
+interface CachedMatches { query: SearchQuery; foldedQuery: string | null; wordChars: string; results: EditorSearchMatches }
+const documentCache = new WeakMap<Text, CachedMatches>();
+const stateCache = new WeakMap<EditorState, CachedMatches>();
 export function getEditorSearchMatches(state: EditorState, query = state.field(editorSearchState).query): EditorSearchMatches {
   // The CodeMirror word categorizer can depend on the language at the caret.
   const wordChars = query.wholeWord ? state.languageDataAt<string>("wordChars", state.selection.main.head)[0] ?? "" : "";
+  const foldedQuery = flexibleSearchText(query, state.field(editorSearchState, false)?.flexibleWhitespace ?? true);
   const entry = query.test ? stateCache.get(state) : documentCache.get(state.doc);
-  if (entry?.wordChars === wordChars && entry.query.search === query.search && entry.query.test === query.test &&
+  if (entry?.wordChars === wordChars && entry.foldedQuery === foldedQuery && entry.query.search === query.search && entry.query.test === query.test &&
       entry.query.caseSensitive === query.caseSensitive && entry.query.literal === query.literal &&
       entry.query.regexp === query.regexp && entry.query.wholeWord === query.wholeWord) return entry.results;
-  const results = new EditorSearchMatches(state, query);
-  const cached = { query, wordChars, results };
+  const results = new EditorSearchMatches(state, query, foldedQuery, wordChars);
+  const cached = { query, foldedQuery, wordChars, results };
   if (query.test) stateCache.set(state, cached);
   else documentCache.set(state.doc, cached);
   return results;
@@ -99,9 +141,8 @@ export function navigateEditorSearch(view: EditorView, forward: boolean): boolea
   return selectMatch(view, matches.at(forward ? next % matches.length : (next + matches.length) % matches.length));
 }
 
-function replacementText(query: SearchQuery): string {
-  return query.literal ? query.replace : query.replace.replace(/\\([nrt\\])/g, (_, escape) =>
-    escape === "n" ? "\n" : escape === "r" ? "\r" : escape === "t" ? "\t" : "\\");
+export function isUnchangedSearchReplacement(query: SearchQuery, flexibleWhitespace: boolean): boolean {
+  return !query.regexp && query.caseSensitive && query.search === query.replace && flexibleSearchText(query, flexibleWhitespace) === null;
 }
 
 function expandReplacement(template: string, groups?: RegExpExecArray): string {
@@ -119,8 +160,8 @@ function expandReplacement(template: string, groups?: RegExpExecArray): string {
 
 export function replaceEditorSearchMatch(view: EditorView, all = false): boolean {
   const { state } = view;
-  const { query } = state.field(editorSearchState);
-  if (state.readOnly || (!query.regexp && query.caseSensitive && query.search === query.replace)) return false;
+  const { query, flexibleWhitespace } = state.field(editorSearchState);
+  if (state.readOnly || isUnchangedSearchReplacement(query, flexibleWhitespace)) return false;
   const matches = getEditorSearchMatches(state, query);
   if (!matches.replaceable) return false;
   const current = matches.selected(state.selection.main);
@@ -135,7 +176,7 @@ export function replaceEditorSearchMatch(view: EditorView, all = false): boolean
     return next ? selectMatch(view, next) : false;
   }
 
-  const template = replacementText(query);
+  const template = unquote(query.replace, query.literal);
   const changes = [];
   if (query.regexp) {
     // Capture groups are read only on replacement, not retained in the index.

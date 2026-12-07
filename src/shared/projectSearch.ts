@@ -6,6 +6,7 @@ export interface ProjectSearchOptions {
   query: string;
   caseSensitive: boolean;
   wholeWord: boolean;
+  flexibleWhitespace: boolean;
 }
 
 /** Zero-based UTF-16 offsets, matching CodeMirror and Y.Text coordinates. */
@@ -18,6 +19,8 @@ export interface ProjectSearchMatch extends ProjectSearchRange {
   preview: string;
   matchStart: number;
   matchEnd: number;
+  /** The highlighted excerpt omits part of a long match; it isn't source text. */
+  previewTruncated?: boolean;
   sourceHash: string;
 }
 

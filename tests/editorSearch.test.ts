@@ -12,6 +12,35 @@ describe("editor search helpers", () => {
     expect(getEditorSearchMatches(state, new SearchQuery({ search: "section", wholeWord: true })).length).toBe(3);
   });
 
+  it("matches whitespace runs across lines without losing source offsets or treating punctuation as regex", () => {
+    const state = EditorState.create({ doc: "    foo. bar\r\nfoo.\r\n  bar\nfoo.\t  bar\nfoox bar\nfoo.bar" });
+    const query = new SearchQuery({ search: "foo.   bar", literal: true });
+    const matches = getEditorSearchMatches(state, query);
+    expect(matches.length).toBe(3);
+    expect(Array.from({ length: matches.length }, (_, i) => {
+      const { from, to } = matches.at(i);
+      return state.sliceDoc(from, to);
+    })).toEqual(["foo. bar", "foo.\n  bar", "foo.\t  bar"]);
+    expect(matches.lineStarts).toEqual([1, 2, 4].map(line => state.doc.line(line).from));
+    expect(getEditorSearchMatches(state, new SearchQuery({ search: "    ", literal: true })).length).toBe(1);
+  });
+
+  it("honors case, custom word boundaries and partial Unicode matches in folded searches", () => {
+    const state = EditorState.create({
+      doc: "-foo\n bar foo\tBAR foo\n bar- i  bar \uFB03\n bar",
+      extensions: EditorState.languageData.of(() => [{ wordChars: "-" }])
+    });
+    const phrase = new SearchQuery({ search: "foo bar", wholeWord: true });
+    const matches = getEditorSearchMatches(state, phrase);
+    expect(matches.length).toBe(1);
+    expect(state.sliceDoc(matches.at(0).from, matches.at(0).to)).toBe("foo\tBAR");
+    expect(getEditorSearchMatches(state, new SearchQuery({ ...phrase, caseSensitive: true })).length).toBe(0);
+    const partial = getEditorSearchMatches(state, new SearchQuery({ search: "i bar" }));
+    expect(partial.length).toBe(2);
+    expect(partial.replaceable).toBe(1);
+    expect(partial.at(1).precise).toBe(false);
+  });
+
   it("shares the index across navigation and replacement input, but rebuilds it after source or matching options change", () => {
     const state = EditorState.create({ doc: "Section\nsection\nsection" });
     const query = new SearchQuery({ search: "section" });
