@@ -1744,7 +1744,9 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
       <AlertTriangle size={15} />
       <span>{t("editor.collaboration.draftCleanupFailed")}</span>
     </div>}
-    {compileStatusMessage && <div className={`compile-status-strip${compileOutcome === "failed" ? " failed" : ""}`} role="status" aria-live="polite"><LoaderCircle className={compileBusy ? "spin" : ""} size={14} /><span>{compileStatusMessage}</span></div>}
+    <div className={`compile-status-slot${showEditor && terminalOpen ? " is-floating" : ""}`} role="status">
+      {compileStatusMessage && <div className={`compile-status-strip${compileOutcome === "failed" ? " failed" : ""}`}><LoaderCircle className={compileBusy ? "spin" : ""} size={14} aria-hidden="true" /><span>{compileStatusMessage}</span></div>}
+    </div>
     {(spellCheck.error || chktex.error || formatterRecovery || remoteFormatLease) && <div className="client-tool-recoveries">
       {spellCheck.error && <div className="client-tool-recovery" role="alert" title={spellCheck.error}><AlertTriangle size={15} /><span><strong>{t("editor.harperRecoveryTitle")}</strong>{t("editor.harperFallbackHint")}</span><div className="client-tool-recovery-actions"><button type="button" onClick={spellCheck.retry}>{t("common.retry")}</button></div><button type="button" className="formatter-diagnostics-dismiss" title={t("common.close")} aria-label={t("common.close")} onClick={spellCheck.dismissError}><X size={13} /></button></div>}
       {chktex.error && <div className="client-tool-recovery" role="alert" title={chktex.error}><AlertTriangle size={15} /><span><strong>{t("chktex.recoveryTitle")}</strong>{t("chktex.recoveryHint")}</span><div className="client-tool-recovery-actions"><button type="button" onClick={chktex.retry}>{t("common.retry")}</button></div><button type="button" className="formatter-diagnostics-dismiss" title={t("common.close")} aria-label={t("common.close")} onClick={chktex.dismissError}><X size={13} /></button></div>}

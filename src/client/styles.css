@@ -719,8 +719,15 @@ td button { margin-right: 8px; border: 1px solid var(--ui-border, #cdd2ce); back
 .collaboration-recovery { min-width: 0; display: inline-flex; align-items: center; gap: 7px; margin: 0 8px; border: 1px solid #e0716780; border-radius: 999px; padding: 4px 6px 4px 9px; background: #6f2b2b66; color: #ffe0dd; font-size: 11px; white-space: nowrap; }
 .collaboration-recovery button { border: 1px solid #ffffff55; border-radius: 999px; padding: 3px 7px; background: #ffffff18; color: inherit; font-size: 11px; }
 .collaboration-recovery button:hover { background: #ffffff2c; }
+.compile-status-slot { flex: none; }
 .compile-status-strip { min-height: 31px; display: flex; align-items: center; justify-content: center; gap: 7px; padding: 6px 14px; background: var(--ui-warning-bg, #fff6dc); color: var(--ui-warning, #72530d); border-bottom: 1px solid var(--ui-warning-border, #e8cd7d); font-size: 11px; }
 .compile-status-strip.failed { background: var(--ui-danger-bg, #fff0ee); color: var(--ui-danger, #9a3028); border-bottom-color: var(--ui-danger-border, #e8aaa4); }
+/* Compile feedback must not resize the terminal and trigger a PTY redraw. */
+.compile-status-slot.is-floating { position: relative; z-index: 6; }
+.compile-status-slot.is-floating .compile-status-strip { position: absolute; inset-block-start: 6px; inset-inline: 8px; margin-inline: auto; inline-size: max-content; max-inline-size: min(440px, calc(100% - 16px)); border: 1px solid var(--ui-warning-border, #e8cd7d); border-radius: 7px; box-shadow: var(--ui-shadow-sm); pointer-events: none; }
+.compile-status-slot.is-floating .compile-status-strip.failed { border-color: var(--ui-danger-border, #e8aaa4); }
+.compile-status-slot.is-floating .compile-status-strip > svg { flex: none; }
+.compile-status-slot.is-floating .compile-status-strip > span { white-space: normal; overflow-wrap: anywhere; }
 .editor-actions .compile.cancel-compile { border-color: var(--ui-danger-border, #e5b3ae); background: var(--ui-danger-bg, #fff0ee); color: var(--ui-danger, #9b342d); }
 .editor-actions .compile.cancel-compile:hover:not(:disabled) { border-color: var(--ui-danger, #b53028); background: var(--ui-danger-bg, #ffe5e2); filter: brightness(.97); }
 .workspace-update-banner { min-height: 34px; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 6px 14px; border-bottom: 1px solid var(--ui-warning-border, #dfb25e); background: var(--ui-warning-bg, #fff3d8); color: var(--ui-warning, #62460e); font-size: 11px; }
