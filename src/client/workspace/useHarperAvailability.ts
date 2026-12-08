@@ -6,7 +6,7 @@ export interface HarperAvailability {
   recheck: () => void;
 }
 
-/** A browser preference doesn't require probing Harper until Settings is opened. */
+/** An explicit browser preference doesn't require probing Harper until Settings is opened. */
 export function useHarperAvailability(projectId: string, enabled: boolean): HarperAvailability {
   const [revision, setRevision] = useState(0);
   const [result, setResult] = useState<{ projectId: string; revision: number; status: HarperAvailability["status"] } | null>(null);

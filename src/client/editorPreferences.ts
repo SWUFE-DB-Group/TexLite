@@ -4,6 +4,7 @@ import { DEFAULT_TEX_FMT_CONFIG } from "../shared/texFmt";
 
 export type EditorFont = "jetbrains" | "source-code" | "ibm-plex" | "fira-code" | "iosevka";
 export type SpellCheckProvider = "browser" | "harper";
+export type SpellCheckPreference = SpellCheckProvider | "auto";
 
 export interface EditorPreferences {
   font: EditorFont;
@@ -13,7 +14,7 @@ export interface EditorPreferences {
   /** Show ordinary workspace control hover hints. */
   showTooltips: boolean;
   spellCheck: boolean;
-  spellCheckProvider: SpellCheckProvider;
+  spellCheckProvider: SpellCheckPreference;
   mathPreviewOnHover: boolean;
   citationHover: boolean;
   showPdfOutline: boolean;
@@ -39,7 +40,7 @@ export const defaultEditorPreferences: EditorPreferences = {
   lineWrapping: true,
   showTooltips: false,
   spellCheck: true,
-  spellCheckProvider: "browser",
+  spellCheckProvider: "auto",
   mathPreviewOnHover: false,
   citationHover: true,
   showPdfOutline: true,
@@ -58,6 +59,10 @@ export function editorFontStack(font: EditorFont): string {
   return editorFonts.find((option) => option.id === font)?.stack ?? editorFonts[0].stack;
 }
 
+export function preferredSpellCheckProvider(preference: SpellCheckPreference, harperAvailable: boolean): SpellCheckProvider {
+  return preference === "auto" ? (harperAvailable ? "harper" : "browser") : preference;
+}
+
 export function loadEditorPreferences(userId: string, projectId: string): EditorPreferences {
   const value = readStorageJson(storageKey(userId, projectId));
   const stored = (value && typeof value === "object" ? value : {}) as Partial<EditorPreferences>;
@@ -68,7 +73,8 @@ export function loadEditorPreferences(userId: string, projectId: string): Editor
       lineWrapping: typeof stored.lineWrapping === "boolean" ? stored.lineWrapping : defaultEditorPreferences.lineWrapping,
       showTooltips: typeof stored.showTooltips === "boolean" ? stored.showTooltips : defaultEditorPreferences.showTooltips,
       spellCheck: typeof stored.spellCheck === "boolean" ? stored.spellCheck : defaultEditorPreferences.spellCheck,
-      spellCheckProvider: stored.spellCheckProvider === "harper" ? "harper" : "browser",
+      spellCheckProvider: stored.spellCheckProvider === "harper" || stored.spellCheckProvider === "browser"
+        ? stored.spellCheckProvider : defaultEditorPreferences.spellCheckProvider,
       mathPreviewOnHover: typeof stored.mathPreviewOnHover === "boolean" ? stored.mathPreviewOnHover : defaultEditorPreferences.mathPreviewOnHover,
       citationHover: typeof stored.citationHover === "boolean" ? stored.citationHover : defaultEditorPreferences.citationHover,
       showPdfOutline: typeof stored.showPdfOutline === "boolean" ? stored.showPdfOutline : defaultEditorPreferences.showPdfOutline,

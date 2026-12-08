@@ -5,7 +5,7 @@ import type { Comment, CommentMention, FileEntry, LatexCompletionIndex, Project,
 import i18n from "../i18n";
 import { AlertTriangle, AlignLeft, BookMarked, Columns2, FileClock, FileCode2, FileText, GitBranch, GripVertical, Hash, LoaderCircle, MessageSquare, Moon, PanelLeftClose, PanelLeftOpen, Play, Search, Settings, Sun, X } from "lucide-react";
 import { Group, Separator, type PanelImperativeHandle } from "react-resizable-panels";
-import { loadEditorPreferences, saveEditorPreferences, type EditorPreferences } from "../editorPreferences";
+import { loadEditorPreferences, preferredSpellCheckProvider, saveEditorPreferences, type EditorPreferences } from "../editorPreferences";
 import { createLatexTextEdits, formatWithTexFmt, isFormattableLatexFile, isTexFmtError, reindentLatexSelection, type TexFmtFailureKind } from "../latexFormatter";
 import { BibtexFormatterError, createBibtexTextEdits, formatBibtexInWorker } from "../bibtexFormatter";
 import { formatDateTime } from "../dateTime";
@@ -383,11 +383,12 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
 
   const writingSourceReady = Boolean(project && activeFile && loadedFile === activeFile && collaborationSynced);
   const chktexActive = writingSourceReady && Boolean(project?.chktexEnabled) && supportsChktexChecks(activeFile);
-  const prefersHarper = editorPreferences.spellCheckProvider === "harper";
   const harper = useHarperAvailability(projectId, project?.id === projectId &&
-    (sidePanel === "settings" || (editorPreferences.spellCheck && prefersHarper)));
+    (sidePanel === "settings" || (editorPreferences.spellCheck && editorPreferences.spellCheckProvider !== "browser")));
   const spellingActive = project?.id === projectId && loadedFile === activeFile && editorPreferences.spellCheck && supportsWritingChecks(activeFile);
-  const harperActive = writingSourceReady && spellingActive && prefersHarper && harper.status === "available";
+  const harperAvailable = harper.status === "available";
+  const spellingProvider = preferredSpellCheckProvider(editorPreferences.spellCheckProvider, harperAvailable);
+  const harperActive = writingSourceReady && spellingActive && spellingProvider === "harper" && harperAvailable;
   const chktex = useChktex({
     active: chktexActive,
     projectId,

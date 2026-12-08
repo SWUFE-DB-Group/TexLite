@@ -1346,10 +1346,10 @@ the editor unmounted. Mode listeners are removed on disable and cleanup. The
 status bar distinguishes loading, active mode and failure; unsuccessful loads
 leave standard editing available with a retry action.
 
-The default is the browser's built-in spellchecker. Users can choose Harper
-instead for each project once TexLite detects the optional host `harper-cli`
-command. Harper uses its native LaTeX-aware parser and returns replacement
-suggestions. The project dictionary is kept in SQLite and filters
+By default TexLite uses Harper if it detects the optional host `harper-cli`
+command and the browser's built-in spellchecker otherwise. Users can override
+that choice per project. Harper uses its native LaTeX-aware parser and returns
+replacement suggestions. The project dictionary is kept in SQLite and filters
 project-specific spelling results in the browser. If a chosen Harper checker
 is absent or fails, CodeMirror temporarily enables the built-in checker. A
 project owner may also enable the optional host `chktex` compiler setting. ChkTeX starts only

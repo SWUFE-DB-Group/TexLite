@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { defaultEditorPreferences, loadEditorPreferences, saveEditorPreferences } from "../src/client/editorPreferences";
+import { defaultEditorPreferences, loadEditorPreferences, preferredSpellCheckProvider, saveEditorPreferences } from "../src/client/editorPreferences";
 
 class MemoryStorage {
   private readonly values = new Map<string, string>();
@@ -50,13 +50,18 @@ describe("editor preference scope", () => {
     expect(loadEditorPreferences("alice", "paper")).toEqual({ ...defaultEditorPreferences, fontSize: 18, showPdfOutline: true });
   });
 
-  it("defaults old spelling preferences to the browser and preserves an explicit Harper choice", () => {
+  it("chooses Harper automatically when available without overriding a saved spelling choice", () => {
     storage.setItem("texlite-editor-preferences:alice:paper", JSON.stringify({ spellCheck: false }));
-    expect(loadEditorPreferences("alice", "paper")).toMatchObject({ spellCheck: false, spellCheckProvider: "browser" });
-    expect(defaultEditorPreferences).toMatchObject({ spellCheck: true, spellCheckProvider: "browser" });
-    saveEditorPreferences("alice", "paper", { ...defaultEditorPreferences, spellCheckProvider: "harper" });
-    expect(loadEditorPreferences("alice", "paper").spellCheckProvider).toBe("harper");
-    expect(loadEditorPreferences("alice", "another-paper").spellCheckProvider).toBe("browser");
+    expect(loadEditorPreferences("alice", "paper")).toMatchObject({ spellCheck: false, spellCheckProvider: "auto" });
+    const defaults = loadEditorPreferences("alice", "another-paper");
+    expect(defaults).toMatchObject({ spellCheck: true, spellCheckProvider: "auto" });
+    expect(preferredSpellCheckProvider(defaults.spellCheckProvider, true)).toBe("harper");
+    expect(preferredSpellCheckProvider(defaults.spellCheckProvider, false)).toBe("browser");
+    for (const provider of ["browser", "harper"] as const) {
+      saveEditorPreferences("alice", "paper", { ...defaultEditorPreferences, spellCheckProvider: provider });
+      expect(loadEditorPreferences("alice", "paper").spellCheckProvider).toBe(provider);
+    }
+    expect(preferredSpellCheckProvider("browser", true)).toBe("browser");
   });
 
   it("enables citation hover by default and preserves an explicit choice", () => {

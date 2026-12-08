@@ -52,7 +52,7 @@ async function settings(onEditorPreferences = vi.fn(), settingsProject = project
 }
 
 describe("settings save feedback", () => {
-  it("defaults to browser spelling and only lets the user choose Harper when available", async () => {
+  it("defaults to available Harper or the browser and retains manual spelling choices", async () => {
     const save = vi.fn(), recheck = vi.fn();
     const browser = () => host.querySelector<HTMLInputElement>('.spelling-provider [value="browser"]')!;
     const harper = () => host.querySelector<HTMLInputElement>('.spelling-provider [value="harper"]')!;
@@ -60,11 +60,20 @@ describe("settings save feedback", () => {
     expect(browser().checked).toBe(true);
     expect(browser().disabled).toBe(false);
     expect(harper().disabled).toBe(true);
+    expect(host.querySelector(".spelling-provider")?.textContent).not.toContain("projectSettings.harperUsingBrowser");
     await act(async () => harper().click());
     expect(save).not.toHaveBeenCalled();
     await click(".harper-cli-status button");
     expect(recheck).toHaveBeenCalledOnce();
     await settings(save, project, site, { harper: { status: "available", recheck } });
+    expect(harper().checked).toBe(true);
+    expect(browser().checked).toBe(false);
+    expect(save).not.toHaveBeenCalled();
+    await act(async () => browser().click());
+    const browserPreference = { ...defaultEditorPreferences, spellCheckProvider: "browser" } as const;
+    expect(save).toHaveBeenLastCalledWith(browserPreference);
+    await settings(save, project, site, { harper: { status: "available", recheck }, editorPreferences: browserPreference });
+    expect(browser().checked).toBe(true);
     await act(async () => harper().click());
     expect(harper().checked).toBe(true);
     expect(browser().checked).toBe(false);
@@ -76,7 +85,7 @@ describe("settings save feedback", () => {
     expect(harper().disabled).toBe(true);
     expect(host.querySelector(".spelling-provider")?.textContent).toContain("projectSettings.harperUsingBrowser");
     await act(async () => browser().click());
-    expect(save).toHaveBeenLastCalledWith(defaultEditorPreferences);
+    expect(save).toHaveBeenLastCalledWith(browserPreference);
   });
   it("offers only available engines without silently changing the saved engine", async () => {
     await settings(vi.fn(), { ...project, engine: "lualatex" }, { ...site, allowedEngines: ["xelatex"] });

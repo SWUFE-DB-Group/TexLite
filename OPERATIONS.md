@@ -236,11 +236,11 @@ normally also provides `harper-ls`) and make it available on the TexLite service
 harper-cli --version
 ~~~
 
-The browser's built-in spellchecker is the default. Select Harper under
-**Settings → Editor → Writing checks** after TexLite detects the CLI. If the
-command becomes unavailable, TexLite temporarily uses the browser checker
-instead. Browser checking does not provide Harper's grammar diagnostics or
-in-editor replacement suggestions.
+TexLite uses Harper by default when it detects the CLI; otherwise it uses the
+browser's built-in spellchecker. Users can override the choice under
+**Settings → Editor → Writing checks**. If the command becomes unavailable,
+TexLite temporarily uses the browser checker instead. Browser checking does not
+provide Harper's grammar diagnostics or in-editor replacement suggestions.
 
 ## Install and initialize
 

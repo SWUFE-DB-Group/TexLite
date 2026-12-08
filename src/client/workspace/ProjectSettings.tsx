@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { AlertCircle, AlertTriangle, AlignLeft, BookMarked, BookOpen, CheckCircle2, Eye, FileCheck2, FileCog, Keyboard, ListTree, LoaderCircle, MessageCircleQuestion, Palette, PanelsTopLeft, PencilLine, RefreshCw, Settings, Sigma, SpellCheck, SpellCheck2, Terminal, Type, WrapText, X } from "lucide-react";
 import { api, isAbortError } from "../api";
 import { texFmtToolStatus, type ClientToolRuntimeState } from "../clientToolStatus";
-import { editorFonts, type EditorPreferences } from "../editorPreferences";
+import { editorFonts, preferredSpellCheckProvider, type EditorPreferences } from "../editorPreferences";
 import type { HarperAvailability } from "./useHarperAvailability";
 import { DEFAULT_TEX_FMT_CONFIG, MAX_TEX_FMT_CONFIG_LENGTH } from "../../shared/texFmt";
 import { errorMessage } from "../errors";
@@ -80,6 +80,7 @@ export function ProjectSettings({ onClose, project, projectId, site, files, dict
     savedNotice.show(message);
   };
   const [appearancePreferences, setAppearancePreferences] = useState(editorPreferences);
+  const spellingProvider = preferredSpellCheckProvider(appearancePreferences.spellCheckProvider, harperCliStatus === "available");
   const terminalPreferences = useTerminalPreferences();
   const [terminalDraft, setTerminalDraft] = useState(terminalPreferences);
   const texFmtStatus = useSyncExternalStore(texFmtToolStatus.subscribe, texFmtToolStatus.getSnapshot, texFmtToolStatus.getSnapshot);
@@ -291,13 +292,13 @@ export function ProjectSettings({ onClose, project, projectId, site, files, dict
           <fieldset className="spelling-provider">
             <legend>{t("projectSettings.spellCheckProvider")}</legend>
             <label>
-              <input type="radio" name={checkerId} value="browser" checked={appearancePreferences.spellCheckProvider === "browser"}
+              <input type="radio" name={checkerId} value="browser" checked={spellingProvider === "browser"}
                 disabled={!appearancePreferences.spellCheck} onChange={() => applyAppearancePreferences({ ...appearancePreferences, spellCheckProvider: "browser" })} />
               <span>{t("projectSettings.browserSpellCheck")}</span>
             </label>
             <div className="spelling-provider-harper">
               <label>
-                <input type="radio" name={checkerId} value="harper" checked={appearancePreferences.spellCheckProvider === "harper"}
+                <input type="radio" name={checkerId} value="harper" checked={spellingProvider === "harper"}
                   disabled={!appearancePreferences.spellCheck || harperCliStatus !== "available"} aria-describedby={`${checkerId}-harper-hint ${checkerId}-harper-status`}
                   onChange={() => applyAppearancePreferences({ ...appearancePreferences, spellCheckProvider: "harper" })} />
                 <span>{t("projectSettings.harperSpellCheck")}</span>
