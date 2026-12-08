@@ -9,10 +9,11 @@ import { errorMessage } from "./errors";
 import { formatBytes } from "./formatBytes";
 import { SaveButton } from "./SaveButton";
 
-export function CitationFolderImportDialog({ maxBibtexBytes, onClose, onImported }: {
+export function CitationFolderImportDialog({ maxBibtexBytes, onClose, onImported, onCloseAutoFocus }: {
   maxBibtexBytes: number;
   onClose: () => void;
   onImported: (id: string) => void;
+  onCloseAutoFocus?: (event: Event) => void;
 }) {
   const { t } = useTranslation();
   const [bundle, setBundle] = useState<CitationFolderBundle | null>(null);
@@ -56,6 +57,7 @@ export function CitationFolderImportDialog({ maxBibtexBytes, onClose, onImported
     finally { pending.current = false; if (!signal.aborted) setSaving(false); }
   };
   return <Modal open className="management-dialog" title={t("citationFolders.import")} description={t("citationFolders.importDescription")}
+    onCloseAutoFocus={onCloseAutoFocus}
     onOpenChange={(open) => { if (!open && !saving) onClose(); }} footer={<>
       <button type="button" disabled={saving} onClick={onClose}>{t("common.cancel")}</button>
       <SaveButton icon={<FileUp size={14} aria-hidden />} saving={saving} disabled={!bundle || reading || !validName} onClick={() => void save()}>{t("citationFolders.import")}</SaveButton>

@@ -209,6 +209,7 @@ describe("citation folder workflows", () => {
     await act(async () => { await import("../src/client/CitationNotesPreview"); });
     expect(rows()[0].querySelector(".citation-entry-notes .katex")).not.toBeNull();
     expect(rows()[1].querySelector(".citation-entry-notes")?.textContent).toContain("No notes yet.");
+    expect(rows()[1].querySelector('[aria-haspopup="dialog"]')).toBeNull();
     expect(host.querySelectorAll('.citation-entry-notes-content[role="region"][tabindex="0"]')).toHaveLength(2);
     expect(document.querySelector('[role="dialog"]')).toBeNull();
     saved = { ...saved, notes: "## Updated notes" };
@@ -218,6 +219,73 @@ describe("citation folder workflows", () => {
     await click(rows()[0].querySelector<HTMLElement>('.citation-entry-notes-heading [aria-label="Hide notes"]')!);
     expect(rows()[0].querySelector(".citation-entry-notes")).toBeNull();
     expect(rows()[1].querySelector(".citation-entry-notes")).not.toBeNull();
+  });
+
+  it("opens full-screen notes with font controls and heading navigation, then returns focus to the inline notes", async () => {
+    saved = { ...saved, notes: "# Overview\n\nSome notes.\n\n## Findings\n\nMore details." };
+    await render();
+    await menu(host.querySelector<HTMLElement>(".citation-entry-menu-trigger")!, "Show notes");
+    await act(async () => vi.dynamicImportSettled());
+    const inline = host.querySelector<HTMLElement>(".citation-entry-notes")!;
+    expect(inline.querySelector(".markdown-outline-trigger")).toBeNull();
+    const opener = named("Expand notes", ".citation-entry-notes-actions button");
+    const requestCount = vi.mocked(api).mock.calls.length;
+    await click(opener);
+    const dialog = document.querySelector<HTMLElement>('.citation-notes-reader.dialog-fullscreen[role="dialog"]')!;
+    expect(dialog.querySelector(".dialog-header h2")?.textContent).toBe("A shared reference");
+    expect(dialog.querySelector(".dialog-header p")?.textContent).toBe("Notes · paper");
+    const currentSize = dialog.querySelector(".citation-notes-font-controls span")!;
+    const scroller = dialog.querySelector<HTMLElement>(".citation-notes-reader-scroll")!;
+    const decrease = named("Decrease reading font size");
+    const increase = named("Increase reading font size");
+    expect(currentSize.textContent).toBe("15px");
+    await click(increase);
+    expect(currentSize.textContent).toBe("16px");
+    expect(scroller.style.fontSize).toBe("16px");
+    for (let i = 0; i < 4; i++) await click(decrease);
+    expect(currentSize.textContent).toBe("12px");
+    expect(decrease.disabled).toBe(true);
+    expect(inline.querySelector<HTMLElement>(".citation-entry-notes-content")?.style.fontSize).toBe("");
+    const outline = dialog.querySelector<HTMLButtonElement>(".markdown-outline-trigger")!;
+    await click(outline);
+    const headings = () => [...dialog.querySelectorAll<HTMLButtonElement>(".markdown-outline-item")];
+    expect(headings().map((item) => item.textContent)).toEqual(["Overview", "Findings"]);
+    await click(headings()[1]);
+    expect(outline.getAttribute("aria-expanded")).toBe("false");
+    await click(outline);
+    expect(headings()[1].getAttribute("aria-current")).toBe("location");
+    const escape = () => act(async () => document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+    await escape();
+    expect(outline.getAttribute("aria-expanded")).toBe("false");
+    expect(dialog.isConnected).toBe(true);
+    await escape();
+    await settle();
+    expect(dialog.isConnected).toBe(false);
+    expect(inline.isConnected).toBe(true);
+    expect(document.activeElement).toBe(opener);
+    await click(opener);
+    expect(document.querySelector(".citation-notes-font-controls span")?.textContent).toBe("12px");
+    await click(named("Exit full screen", ".citation-notes-reader .dialog-close"));
+    await settle();
+    expect(document.querySelector(".citation-notes-reader")).toBeNull();
+    expect(document.activeElement).toBe(opener);
+    expect(vi.mocked(api).mock.calls).toHaveLength(requestCount);
+  });
+
+  it("opens the folder import from the toolbar and restores focus on close", async () => {
+    await render();
+    const toolbar = host.querySelector(".citation-library-search-row")!;
+    const trigger = named("Import Bib", ".citation-library-import-button");
+    expect([...toolbar.querySelectorAll("button")]).toEqual([
+      named("Add entry", ".citation-add-entry-button"), trigger, named("About importing citations"),
+    ]);
+    expect(host.querySelector('.citation-collections [aria-haspopup="dialog"]')).toBeNull();
+    await click(trigger);
+    expect(document.querySelector(".citation-folder-import")).not.toBeNull();
+    await click(named("Cancel", ".dialog-footer button"));
+    await settle();
+    expect(document.querySelector(".citation-folder-import")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
   });
 
   it("previews a folder file before import, prevents duplicate submission and selects the imported folder with filters reset", async () => {
@@ -232,7 +300,7 @@ describe("citation folder workflows", () => {
       };
     }) : implementation(url, options));
     await render();
-    await click(named("Import", ".citation-collection-import button"));
+    await click(named("Import Bib", ".citation-library-import-button"));
     const submit = () => document.querySelector<HTMLButtonElement>(".dialog-footer .save-button")!;
     expect(submit().disabled).toBe(true);
     const input = document.querySelector<HTMLInputElement>('.citation-folder-import input[type="file"]')!;
@@ -264,7 +332,7 @@ describe("citation folder workflows", () => {
   });
 
   it("leaves the library untouched when an invalid folder file is chosen and allows choosing another file", async () => {
-    await render(); await click(named("Import", ".citation-collection-import button"));
+    await render(); await click(named("Import Bib", ".citation-library-import-button"));
     const input = document.querySelector<HTMLInputElement>('.citation-folder-import input[type="file"]')!;
     for (const contents of ["not json", JSON.stringify({ format: "texlite-citation-folder", version: 2, name: "New", entries: [] }),
       JSON.stringify({ format: "texlite-citation-folder", version: 1, name: "New", entries: [{ ...saved, bibtex: "@article{unclosed", notes: "" }] })]) {
@@ -278,7 +346,7 @@ describe("citation folder workflows", () => {
   });
 
   it("keeps a user-entered folder name when file reading finishes later", async () => {
-    await render(); await click(named("Import", ".citation-collection-import button"));
+    await render(); await click(named("Import Bib", ".citation-library-import-button"));
     let finish!: (value: string) => void;
     const file = new File([], "Original.json");
     vi.spyOn(file, "text").mockReturnValue(new Promise((resolve) => { finish = resolve; }));
@@ -299,7 +367,7 @@ describe("citation folder workflows", () => {
     await click(named("About importing citations"));
     expect(document.querySelector(".info-popover-content")?.textContent).toContain("Tags are not exported or imported");
     await click(named("About importing citations"));
-    await click(named("Import", ".citation-collection-import button"));
+    await click(named("Import Bib", ".citation-library-import-button"));
     const input = document.querySelector<HTMLInputElement>('.citation-folder-import input[type="file"]')!;
     const browse = vi.spyOn(input, "click");
     await click(named("Browse files"));

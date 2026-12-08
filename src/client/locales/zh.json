@@ -20,6 +20,10 @@
     "placeholder": "可选，使用 Markdown 记录要点或阅读笔记…",
     "show": "查看笔记",
     "hide": "收起笔记",
+    "expand": "放大阅读",
+    "fontSize": "阅读字号",
+    "fontDecrease": "减小阅读字号",
+    "fontIncrease": "增大阅读字号",
     "title": "笔记 · {{key}}",
     "empty": "暂无笔记。",
     "tooLarge": "笔记不能超过 64 KB。"
@@ -41,6 +45,7 @@
   "citationFolders": {
     "exportWithNotes": "导出 BibTeX 及笔记",
     "import": "导入",
+    "importBib": "导入文献",
     "importDescription": "选择 .bib 文件或 TexLite 导出的 .json 文件。",
     "importFile": "选择文献文件",
     "importDrop": "将 .bib 或 .json 文件拖到这里",
@@ -163,7 +168,7 @@
   "common": {
     "pageOf": "第 {{page}} / {{totalPages}} 页",
     "noChangesToSave": "没有需要保存的更改。", "done": "已完成",
-    "cancel": "取消", "create": "创建", "add": "添加", "remove": "移除", "delete": "删除", "close": "关闭", "user": "用户",
+    "cancel": "取消", "create": "创建", "add": "添加", "remove": "移除", "delete": "删除", "close": "关闭", "exitFullscreen": "退出全屏", "user": "用户",
     "permission": "权限", "readOnly": "只读", "readWrite": "读写", "settings": "设置", "comments": "批注", "files": "文件",
     "outline": "大纲", "loading": "正在载入…", "enabled": "允许", "disabled": "禁止", "admin": "管理员", "language": "语言", "save": "保存", "edit": "编辑", "retry": "重试", "reload": "刷新页面",
     "languageEnglish": "English", "languageChinese": "简体中文", "languageTraditionalChinese": "繁體中文"

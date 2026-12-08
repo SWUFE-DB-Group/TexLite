@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
-import { BookMarked, FileDown, FileUp, Folder, FolderOpen, Inbox, MoreHorizontal, Pencil, Plus, Trash2 } from "lucide-react";
+import { BookMarked, FileDown, Folder, FolderOpen, Inbox, MoreHorizontal, Pencil, Plus, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { api } from "./api";
 import { appPath } from "./basePath";
@@ -10,20 +10,16 @@ import { errorMessage } from "./errors";
 import { useSuccessNotice } from "./SuccessNotice";
 import type { CitationCollectionCatalog } from "../shared/citationCollections";
 import type { CitationLibraryEntry } from "./types";
-import { CitationFolderImportDialog } from "./CitationFolderImportDialog";
-import { InfoPopover } from "./InfoPopover";
 
 const citationCollectionExportPath = (id: string) => appPath(`/api/citations/collections/${encodeURIComponent(id)}/export`);
 
-export function CitationCollections({ catalog, selected, onSelect, onChanged, onDeleted, manage = true, maxBibtexBytes, onImported }: {
+export function CitationCollections({ catalog, selected, onSelect, onChanged, onDeleted, manage = true }: {
   catalog: CitationCollectionCatalog;
   selected: string;
   onSelect: (id: string) => void;
   onChanged: (selected?: string) => void;
   onDeleted: (id: string) => void;
   manage?: boolean;
-  maxBibtexBytes?: number;
-  onImported?: (id: string) => void;
 }) {
   const { t } = useTranslation();
   const [edit, setEdit] = useState<{ id?: string; name: string } | null>(null);
@@ -32,7 +28,6 @@ export function CitationCollections({ catalog, selected, onSelect, onChanged, on
   const [deleteReferences, setDeleteReferences] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [importing, setImporting] = useState(false);
   const request = useRef<AbortController | null>(null);
   const pending = useRef(false);
   useEffect(() => {
@@ -70,11 +65,7 @@ export function CitationCollections({ catalog, selected, onSelect, onChanged, on
     <nav aria-label={t("citationFolders.title")}>
       {select("", t("citationFolders.all"), catalog.total, <BookMarked size={15} aria-hidden />)}
       {select("unfiled", t("citationFolders.unfiled"), catalog.unfiled, <Inbox size={15} aria-hidden />)}
-      <div className="citation-collection-folders">
-        {manage && onImported && maxBibtexBytes && <div className="citation-collection-row citation-collection-import">
-          <button type="button" className="citation-collection-select" onClick={() => setImporting(true)}><FileUp size={15} aria-hidden /><span>{t("citationFolders.import")}</span></button>
-          <InfoPopover label={t("citationFolders.importInfo")} content={t("citationFolders.importHelp")} />
-        </div>}
+      {catalog.collections.length > 0 && <div className="citation-collection-folders">
         {catalog.collections.map((folder) => <div className="citation-collection-row" key={folder.id}>
         {select(folder.id, folder.name, folder.entryCount, selected === folder.id ? <FolderOpen size={15} aria-hidden /> : <Folder size={15} aria-hidden />)}
         {manage && <DropdownMenu.Root modal={false}><DropdownMenu.Trigger asChild><button type="button" className="citation-collection-menu-trigger" aria-label={t("citationFolders.actions", { name: folder.name })}><MoreHorizontal size={15} /></button></DropdownMenu.Trigger>
@@ -86,9 +77,8 @@ export function CitationCollections({ catalog, selected, onSelect, onChanged, on
             <DropdownMenu.Item className="danger-text" onSelect={() => { setRemove(folder); setDeleteReferences(false); setError(""); }}><Trash2 size={14} />{t("citationFolders.delete")}</DropdownMenu.Item>
           </DropdownMenu.Content></DropdownMenu.Portal>
         </DropdownMenu.Root>}
-      </div>)}</div>
+      </div>)}</div>}
     </nav>
-    {importing && maxBibtexBytes && onImported && <CitationFolderImportDialog maxBibtexBytes={maxBibtexBytes} onClose={() => setImporting(false)} onImported={onImported} />}
     <Modal open={Boolean(edit)} className="management-dialog" title={t(edit?.id ? "citationFolders.rename" : "citationFolders.create")} onOpenChange={(open) => { if (!open && !busy) setEdit(null); }}
       footer={<><button type="button" disabled={busy} onClick={() => setEdit(null)}>{t("common.cancel")}</button><SaveButton saving={busy} disabled={!name.trim() || Boolean(edit?.id && name.trim() === edit.name)} onClick={() => void save()}>{t(edit?.id ? "common.save" : "common.create")}</SaveButton></>}>
       <form onSubmit={(event) => { event.preventDefault(); void save(); }} className="citation-folder-form">

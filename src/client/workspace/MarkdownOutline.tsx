@@ -36,7 +36,7 @@ export function MarkdownOutline({ scroller, source }: { scroller: RefObject<HTML
 
   useLayoutEffect(() => {
     const container = scroller.current;
-    const content = container?.querySelector(".workspace-markdown");
+    const content = container?.querySelector(".markdown-content");
     const entries = [...(content?.querySelectorAll<HTMLElement>(":is(h1,h2,h3,h4,h5,h6)[data-source-line]") ?? [])]
       .map(readHeading).filter((entry) => entry.title);
     setHeadings(entries);

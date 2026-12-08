@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import { ArrowLeft, BookMarked, Check, ChevronLeft, ChevronRight, FolderOpen, LoaderCircle, NotebookPen, Plus, Search, X } from "lucide-react";
+import { ArrowLeft, BookMarked, Check, ChevronLeft, ChevronRight, FileUp, FolderOpen, LoaderCircle, Maximize2, Minus, NotebookPen, Plus, Search, X } from "lucide-react";
 import { ConfirmDialog, Modal } from "./Dialog";
 import { api, isAbortError } from "./api";
 import { errorMessage } from "./errors";
@@ -17,9 +17,13 @@ import { useCitationLibraryPage } from "./useCitationLibraryPage";
 import type { CitationCollectionCatalog } from "../shared/citationCollections";
 import { CitationCollections, CitationCollectionEditor } from "./CitationCollections";
 import { CitationContentFields } from "./CitationContentFields";
+import { CitationFolderImportDialog } from "./CitationFolderImportDialog";
+import { InfoPopover } from "./InfoPopover";
 import { MAX_CITATION_NOTES_BYTES } from "../shared/citationTransfer";
 
 const CitationNotesPreview = lazy(() => import("./CitationNotesPreview"));
+const MIN_NOTES_FONT_SIZE = 12;
+const MAX_NOTES_FONT_SIZE = 24;
 
 interface Props {
   open: boolean;
@@ -81,6 +85,8 @@ function CitationLibraryManager({ open, onOpenChange, page = false, onBack, curr
   const [editText, setEditText] = useState("");
   const [editNotes, setEditNotes] = useState("");
   const [expandedNotes, setExpandedNotes] = useState<Set<string>>(() => new Set());
+  const [readingNotes, setReadingNotes] = useState<{ entry: CitationLibraryEntry; userId: string; opener: HTMLButtonElement } | null>(null);
+  const [notesFontSize, setNotesFontSize] = useState(15);
   const notesId = useId();
   const toggleNotes = (id: string) => setExpandedNotes((current) => {
     const next = new Set(current);
@@ -88,6 +94,8 @@ function CitationLibraryManager({ open, onOpenChange, page = false, onBack, curr
     return next;
   });
   const [adding, setAdding] = useState(false);
+  const [importingFor, setImportingFor] = useState<string | null>(null);
+  const importTrigger = useRef<HTMLButtonElement>(null);
   const [addText, setAddText] = useState("");
   const [addNotes, setAddNotes] = useState("");
   const [addCollectionId, setAddCollectionId] = useState("");
@@ -123,6 +131,8 @@ function CitationLibraryManager({ open, onOpenChange, page = false, onBack, curr
 
   useEffect(() => {
     replaceTagDraft(null);
+    setReadingNotes(null);
+    setImportingFor(null);
     if (!open) return;
     setQuery("");
     setSelectedTag("");
@@ -297,7 +307,6 @@ function CitationLibraryManager({ open, onOpenChange, page = false, onBack, curr
   const selectedFolder = collectionCatalog.collections.find((folder) => folder.id === selectedCollection);
   const libraryBody = <div className="citation-library-layout">
     <CitationCollections catalog={collectionCatalog} selected={selectedCollection} onSelect={(id) => { setSelectedCollection(id); setPageNumber(1); }}
-      maxBibtexBytes={maxBibtexBytes} onImported={(id) => { setSelectedCollection(id); setSelectedTag(""); setQuery(""); setPageNumber(1); setRefreshNonce((current) => current + 1); }}
       onChanged={(id) => { if (id) { setSelectedCollection(id); setPageNumber(1); } setRefreshNonce((current) => current + 1); }}
       onDeleted={(id) => {
         if (selectedCollection === id) { setSelectedCollection(""); setPageNumber(1); }
@@ -307,7 +316,16 @@ function CitationLibraryManager({ open, onOpenChange, page = false, onBack, curr
       {error && !(page && (tagEditor || editing)) && <p className="error dialog-error">{error}</p>}
         <div className="citation-library-scope-heading"><strong><FolderOpen size={15} aria-hidden />{selectedFolder?.name ?? t(selectedCollection === "unfiled" ? "citationFolders.unfiled" : "citationFolders.all")}</strong>
         </div>
-        <div className="citation-library-search-row"><label className="citation-library-search"><Search size={15} /><input aria-label={t("citationLibrary.searchPlaceholder")} placeholder={t("citationLibrary.searchPlaceholder")} value={query} onChange={(event) => { setQuery(event.target.value); setPageNumber(1); }} /></label><button type="button" className="citation-add-entry-button" onClick={() => { completedAction.clear(); setAddCollectionId(selectedFolder?.id ?? ""); setAdding(true); setEditing(null); closeTagEditor(); }}><Plus size={14} /><span role="status">{t(completedAction.message === "add" ? "common.done" : "citationLibraryActions.addEntry")}</span></button></div>
+        <div className="citation-library-search-row">
+          <label className="citation-library-search"><Search size={15} aria-hidden /><input aria-label={t("citationLibrary.searchPlaceholder")} placeholder={t("citationLibrary.searchPlaceholder")} value={query} onChange={(event) => { setQuery(event.target.value); setPageNumber(1); }} /></label>
+          <div className="citation-library-actions">
+            <button type="button" className="citation-add-entry-button" onClick={() => { completedAction.clear(); setAddCollectionId(selectedFolder?.id ?? ""); setAdding(true); setEditing(null); closeTagEditor(); }}><Plus size={14} aria-hidden /><span role="status">{t(completedAction.message === "add" ? "common.done" : "citationLibraryActions.addEntry")}</span></button>
+            {maxBibtexBytes > 0 && <div className="citation-library-import-actions">
+              <button ref={importTrigger} type="button" className="citation-library-import-button" aria-haspopup="dialog" onClick={() => setImportingFor(currentUserId)}><FileUp size={14} aria-hidden />{t("citationFolders.importBib")}</button>
+              <InfoPopover label={t("citationFolders.importInfo")} content={t("citationFolders.importHelp")} />
+            </div>}
+          </div>
+        </div>
         <CitationTagFilters tags={tags} selectedId={selectedTag} onSelect={(id) => { setSelectedTag(id); setPageNumber(1); }} onManage={() => setTagManagerOpen(true)} />
         {adding && <div className="citation-edit-panel citation-add-panel">
           <div className="citation-edit-header"><div><strong>{t("citationLibraryActions.addEntryTitle")}</strong><small>{t("citationLibraryActions.addEntryDescription")}</small></div>
@@ -339,7 +357,12 @@ function CitationLibraryManager({ open, onOpenChange, page = false, onBack, curr
               onDelete={entry.ownerId === currentUserId ? () => { setDeleteTarget(entry); setDeleteError(""); } : undefined} t={t} />
             {expandedNotes.has(entry.id) && <section className="citation-entry-notes">
               <div className="citation-entry-notes-heading"><strong><NotebookPen size={14} aria-hidden />{t("citationNotes.tab")}</strong>
-                <button type="button" aria-label={t("citationNotes.hide")} data-tooltip={t("citationNotes.hide")} onClick={() => toggleNotes(entry.id)}><X size={14} aria-hidden /></button></div>
+                <div className="citation-entry-notes-actions">
+                  {entry.notes.trim() && <button type="button" aria-haspopup="dialog" aria-label={t("citationNotes.expand")} data-tooltip={t("citationNotes.expand")}
+                    onClick={(event) => setReadingNotes({ entry, userId: currentUserId, opener: event.currentTarget })}><Maximize2 size={14} aria-hidden /></button>}
+                  <button type="button" aria-label={t("citationNotes.hide")} data-tooltip={t("citationNotes.hide")} onClick={() => toggleNotes(entry.id)}><X size={14} aria-hidden /></button>
+                </div>
+              </div>
               <div className="citation-entry-notes-content" id={`${notesId}-${entry.id}`} role="region" aria-label={t("citationNotes.title", { key: entry.citationKey })} tabIndex={0}>
                 <Suspense fallback={<p role="status">{t("common.loading")}</p>}><CitationNotesPreview notes={entry.notes} /></Suspense>
               </div>
@@ -363,6 +386,41 @@ function CitationLibraryManager({ open, onOpenChange, page = false, onBack, curr
     }}
   />;
   const tagManagement = open && tagManagerOpen && <CitationTagManagementDialog tags={tags} onClose={() => setTagManagerOpen(false)} onUpdated={updateCatalogTag} onDeleted={deleteCatalogTag} />;
+  const importDialog = open && maxBibtexBytes > 0 && importingFor === currentUserId && <CitationFolderImportDialog maxBibtexBytes={maxBibtexBytes}
+    onClose={() => setImportingFor(null)}
+    onCloseAutoFocus={(event) => {
+      if (!importTrigger.current?.isConnected) return;
+      event.preventDefault();
+      importTrigger.current.focus({ preventScroll: true });
+    }}
+    onImported={(id) => { setSelectedCollection(id); setSelectedTag(""); setQuery(""); setPageNumber(1); setRefreshNonce((current) => current + 1); }} />;
+  const paperTitle = readingNotes?.entry.title?.trim();
+  const notesTitle = readingNotes ? t("citationNotes.title", { key: readingNotes.entry.citationKey }) : "";
+  const notesReader = open && readingNotes?.userId === currentUserId && <Modal open variant="fullscreen" className="citation-notes-reader"
+    title={paperTitle || notesTitle} description={paperTitle ? notesTitle : t("citationLibrary.title")}
+    headerActions={<div className="citation-notes-font-controls" role="group" aria-label={t("citationNotes.fontSize")}>
+      <button type="button" aria-label={t("citationNotes.fontDecrease")} data-tooltip={t("citationNotes.fontDecrease")} disabled={notesFontSize <= MIN_NOTES_FONT_SIZE}
+        onClick={() => setNotesFontSize((size) => Math.max(MIN_NOTES_FONT_SIZE, size - 1))}><Minus size={15} aria-hidden /></button>
+      <span aria-live="polite">{notesFontSize}px</span>
+      <button type="button" aria-label={t("citationNotes.fontIncrease")} data-tooltip={t("citationNotes.fontIncrease")} disabled={notesFontSize >= MAX_NOTES_FONT_SIZE}
+        onClick={() => setNotesFontSize((size) => Math.min(MAX_NOTES_FONT_SIZE, size + 1))}><Plus size={15} aria-hidden /></button>
+    </div>}
+    onOpenChange={(next) => { if (!next) setReadingNotes(null); }}
+    onCloseAutoFocus={(event) => {
+      if (!readingNotes.opener.isConnected) return;
+      event.preventDefault();
+      readingNotes.opener.focus({ preventScroll: true });
+    }}
+    onEscapeKeyDown={(event) => {
+      // Radix handles Escape before it reaches the outline. Close the inner panel first.
+      const closeOutline = event.target instanceof Element && event.target.closest(".citation-notes-reader")
+        ?.querySelector<HTMLButtonElement>(".markdown-outline-close");
+      if (closeOutline) { event.preventDefault(); closeOutline.click(); }
+    }}>
+    <Suspense fallback={<p className="citation-notes-reader-loading" role="status">{t("common.loading")}</p>}>
+      <CitationNotesPreview notes={readingNotes.entry.notes} readerFontSize={notesFontSize} />
+    </Suspense>
+  </Modal>;
   const collectionManagement = open && collectionEditor && <CitationCollectionEditor key={collectionEditor.id} entry={collectionEditor} catalog={collectionCatalog} onClose={() => setCollectionEditor(null)}
     onUpdated={(entry) => {
       setCollectionEditor(entry);
@@ -382,12 +440,12 @@ function CitationLibraryManager({ open, onOpenChange, page = false, onBack, curr
       {editing && <Modal open extraWide className="management-dialog" title={editTitle} description={t("citationLibrary.title")} onOpenChange={(next) => { if (!next) closeEditor(); }}>
         {error && <p className="error dialog-error">{error}</p>}{editForm}
       </Modal>}
-      {deleteConfirmation}{tagManagement}
+      {deleteConfirmation}{tagManagement}{importDialog}{notesReader}
     </>;
   }
   return <><Modal open={open} extraWide className="citation-library-modal management-dialog" title={t("citationLibrary.title")} description={t("citationLibraryHomeDescription")} onOpenChange={onOpenChange} footer={<button onClick={() => onOpenChange(false)}>{t("common.close")}</button>}>
     {libraryBody}{collectionManagement}
-  </Modal>{deleteConfirmation}{tagManagement}</>;
+  </Modal>{deleteConfirmation}{tagManagement}{importDialog}{notesReader}</>;
 }
 
 function CitationTagEditor({ entry, tags, selectedIds, unchanged, saving, feedback, modal = false, onClose, onToggle, onSave, t }: {

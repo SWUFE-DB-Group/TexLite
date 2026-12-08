@@ -20,6 +20,10 @@
     "placeholder": "Optional key ideas or reading notes using Markdown...",
     "show": "Show notes",
     "hide": "Hide notes",
+    "expand": "Expand notes",
+    "fontSize": "Reading font size",
+    "fontDecrease": "Decrease reading font size",
+    "fontIncrease": "Increase reading font size",
     "title": "Notes · {{key}}",
     "empty": "No notes yet.",
     "tooLarge": "Notes must be 64 KB or smaller."
@@ -41,6 +45,7 @@
   "citationFolders": {
     "exportWithNotes": "Export BibTeX with notes",
     "import": "Import",
+    "importBib": "Import Bib",
     "importDescription": "Choose a .bib file or a TexLite .json export.",
     "importFile": "Choose a citation file",
     "importDrop": "Drag and drop a .bib or .json file here",
@@ -163,7 +168,7 @@
   "common": {
     "pageOf": "Page {{page}} of {{totalPages}}",
     "noChangesToSave": "No changes to save.", "done": "Done",
-    "cancel": "Cancel", "create": "Create", "add": "Add", "remove": "Remove", "delete": "Delete", "close": "Close",
+    "cancel": "Cancel", "create": "Create", "add": "Add", "remove": "Remove", "delete": "Delete", "close": "Close", "exitFullscreen": "Exit full screen",
     "user": "User", "permission": "Permission", "readOnly": "Read only", "readWrite": "Read & write", "settings": "Settings",
     "comments": "Comments", "files": "Files", "outline": "Outline", "loading": "Loading…", "enabled": "Enabled",
     "disabled": "Disabled", "admin": "Administrator", "language": "Language", "save": "Save", "edit": "Edit", "retry": "Retry", "reload": "Reload page",

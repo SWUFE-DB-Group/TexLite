@@ -20,6 +20,10 @@
     "placeholder": "選填，使用 Markdown 記錄重點或閱讀筆記…",
     "show": "檢視筆記",
     "hide": "收合筆記",
+    "expand": "放大閱讀",
+    "fontSize": "閱讀字級",
+    "fontDecrease": "縮小閱讀字級",
+    "fontIncrease": "放大閱讀字級",
     "title": "筆記 · {{key}}",
     "empty": "尚無筆記。",
     "tooLarge": "筆記不能超過 64 KB。"
@@ -41,6 +45,7 @@
   "citationFolders": {
     "exportWithNotes": "匯出 BibTeX 及筆記",
     "import": "匯入",
+    "importBib": "匯入文獻",
     "importDescription": "選擇 .bib 檔案或 TexLite 匯出的 .json 檔案。",
     "importFile": "選擇文獻檔案",
     "importDrop": "將 .bib 或 .json 檔案拖曳至此處",
@@ -170,6 +175,7 @@
     "remove": "移除",
     "delete": "刪除",
     "close": "關閉",
+    "exitFullscreen": "退出全螢幕",
     "user": "使用者",
     "permission": "權限",
     "readOnly": "唯讀",
