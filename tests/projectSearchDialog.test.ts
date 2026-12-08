@@ -42,6 +42,8 @@ afterEach(async () => {
 
 describe("project search dialog", () => {
   it("disables identical case-sensitive replacements but permits case normalization when case matching is off", async () => {
+    const matchCase = document.querySelector<HTMLButtonElement>(`[aria-label="${i18n.t("editor.search.matchCase")}"]`)!;
+    await act(async () => matchCase.click());
     vi.mocked(api).mockResolvedValueOnce(result);
     await enter("key"); await advance(); await enterReplacement("key");
     const all = document.querySelector<HTMLButtonElement>(".project-replace-all")!;
@@ -53,7 +55,7 @@ describe("project search dialog", () => {
     expect(all.disabled).toBe(false); expect(rows().every((button) => !button.disabled)).toBe(true);
     await enterReplacement("key");
     vi.mocked(api).mockResolvedValueOnce({ ...result, matches: [result.matches[0], { ...result.matches[1], preview: "@article{KEY," }] });
-    await act(async () => document.querySelector<HTMLButtonElement>('.project-search-input button[aria-pressed]')!.click());
+    await act(async () => matchCase.click());
     await advance();
     expect(all.disabled).toBe(false);
     expect(rows().map((button) => button.disabled)).toEqual([true, false]);
@@ -62,14 +64,16 @@ describe("project search dialog", () => {
 
   it("debounces, groups matches and navigates to an unopened source with case and word options", async () => {
     vi.mocked(api).mockResolvedValue(result);
+    const toggles = [...document.querySelectorAll<HTMLButtonElement>(".project-search-input button")];
+    expect(toggles.map((button) => button.getAttribute("aria-pressed"))).toEqual(["false", "false", "true"]);
     await enter("key"); expect(api).not.toHaveBeenCalled(); await advance();
-    expect(api).toHaveBeenLastCalledWith("/api/projects/project/search", expect.objectContaining({ method: "POST", body: JSON.stringify({ query: "key", caseSensitive: true, wholeWord: true, flexibleWhitespace: true }) }));
+    expect(api).toHaveBeenLastCalledWith("/api/projects/project/search", expect.objectContaining({ method: "POST", body: JSON.stringify({ query: "key", caseSensitive: false, wholeWord: false, flexibleWhitespace: true }) }));
     expect([...document.querySelectorAll(".project-search-results summary > span")].map((node) => node.textContent)).toEqual(["chapters/intro.tex", "library.bib"]);
     expect(document.querySelector(".project-search-summary")!.textContent).toContain("2 matches");
     expect([...document.querySelectorAll(".project-search-match mark")].map((node) => node.textContent)).toEqual(["key", "key"]);
-    for (const button of document.querySelectorAll<HTMLButtonElement>(".project-search-input button")) await act(async () => button.click());
+    for (const button of toggles) await act(async () => button.click());
     await advance();
-    expect(JSON.parse(vi.mocked(api).mock.calls.at(-1)![1]!.body as string)).toEqual({ query: "key", caseSensitive: false, wholeWord: false, flexibleWhitespace: false });
+    expect(JSON.parse(vi.mocked(api).mock.calls.at(-1)![1]!.body as string)).toEqual({ query: "key", caseSensitive: true, wholeWord: true, flexibleWhitespace: false });
     await act(async () => document.querySelector<HTMLButtonElement>(".project-search-match")!.click());
     expect(navigate).toHaveBeenCalledWith("chapters/intro.tex", 3, 7, "key"); expect(close).toHaveBeenCalledOnce();
   });

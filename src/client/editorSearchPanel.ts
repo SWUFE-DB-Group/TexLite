@@ -115,7 +115,7 @@ class CompactSearchPanel implements Panel {
     const layout = this.element("div", "cm-search-layout");
     this.searchField = this.input("search", "find");
     this.searchField.setAttribute("main-field", "true");
-    this.replaceField = this.input("replace", "replace");
+    this.replaceField = this.input("replace", "replacePlaceholder");
     this.searchBox = this.element("div", "cm-search-box");
     const tools = this.element("div", "cm-search-tools");
     this.options = ([ ["caseSensitive", "Aa", "matchCase"], ["regexp", ".*", "regexp"], ["wholeWord", "ab", "wholeWord"] ] as const).map(([option, text, key]) => {
@@ -152,9 +152,18 @@ class CompactSearchPanel implements Panel {
     const replacement = this.element("div", "cm-search-box cm-replace-box");
     replacement.append(this.replaceField);
     const replacementActions = this.element("div", "cm-search-actions");
+    const replaceButton = (name: "replace" | "replaceAll", label: string, shortcut?: string) => {
+      const button = this.iconButton(name, label, name, () => replaceEditorSearchMatch(view, name === "replaceAll"));
+      button.removeAttribute("title");
+      button.setAttribute("data-tooltip", label);
+      button.setAttribute("data-tooltip-prefer-above", "");
+      button.setAttribute("data-texlite-tooltip-always", "");
+      if (shortcut) button.setAttribute("data-shortcut", shortcut);
+      return button;
+    };
     this.replaceActions = [
-      this.iconButton("replace", t("editor.search.replaceNext"), "replace", () => replaceEditorSearchMatch(view), "Enter"),
-      this.iconButton("replaceAll", t("editor.search.replaceAll"), "replaceAll", () => replaceEditorSearchMatch(view, true))
+      replaceButton("replace", t("editor.search.replaceNext"), "Enter"),
+      replaceButton("replaceAll", t("editor.search.replaceAll"))
     ];
     replacementActions.append(...this.replaceActions);
     this.replaceHint = this.element("span", "cm-replace-hint");

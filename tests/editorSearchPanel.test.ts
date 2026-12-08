@@ -8,6 +8,7 @@ import { createInstance } from "i18next";
 import en from "../src/client/locales/en.json";
 import { editorSearchState } from "../src/client/editorSearch";
 import { editorSearch, editorSearchKeymap, closeEditorSearch as closeSearchPanel, openEditorSearch as openSearchPanel } from "../src/client/editorSearchPanel";
+import { tooltipIsDisabled } from "../src/client/GlobalTooltip";
 
 const searchPanelOpen = (state: EditorState) => state.field(editorSearchState).open;
 
@@ -42,6 +43,29 @@ function fixture(readOnly = false, doc = "model Model model models") {
 }
 
 describe("compact editor search panel", () => {
+  it("explains in the replacement field that leaving it empty deletes matches", () => {
+    const { view, field, button, type } = fixture(false, "a DELETE b");
+    expect(field("replace").placeholder).toBe("Replace with… (empty to delete)");
+    expect(field("replace").value).toBe("");
+    type("search", "DELETE ");
+    button("replaceAll").click();
+    expect(view.state.doc.toString()).toBe("a b");
+  });
+
+  it("prefers above-button replace tooltips even when workspace tooltips are disabled", () => {
+    const { view, button } = fixture();
+    view.dom.setAttribute("data-texlite-tooltips", "off");
+    for (const [name, label] of [["replace", "Replace"], ["replaceAll", "Replace all"]]) {
+      const action = button(name);
+      expect(action.getAttribute("data-tooltip")).toBe(label);
+      expect(action.hasAttribute("data-tooltip-prefer-above")).toBe(true);
+      expect(action.hasAttribute("title")).toBe(false);
+      expect(tooltipIsDisabled(action)).toBe(false);
+    }
+    expect(button("replace").getAttribute("data-shortcut")).toBe("Enter");
+    expect(tooltipIsDisabled(button("next"))).toBe(true);
+  });
+
   it("does not prefill a hidden newline when Find opens or refocuses on a multiline selection", () => {
     const { view, field, type, button } = fixture(false, "foo\nbar and foobar");
     closeSearchPanel(view);

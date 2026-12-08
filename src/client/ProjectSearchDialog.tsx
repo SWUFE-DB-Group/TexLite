@@ -16,8 +16,8 @@ export function ProjectSearchDialog({ projectId, onClose, onNavigate, readOnly =
   const input = useRef<HTMLInputElement>(null);
   const headingId = useId();
   const [query, setQuery] = useState("");
-  const [caseSensitive, setCaseSensitive] = useState(true);
-  const [wholeWord, setWholeWord] = useState(true);
+  const [caseSensitive, setCaseSensitive] = useState(false);
+  const [wholeWord, setWholeWord] = useState(false);
   const [flexibleWhitespace, setFlexibleWhitespace] = useState(true);
   const [replacement, setReplacement] = useState("");
   const [replacing, setReplacing] = useState(false);
@@ -110,7 +110,7 @@ export function ProjectSearchDialog({ projectId, onClose, onNavigate, readOnly =
       </div>
       {!readOnly && <div className="project-search-input project-replace-input"><Replace size={15} aria-hidden />
         <input value={replacement} disabled={locked} maxLength={PROJECT_SEARCH_MAX_REPLACEMENT_LENGTH} spellCheck={false}
-          aria-label={t("projectSearch.replacement")} placeholder={t("projectSearch.replacement")} onChange={(event) => { setReplacement(event.target.value); setNotice(null); }} />
+          aria-label={t("editor.search.replacePlaceholder")} placeholder={t("editor.search.replacePlaceholder")} onChange={(event) => { setReplacement(event.target.value); setNotice(null); }} />
       </div>}
       <div className="project-search-actions">
       <div className="project-search-summary" id={headingId} role="status" aria-live="polite">

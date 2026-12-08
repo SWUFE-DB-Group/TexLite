@@ -152,7 +152,7 @@
   },
   "projectSearch": {
     "title": "Search project", "scope": "Text files only. Binary and unknown file types are excluded.",
-    "replaceTitle": "Search and replace", "replacement": "Replace with… (empty to delete)",
+    "replaceTitle": "Search and replace",
     "replaceAll": "Replace all", "replaceMatch": "Replace match at line {{line}}, column {{column}}", "replacing": "Replacing…", "refresh": "Refresh results",
     "confirmReplace_one": "Replace {{count}} match across the search results?",
     "confirmReplace_other": "Replace {{count}} matches across the search results?",
@@ -485,6 +485,7 @@
     },
     "search": {
       "find": "Find", "replace": "Replace", "findReplace": "Find & replace", "findReplaceHint": "Find and replace in the current file", "findOnlyHint": "Find in the current file",
+      "replacePlaceholder": "Replace with… (empty to delete)",
       "next": "Next", "previous": "Previous", "matchCase": "Match case", "regexp": "Regular expression",
       "wholeWord": "Whole word", "flexibleWhitespace": "Treat spaces, tabs, and line breaks as equivalent", "replaceNext": "Replace", "replaceAll": "Replace all", "currentMatch": "Current match",
       "onLine": "on line", "replacedMatchOnLine": "replaced match on line $", "replacedMatches": "replaced $ matches",
