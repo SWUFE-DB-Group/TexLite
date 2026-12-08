@@ -32,7 +32,8 @@ describe("project terminal agent selection", () => {
   it("shows brand icons on the trigger and every option and selects by keyboard without submitting the form", async () => {
     await act(async () => root.render(createElement(Form)));
     const trigger = host.querySelector<HTMLButtonElement>(".agent-select-trigger")!;
-    const firstIcon = trigger.querySelector(".agent-identity-icon path")!.getAttribute("d");
+    const firstIconSrc = trigger.querySelector('img.agent-identity-icon[data-agent="codex"]')?.getAttribute("src");
+    expect(firstIconSrc).toBeTruthy();
     expect(trigger.textContent).toBe("Codex");
     expect(trigger.getAttribute("aria-label")).toBe("Agent: Codex");
     await key(trigger, "ArrowDown"); await settleFocus();
@@ -48,7 +49,9 @@ describe("project terminal agent selection", () => {
     await key(document.activeElement!, "Enter"); await settleFocus();
     expect(onChange).toHaveBeenCalledExactlyOnceWith("agy");
     expect(trigger.textContent).toBe("Antigravity");
-    expect(trigger.querySelector(".agent-identity-icon path")!.getAttribute("d")).not.toBe(firstIcon);
+    const selectedIconSrc = trigger.querySelector('img.agent-identity-icon[data-agent="agy"]')?.getAttribute("src");
+    expect(selectedIconSrc).toBeTruthy();
+    expect(selectedIconSrc).not.toBe(firstIconSrc);
     expect(trigger.getAttribute("aria-label")).toBe("Agent: Antigravity");
     expect(document.querySelector('[role="menu"]')).toBeNull();
     expect(document.activeElement).toBe(trigger);

@@ -42,12 +42,15 @@ No Chromium, Chrome or Edge binary is bundled or downloaded by TexLite.
 
 ## Coding agent brand icons
 
-The Codex, Claude Code and OpenCode SVG paths in `src/client/agents/AgentIcon.tsx` come from theSVG:
+The Codex, Claude Code and OpenCode SVG paths used by `src/client/agents/AgentIcon.tsx` come from theSVG:
 [Codex (OpenAI)](https://thesvg.org/icon/codex-openai),
 [Claude Code](https://thesvg.org/icon/claude-code), and
 [OpenCode](https://thesvg.org/icon/opencode).
-The Antigravity outline comes from the official single-color
-[Google Antigravity press asset](https://antigravity.google/press).
+The color references are the [Codex icon catalog](https://lobehub.com/icons/codex),
+[Anthropic's brand palette](https://github.com/anthropics/skills/blob/main/skills/brand-guidelines/SKILL.md),
+and [OpenCode's brand guidelines](https://opencode.ai/brand). The full-color
+Antigravity SVG comes from the official [Google Antigravity press assets](https://antigravity.google/press/),
+with a cropped view box to remove outer padding.
 Brand names and marks belong to their respective owners. Their use identifies
 the installed tools and does not imply endorsement of TexLite.
 

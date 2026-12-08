@@ -353,10 +353,12 @@ describe("coding agent management presentation", () => {
       const icon = card.querySelector(".agent-identity-icon");
       expect(icon).not.toBeNull();
       expect(icon?.getAttribute("aria-hidden")).toBe("true");
+      expect(icon?.getAttribute("data-agent")).toBe(AGENT_IDS[index]);
       expect(card.querySelector<HTMLInputElement>('input[type="checkbox"]')?.checked).toBe(false);
       expect(card.querySelectorAll("small")).toHaveLength(1);
     });
-    expect(new Set(cards.map((card) => card.querySelector(".agent-identity-icon")?.innerHTML)).size).toBe(AGENT_IDS.length);
+    expect(container.querySelector('svg.agent-identity-icon[data-agent="claude"]')?.getAttribute("fill")).toBe("#D97757");
+    expect(container.querySelector('svg.agent-identity-icon[data-agent="opencode"]')?.getAttribute("fill")).toBe("currentColor");
     expect(container.querySelector('.agent-policy-heading input[type="checkbox"]')).toBeNull();
     expect(container.querySelector(".agent-policy-heading strong")?.textContent).toBe(agentUiMessages["zh-Hant"].allowedAgents);
     const help = container.querySelector<HTMLButtonElement>(".agent-policy-heading .agent-policy-help")!;

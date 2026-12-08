@@ -21,6 +21,8 @@
 .agent-catalog-item strong { display: flex; align-items: center; gap: 8px; font-size: 14px; }
 .agent-identity { display: inline-flex; align-items: center; gap: 7px; }
 .agent-identity-icon { flex: none; }
+.agent-identity-icon[data-agent="opencode"] { color: #1f1f1f; }
+:root[data-theme="dark"] .agent-identity-icon[data-agent="opencode"] { color: #eee; }
 .agent-catalog-item small { display: block; font-size: 11px; color: var(--ui-muted, #788178); margin-top: 6px; }
 .agent-catalog-item.unavailable { opacity: .6; }
 .agent-list-controls { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
