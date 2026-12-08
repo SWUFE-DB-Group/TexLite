@@ -1,9 +1,9 @@
 import { formatBytes } from "./formatBytes";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   CheckCircle2, ChevronDown, ChevronRight, Clock3, EyeClosed, FileClock, FileCode2, FileText, GitCompareArrows, HardDrive, ListChecks,
-  LoaderCircle, Maximize2, Minimize2, Minus, Plus, RotateCcw, Tag, Trash2
+  LoaderCircle, Maximize2, Minus, Plus, RotateCcw, Tag, Trash2
 } from "lucide-react";
 import { ApiError, api, isAbortError } from "./api";
 import { ConfirmDialog, Modal } from "./Dialog";
@@ -66,7 +66,7 @@ export function HistoryDialog({ open, project, onOpenChange, onBeforeMutation }:
   const [comparisonRevision, setComparisonRevision] = useState(0);
   const [diffMode, setDiffMode] = useState<"commit" | "current">("commit");
   const [diffFontSize, setDiffFontSize] = useState(11);
-  const [diffFullscreen, setDiffFullscreen] = useState(false);
+  const [diffReader, setDiffReader] = useState<{ projectId: string; versionId: string; path: string; inlineHeight?: number } | null>(null);
   const [label, setLabel] = useState("");
   const [restoreTarget, setRestoreTarget] = useState<RestoreTarget | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<HistoryVersion | "all" | null>(null);
@@ -88,7 +88,21 @@ export function HistoryDialog({ open, project, onOpenChange, onBeforeMutation }:
   const [openRunMembers, setOpenRunMembers] = useState<ReadonlySet<string>>(() => new Set());
   /** Counts completed first-page loads, so a fresh list opens the selected run once. */
   const [loadGeneration, setLoadGeneration] = useState(0);
-  const diffSectionRef = useRef<HTMLDivElement>(null);
+  const diffReaderTrigger = useRef<HTMLButtonElement>(null);
+  const diffScrollRef = useRef<HTMLPreElement>(null);
+  const diffScrollToRestore = useRef<{ top: number; left: number } | null>(null);
+  const attachDiffScroll = useCallback((node: HTMLPreElement | null) => {
+    diffScrollRef.current = node;
+    if (node && diffScrollToRestore.current) {
+      node.scrollTop = diffScrollToRestore.current.top;
+      node.scrollLeft = diffScrollToRestore.current.left;
+      diffScrollToRestore.current = null;
+    }
+  }, []);
+  const rememberDiffScroll = () => {
+    const node = diffScrollRef.current;
+    diffScrollToRestore.current = node ? { top: node.scrollTop, left: node.scrollLeft } : null;
+  };
   const timelineScrollRef = useRef<HTMLElement>(null);
   const olderPageAbortRef = useRef<AbortController | null>(null);
   const snapshotRefreshAbortRef = useRef<AbortController | null>(null);
@@ -129,8 +143,6 @@ export function HistoryDialog({ open, project, onOpenChange, onBeforeMutation }:
       olderPageAbortRef.current?.abort();
       olderPageAbortRef.current = null;
       setLoadingOlder(false);
-      if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
-      setDiffFullscreen(false);
       return;
     }
     olderPageAbortRef.current?.abort();
@@ -200,21 +212,6 @@ export function HistoryDialog({ open, project, onOpenChange, onBeforeMutation }:
   };
 
   useEffect(() => {
-    const onFullscreenChange = () => setDiffFullscreen(document.fullscreenElement === diffSectionRef.current);
-    document.addEventListener("fullscreenchange", onFullscreenChange);
-    return () => document.removeEventListener("fullscreenchange", onFullscreenChange);
-  }, []);
-
-  useEffect(() => {
-    if (!diffFullscreen) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !document.fullscreenElement) setDiffFullscreen(false);
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [diffFullscreen]);
-
-  useEffect(() => {
     if (!open || !selectedId) { setDetail(null); return; }
     const controller = new AbortController();
     setBusy("detail"); setDetail(null); setComparison(null); setError("");
@@ -246,6 +243,15 @@ export function HistoryDialog({ open, project, onOpenChange, onBeforeMutation }:
   const canCompareSelectedFile = Boolean(selectedFile && historyDiffCandidate(selectedPath) && selectedFile.textContent !== false);
   const selectedFileDeleted = selectedFile?.deleted === true;
   const selectedDiagram = isDrawioFile(selectedPath);
+  const fullscreenDiff = open && canCompareSelectedFile && diffReader?.projectId === project.id
+    && diffReader.versionId === selectedId && diffReader.path === selectedPath ? diffReader : null;
+
+  useEffect(() => {
+    if (diffReader && !fullscreenDiff) {
+      diffScrollToRestore.current = null;
+      setDiffReader(null);
+    }
+  }, [diffReader, fullscreenDiff]);
 
   useEffect(() => {
     if (!open || !selectedId || !selectedPath || !canCompareSelectedFile) {
@@ -278,19 +284,6 @@ export function HistoryDialog({ open, project, onOpenChange, onBeforeMutation }:
       });
     return () => controller.abort();
   }, [open, project.id, selectedId, selectedPath, canCompareSelectedFile, diffMode, comparisonRevision]);
-
-  const toggleDiffFullscreen = async () => {
-    if (diffFullscreen) {
-      if (document.fullscreenElement) await document.exitFullscreen().catch(() => undefined);
-      setDiffFullscreen(false);
-      return;
-    }
-    const section = diffSectionRef.current;
-    if (section?.requestFullscreen) {
-      try { await section.requestFullscreen(); } catch { /* Fall back to CSS */ }
-    }
-    setDiffFullscreen(true);
-  };
 
   const refreshSnapshot = async (versionId: string, preserveError = false): Promise<boolean> => {
     const projectId = project.id;
@@ -527,6 +520,40 @@ export function HistoryDialog({ open, project, onOpenChange, onBeforeMutation }:
       : t(restoreTarget.scoped ? "history.restoreTrackedSourcesDescription" : "history.restoreProjectSourcesDescription")
     : t("history.restoreFileDescription", { path: restoreTarget?.path ?? "" });
 
+  const diffSummary = diffMode === "current" ? t("history.comparingCurrent")
+    : addedFile ? `${t("history.fileAdded")} · ${t("history.createdAt", { time: commitTime })}`
+      : previousVersion ? t("history.changedAt", { time: commitTime }) : "";
+  const diffStats = diffResult.hasChanges && <span className="history-diff-stats"><span className="addition">+{diffResult.additions}</span> <span className="deletion">-{diffResult.deletions}</span></span>;
+  const diffControls = <>
+    <div className="history-diff-control-group">
+      <div className="history-mode-toggle" role="group" aria-label={t("history.diffMode")}>
+        <button type="button" className={diffMode === "commit" ? "active" : ""} aria-pressed={diffMode === "commit"}
+          onClick={() => setDiffMode("commit")} title={t("history.diffModeCommitHint")}>{t("history.diffModeCommit")}</button>
+        <button type="button" className={diffMode === "current" ? "active" : ""} aria-pressed={diffMode === "current"}
+          onClick={() => setDiffMode("current")} title={t("history.diffModeCurrentHint")}>{t("history.diffModeCurrent")}</button>
+      </div>
+    </div>
+    <span className="history-diff-control-divider" aria-hidden="true" />
+    <div className="history-diff-control-group">
+      <div className="git-diff-font-controls" role="group" aria-label={t("git.diffFontSize")}>
+        <button type="button" className="git-diff-font-button" disabled={diffFontSize <= 8} title={t("git.diffFontDecrease")} aria-label={t("git.diffFontDecrease")} onClick={() => setDiffFontSize((current) => Math.max(8, current - 1))}><Minus size={14} /></button>
+        <span className="git-diff-font-value" aria-live="polite">{diffFontSize}px</span>
+        <button type="button" className="git-diff-font-button" disabled={diffFontSize >= 24} title={t("git.diffFontIncrease")} aria-label={t("git.diffFontIncrease")} onClick={() => setDiffFontSize((current) => Math.min(24, current + 1))}><Plus size={14} /></button>
+      </div>
+    </div>
+  </>;
+  const diffBody = !canCompareSelectedFile ? null
+    : busy === "compare" && !comparison ? <div className="history-comparison-empty" role="status"><LoaderCircle className="spin" size={24} /><span>{t("common.loading")}</span></div>
+      : !comparison ? <div className="history-comparison-empty"><FileText size={24} /><span>{(fullscreenDiff && error) || t("apiErrors.historyPreviewUnsupported")}</span></div>
+        : !diffResult.hasChanges ? <div className="git-diff-empty history-diff-empty"><CheckCircle2 size={24} /><span>{t(emptyComparisonMessage)}</span></div>
+          : <pre ref={attachDiffScroll} className="git-diff history-git-diff" tabIndex={0} aria-label={selectedPath} style={{ fontSize: `${diffFontSize}px` }}>{diffResult.diffText.split("\n").map((line, index) => {
+            const tone = line.startsWith("+") && !line.startsWith("+++") ? "addition"
+              : line.startsWith("-") && !line.startsWith("---") ? "deletion"
+                : line.startsWith("@@") ? "hunk"
+                  : line.startsWith("diff ") || line.startsWith("---") || line.startsWith("+++") ? "header" : "";
+            return <span className={tone} key={index}>{line}{"\n"}</span>;
+          })}</pre>;
+
   return <><Modal open={open} extraWide draggable className="history-dialog-modal" title={t("history.projectSnapshots")} description={t("history.description")} onOpenChange={onOpenChange}
     footer={<>
       {canRestore && <button type="button" className="history-manage-files" disabled={controlsBusy} onClick={() => setManageFiles(true)}><ListChecks size={15} aria-hidden /><span>{t("history.manageFiles")}</span></button>}
@@ -668,73 +695,48 @@ export function HistoryDialog({ open, project, onOpenChange, onBeforeMutation }:
             {selectedFile && !canCompareSelectedFile ? <p className="history-no-text-diff">
               <EyeClosed size={16} strokeWidth={2.25} aria-hidden />
               <span>{t(selectedFileDeleted ? "history.fileDeleted" : selectedDiagram ? "history.diagramNoDiff" : "history.nonTextNoDiff")}</span>
-            </p> : <div ref={diffSectionRef} className={`history-comparison${diffFullscreen ? " is-fullscreen" : ""}`}>
+            </p> : <div className="history-comparison">
               {selectedFile ? <>
                 <header>
                   <div className="history-comparison-meta">
                     <strong>{selectedPath}</strong>
                     <small className="history-commit-summary">
-                      {diffMode === "commit"
-                        ? addedFile ? <span>{t("history.fileAdded")} · {t("history.createdAt", { time: commitTime })}</span>
-                          : previousVersion ? <span>{t("history.changedAt", { time: commitTime })}</span> : null
-                        : <span>{t("history.comparingCurrent")}</span>}
-                      {diffResult.hasChanges && <span className="history-diff-stats"><span className="addition">+{diffResult.additions}</span> <span className="deletion">-{diffResult.deletions}</span></span>}
+                      {diffSummary && <span>{diffSummary}</span>}{diffStats}
                     </small>
                   </div>
                   <div className="history-diff-controls">
-                    <div className="history-diff-control-group">
-                      <div className="history-mode-toggle" role="group" aria-label={t("history.diffMode")}>
-                      <button
-                        type="button"
-                        className={diffMode === "commit" ? "active" : ""}
-                        aria-pressed={diffMode === "commit"}
-                        onClick={() => setDiffMode("commit")}
-                        title={t("history.diffModeCommitHint")}
-                      >
-                        <span>{t("history.diffModeCommit")}</span>
-                      </button>
-                      <button
-                        type="button"
-                        className={diffMode === "current" ? "active" : ""}
-                        aria-pressed={diffMode === "current"}
-                        onClick={() => setDiffMode("current")}
-                        title={t("history.diffModeCurrentHint")}
-                      >
-                        <span>{t("history.diffModeCurrent")}</span>
-                      </button>
-                      </div>
-                    </div>
+                    {diffControls}
                     <span className="history-diff-control-divider" aria-hidden="true" />
                     <div className="history-diff-control-group">
-                      <div className="git-diff-font-controls" role="group" aria-label={t("git.diffFontSize")}>
-                        <button type="button" className="git-diff-font-button" disabled={diffFontSize <= 8} title={t("git.diffFontDecrease")} aria-label={t("git.diffFontDecrease")} onClick={() => setDiffFontSize((current) => Math.max(8, current - 1))}><Minus size={14} /></button>
-                        <span className="git-diff-font-value" aria-live="polite">{diffFontSize}px</span>
-                        <button type="button" className="git-diff-font-button" disabled={diffFontSize >= 24} title={t("git.diffFontIncrease")} aria-label={t("git.diffFontIncrease")} onClick={() => setDiffFontSize((current) => Math.min(24, current + 1))}><Plus size={14} /></button>
-                      </div>
-                    </div>
-                    <span className="history-diff-control-divider" aria-hidden="true" />
-                    <div className="history-diff-control-group">
-                      <button type="button" className="git-diff-fullscreen" title={diffFullscreen ? t("git.exitFullscreenDiff") : t("git.fullscreenDiff")} aria-label={diffFullscreen ? t("git.exitFullscreenDiff") : t("git.fullscreenDiff")} onClick={() => void toggleDiffFullscreen()}>{diffFullscreen ? <Minimize2 size={15} /> : <Maximize2 size={15} />}</button>
+                      <button ref={diffReaderTrigger} type="button" className="git-diff-fullscreen" title={t("git.fullscreenDiff")} aria-label={t("git.fullscreenDiff")} aria-haspopup="dialog"
+                        onClick={() => {
+                          rememberDiffScroll();
+                          setDiffReader({ projectId: project.id, versionId: selectedId, path: selectedPath, inlineHeight: diffScrollRef.current?.offsetHeight });
+                        }}><Maximize2 size={15} aria-hidden /></button>
                     </div>
                   </div>
                 </header>
-                {busy === "compare" && !comparison ? <div className="history-comparison-empty"><LoaderCircle className="spin" size={24} /><span>{t("common.loading")}</span></div>
-                  : !comparison ? <div className="history-comparison-empty"><FileText size={24} /><span>{t("apiErrors.historyPreviewUnsupported")}</span></div>
-                  : !diffResult.hasChanges ? <div className="git-diff-empty history-diff-empty"><CheckCircle2 size={24} /><span>{t(emptyComparisonMessage)}</span></div>
-                    : <pre className="git-diff history-git-diff" style={{ fontSize: `${diffFontSize}px` }}>{diffResult.diffText.split("\n").map((line, index) => {
-                      const tone = line.startsWith("+") && !line.startsWith("+++") ? "addition"
-                        : line.startsWith("-") && !line.startsWith("---") ? "deletion"
-                          : line.startsWith("@@") ? "hunk"
-                            : line.startsWith("diff ") || line.startsWith("---") || line.startsWith("+++") ? "header" : "";
-                      return <span className={tone} key={index}>{line}{"\n"}</span>;
-                    })}</pre>}
+                {fullscreenDiff ? <div aria-hidden style={{ height: fullscreenDiff.inlineHeight ?? 330 }} /> : diffBody}
               </> : <div className="history-comparison-empty"><FileClock size={25} /><span>{changedFiles.length === 0 ? t("history.noChangedFiles") : t("history.chooseFile")}</span></div>}
             </div>}
           </>}
         </section>
       </div>
     </div>
-  </Modal><HistoryFilesManager open={open && manageFiles} projectId={project.id} onOpenChange={setManageFiles} onSaved={() => {
+  </Modal>
+    {fullscreenDiff && <Modal open variant="fullscreen" className="history-diff-reader" title={selectedPath}
+      description={<span className="history-commit-summary"><span>{diffSummary || detailTitle}</span>{diffStats}</span>}
+      headerActions={<div className="history-diff-controls">{diffControls}</div>}
+      onOpenChange={(next) => { if (!next) { rememberDiffScroll(); setDiffReader(null); } }}
+      onCloseAutoFocus={(event) => {
+        const trigger = diffReaderTrigger.current;
+        if (!trigger?.isConnected) return;
+        event.preventDefault();
+        trigger.focus({ preventScroll: true });
+      }}>
+      {diffBody}
+    </Modal>}
+    <HistoryFilesManager open={open && manageFiles} projectId={project.id} onOpenChange={setManageFiles} onSaved={() => {
     setTimelineRevision((revision) => revision + 1);
     setComparisonRevision((revision) => revision + 1);
   }} />

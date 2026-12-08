@@ -396,13 +396,13 @@ function CitationLibraryManager({ open, onOpenChange, page = false, onBack, curr
     onImported={(id) => { setSelectedCollection(id); setSelectedTag(""); setQuery(""); setPageNumber(1); setRefreshNonce((current) => current + 1); }} />;
   const paperTitle = readingNotes?.entry.title?.trim();
   const notesTitle = readingNotes ? t("citationNotes.title", { key: readingNotes.entry.citationKey }) : "";
-  const notesReader = open && readingNotes?.userId === currentUserId && <Modal open variant="fullscreen" className="citation-notes-reader"
+  const notesReader = open && readingNotes?.userId === currentUserId && <Modal open variant="fullscreen" className="citation-notes-reader" hideCloseTooltip
     title={paperTitle || notesTitle} description={paperTitle ? notesTitle : t("citationLibrary.title")}
     headerActions={<div className="citation-notes-font-controls" role="group" aria-label={t("citationNotes.fontSize")}>
-      <button type="button" aria-label={t("citationNotes.fontDecrease")} data-tooltip={t("citationNotes.fontDecrease")} disabled={notesFontSize <= MIN_NOTES_FONT_SIZE}
+      <button type="button" aria-label={t("citationNotes.fontDecrease")} disabled={notesFontSize <= MIN_NOTES_FONT_SIZE}
         onClick={() => setNotesFontSize((size) => Math.max(MIN_NOTES_FONT_SIZE, size - 1))}><Minus size={15} aria-hidden /></button>
       <span aria-live="polite">{notesFontSize}px</span>
-      <button type="button" aria-label={t("citationNotes.fontIncrease")} data-tooltip={t("citationNotes.fontIncrease")} disabled={notesFontSize >= MAX_NOTES_FONT_SIZE}
+      <button type="button" aria-label={t("citationNotes.fontIncrease")} disabled={notesFontSize >= MAX_NOTES_FONT_SIZE}
         onClick={() => setNotesFontSize((size) => Math.min(MAX_NOTES_FONT_SIZE, size + 1))}><Plus size={15} aria-hidden /></button>
     </div>}
     onOpenChange={(next) => { if (!next) setReadingNotes(null); }}

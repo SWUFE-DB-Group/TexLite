@@ -238,6 +238,8 @@ describe("citation folder workflows", () => {
     const scroller = dialog.querySelector<HTMLElement>(".citation-notes-reader-scroll")!;
     const decrease = named("Decrease reading font size");
     const increase = named("Increase reading font size");
+    const exitFullscreen = named("Exit full screen", ".citation-notes-reader .dialog-close");
+    expect([decrease, increase, exitFullscreen].every((button) => !button.matches("[data-tooltip], [title]"))).toBe(true);
     expect(currentSize.textContent).toBe("15px");
     await click(increase);
     expect(currentSize.textContent).toBe("16px");

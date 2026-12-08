@@ -13,6 +13,7 @@ interface ModalProps {
   children: ReactNode;
   footer?: ReactNode;
   headerActions?: ReactNode;
+  hideCloseTooltip?: boolean;
   wide?: boolean;
   extraWide?: boolean;
   className?: string;
@@ -26,7 +27,7 @@ interface DragState extends DragOffset { pointerId: number; clientX: number; cli
 
 const DIALOG_DRAG_THRESHOLD_PX = 4;
 
-export function Modal({ open, title, description, onOpenChange, onEscapeKeyDown, onCloseAutoFocus, children, footer, headerActions, wide, extraWide, className, variant, draggable = false }: ModalProps) {
+export function Modal({ open, title, description, onOpenChange, onEscapeKeyDown, onCloseAutoFocus, children, footer, headerActions, hideCloseTooltip, wide, extraWide, className, variant, draggable = false }: ModalProps) {
   const { t } = useTranslation();
   const contentRef = useRef<HTMLDivElement>(null);
   const dragState = useRef<DragState | null>(null);
@@ -83,7 +84,7 @@ export function Modal({ open, title, description, onOpenChange, onEscapeKeyDown,
   const fullscreen = variant === "fullscreen";
   const CloseIcon = fullscreen ? Minimize2 : X;
   const closeLabel = t(fullscreen ? "common.exitFullscreen" : "common.close");
-  const close = <DialogPrimitive.Close className="dialog-close" aria-label={closeLabel} data-tooltip={fullscreen ? closeLabel : undefined}>
+  const close = <DialogPrimitive.Close className="dialog-close" aria-label={closeLabel} data-tooltip={fullscreen && !hideCloseTooltip ? closeLabel : undefined}>
     <CloseIcon size={16} aria-hidden="true" />
   </DialogPrimitive.Close>;
 

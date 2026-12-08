@@ -2988,11 +2988,26 @@ button.pdf-outline-item:hover, .pdf-outline-close:hover { background: var(--ui-h
 .history-git-diff { min-height: 330px; max-height: 430px; margin: 0 !important; border-radius: 0; }
 .history-diff-empty { min-height: 330px; margin: 0 !important; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: var(--ui-code-muted, #5b6961); font-size: 12px; text-align: center; }
 .history-comparison-empty { min-height: 330px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: var(--ui-code-muted, #5b6961); background: var(--ui-code-bg, #f6f8f6); }
-.history-comparison.is-fullscreen, .history-comparison:fullscreen { position: fixed; z-index: 1000; inset: 0; width: 100vw; height: 100vh; max-height: none; box-sizing: border-box; margin: 0; padding: 18px !important; border: 0; border-radius: 0; overflow: hidden; background: var(--ui-code-bg, #f6f8f6); display: flex; flex-direction: column; }
-.history-comparison.is-fullscreen > header, .history-comparison:fullscreen > header { background: var(--ui-code-header, #edf1ee); border-color: var(--ui-code-border, #d8e0da); }
-.history-comparison.is-fullscreen .history-git-diff, .history-comparison:fullscreen .history-git-diff { flex: 1; min-height: 0; max-height: none; }
-.history-comparison.is-fullscreen .history-diff-empty, .history-comparison:fullscreen .history-diff-empty { flex: 1; min-height: 0; }
-.history-comparison.is-fullscreen .history-comparison-empty, .history-comparison:fullscreen .history-comparison-empty { flex: 1; min-height: 0; }
+.history-diff-reader > .dialog-header { align-items: center; background: var(--ui-code-header); border-color: var(--ui-code-border); }
+.history-diff-reader > .dialog-header > :first-child { min-width: 0; max-height: 30dvh; overflow-y: auto; overflow-wrap: anywhere; }
+.history-diff-reader .dialog-header h2 { font-size: clamp(16px, 2vw, 20px); }
+.history-diff-reader .dialog-header-actions { min-width: 0; }
+.history-diff-reader .history-diff-controls { flex: 1 1 auto; min-width: 0; }
+.history-diff-reader .dialog-close { width: var(--ui-control-height); height: var(--ui-control-height); margin: 0; border: 1px solid var(--ui-border); background: var(--ui-surface); }
+.history-diff-reader .dialog-close:hover { background: var(--ui-hover); color: var(--ui-accent); }
+.dialog-content.history-diff-reader > .dialog-body { display: flex; flex-direction: column; overflow: hidden; padding: 0; background: var(--ui-code-bg); }
+.history-diff-reader :is(.history-git-diff, .history-diff-empty, .history-comparison-empty) { flex: 1; min-height: 0; max-height: none; }
+.history-git-diff:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: -2px; }
+@media (max-width: 640px) {
+  .history-diff-reader > .dialog-header { flex-wrap: wrap; }
+  .history-diff-reader > .dialog-header > :first-child { flex-basis: 100%; }
+  .history-diff-reader .dialog-header-actions { flex: 1 1 100%; }
+  .history-diff-reader .history-diff-control-divider { display: none; }
+}
+@media (pointer: coarse) {
+  .history-diff-reader .history-mode-toggle button, .history-diff-reader .git-diff-font-button { min-height: var(--ui-touch-target); }
+  .history-diff-reader :is(.git-diff-font-button, .dialog-close) { width: var(--ui-touch-target); }
+}
 @keyframes fade-in { from { opacity: 0; } }
 @keyframes card-in { from { opacity: 0; transform: translateY(8px) scale(.99); } }
 @keyframes dialog-in { from { opacity: 0; transform: translate(-50%, -48.5%) scale(.975); } }
