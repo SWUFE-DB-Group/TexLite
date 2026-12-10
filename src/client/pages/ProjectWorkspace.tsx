@@ -49,6 +49,7 @@ import { WorkspaceContextPanel } from "../workspace/WorkspaceContextPanel";
 import { moveTab } from "../workspace/editorTabOrder";
 import { createSourceCursorStore, type SourceCursorStore } from "../workspace/sourceCursorStore";
 import { createSourceCursorMemory } from "../workspace/sourceCursorMemory";
+import { createPdfViewMemory } from "../pdfViewMemory";
 import { displayedPreviewSurface, isMarkdownPath } from "../workspace/markdownPreviewUtils";
 import { useMarkdownPreviewPreference } from "../workspace/useMarkdownPreviewPreference";
 import type { DiagnosticTab, PreviewSurface, PreviewTab, ProjectOutlineItem } from "../workspace/types";
@@ -148,6 +149,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
   if (!sourceCursorStoreRef.current) sourceCursorStoreRef.current = createSourceCursorStore();
   const sourceCursorStore = sourceCursorStoreRef.current;
   const cursorMemory = useMemo(() => createSourceCursorMemory(user.id, projectId), [user.id, projectId]);
+  const pdfViewMemory = useMemo(() => createPdfViewMemory(user.id, projectId, activeMainFile), [user.id, projectId, activeMainFile]);
   const [previewTab, setPreviewTab] = useState<Exclude<PreviewSurface, "markdown">>("pdf");
   const [diagnosticTab, setDiagnosticTab] = useState<DiagnosticTab>("log");
   const selectPreviewTab = (next: PreviewTab | "diagnostics"): void => {
@@ -1832,7 +1834,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
         projectId={projectId} activeMainFile={activeMainFile} previewTab={previewSurface} diagnosticTab={diagnosticTab}
         pdfUrl={pdfUrl} pdfLoadingMode={pdfLoadingMode} pdfLoading={pdfLoading} pdfCompiledAt={pdfCompiledAt}
         pdfSizeBytes={pdfSizeBytes} pdfEngine={pdfEngine} pdfCompiledLabel={pdfCompiledLabel} pdfTargetLabel={pdfTargetLabel} pdfDownloadUrl={pdfDownloadUrl}
-        pdfTarget={pdfTarget} pdfViewport={pdfViewport} showPdfOutline={editorPreferences.showPdfOutline} activeFile={activeFile}
+        pdfTarget={pdfTarget} pdfViewMemory={pdfViewMemory} pdfViewport={pdfViewport} showPdfOutline={editorPreferences.showPdfOutline} activeFile={activeFile}
         compileBusy={compileBusy} compileLog={compileLog} compileDiagnostics={compileDiagnostics}
         artifacts={artifacts} submission={submission}
         artifactPreview={artifactPreview} artifactLoading={artifactLoading} cleaning={cleaning}

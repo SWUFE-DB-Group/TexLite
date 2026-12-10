@@ -4,6 +4,7 @@ import { EventBus, FindState, GenericL10n, LinkTarget, PDFFindController, PDFLin
 import type { PDFViewerOptions } from "pdfjs-dist/types/web/pdf_viewer";
 import "pdfjs-dist/web/pdf_viewer.css";
 import { loadPdfOutline, PdfOutlineIndex, type PdfOutlineEntry } from "./pdfBookmarks";
+import { PDF_MIN_ZOOM, PDF_MAX_ZOOM } from "./pdfViewMemory";
 
 export interface PdfLocation { page: number; x: number; y: number }
 export interface PdfTarget extends PdfLocation { nonce: number }
@@ -12,8 +13,7 @@ export interface PdfZoomState { zoom: number; fitMode: PdfFitMode }
 export interface PdfFindResult { current: number; total: number }
 export interface PdfFindOptions { caseSensitive: boolean; wholeWord: boolean }
 export interface PdfFindQuery extends PdfFindOptions { text: string }
-export const PDF_MIN_ZOOM = 10;
-export const PDF_MAX_ZOOM = 200;
+export { PDF_MIN_ZOOM, PDF_MAX_ZOOM } from "./pdfViewMemory";
 
 interface PageView {
   div: HTMLDivElement;
@@ -32,6 +32,7 @@ interface PdfViewerCallbacks {
   onReady: () => void;
   onError: () => void;
   onLocation: (location: PdfLocation) => void;
+  onTargetApplied?: (target: PdfTarget) => void;
   onDoubleClick: (location: PdfLocation) => void;
   onZoom: (zoom: number, fitMode?: PdfFitMode) => void;
   onPageChange: (page: number, totalPages: number) => void;
@@ -109,7 +110,7 @@ export class PdfViewerSession {
   private static readonly PAGE_WIDTH_PADDING = 40;
 
   constructor(host: HTMLDivElement, document: PDFDocumentProxy, callbacks: PdfViewerCallbacks,
-    options: { zoom: number; fitMode?: PdfFitMode; location?: PdfLocation | null; target?: PdfTarget | null }) {
+    options: { zoom: number; fitMode?: PdfFitMode; page?: number; location?: PdfLocation | null; target?: PdfTarget | null }) {
     this.document = document;
     this.callbacks = callbacks;
     this.zoom = options.fitMode === "width" ? 100 : options.zoom;
@@ -140,14 +141,14 @@ export class PdfViewerSession {
     };
     try {
       this.viewer = new PDFViewer(viewerOptions);
-      this.initialize(options.location);
+      this.initialize(options.location, options.page);
     } catch (error) {
       this.destroy();
       throw error;
     }
   }
 
-  private initialize(initialLocation?: PdfLocation | null): void {
+  private initialize(initialLocation?: PdfLocation | null, initialPage = 1): void {
     this.linkService.setViewer(this.viewer);
     const listen = <T>(name: string, listener: (event: T) => void) =>
       this.events.on(name, listener, { signal: this.abort.signal });
@@ -155,13 +156,9 @@ export class PdfViewerSession {
       if (this.destroyed) return;
       this.initialized = true;
       const location = this.target ?? initialLocation;
-      if (location) {
-        this.initialNavigationPending = true;
-        // Setting a scale starts the native rendering queue. Select the
-        // destination page first so a replacement doesn't spend its first
-        // draw on page 1 while we fetch its actual SyncTeX coordinates.
-        this.viewer.currentPageNumber = this.clampPageNumber(location.page);
-      }
+      // Select the page before scaling starts the rendering queue.
+      this.initialNavigationPending = Boolean(location);
+      this.viewer.currentPageNumber = this.clampPageNumber(location?.page ?? initialPage);
       this.applyZoom();
       if (location) {
         void this.navigate(location, Boolean(this.target)).finally(() => {
@@ -498,6 +495,7 @@ export class PdfViewerSession {
 
   private async navigate(location: PdfLocation, mark: boolean): Promise<void> {
     const sequence = ++this.navigation;
+    const target = mark ? this.target : null;
     const pageNumber = this.clampPageNumber(location.page);
     try {
       const page = await this.document.getPage(pageNumber);
@@ -507,6 +505,7 @@ export class PdfViewerSession {
         ignoreDestinationZoom: true, center: "both" });
       if (mark) this.updateMarker();
       this.viewer.update();
+      if (target) this.callbacks.onTargetApplied?.(target);
     } catch { if (!this.destroyed && sequence === this.navigation) this.callbacks.onError(); }
   }
 

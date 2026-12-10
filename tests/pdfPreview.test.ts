@@ -48,9 +48,10 @@ vi.mock("../src/client/pdfViewer", () => ({
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 import { PdfPreview } from "../src/client/PdfPreview";
 import type { PdfTarget } from "../src/client/pdfViewer";
+import { createPdfViewMemory, type PdfViewMemory } from "../src/client/pdfViewMemory";
 
 let root: Root, container: HTMLDivElement;
-const props = () => ({ url: "/one.pdf", loadingMode: "full" as const, target: null as PdfTarget | null, showOutline: undefined as boolean | undefined, onViewportLocation: vi.fn(), onDoubleClickLocation: vi.fn(), onDisplayedUrlChange: vi.fn() });
+const props = () => ({ url: "/one.pdf", loadingMode: "full" as const, target: null as PdfTarget | null, showOutline: undefined as boolean | undefined, viewMemory: undefined as PdfViewMemory | undefined, onViewportLocation: vi.fn(), onDoubleClickLocation: vi.fn(), onDisplayedUrlChange: vi.fn() });
 let current: ReturnType<typeof props>;
 async function render(overrides: Partial<typeof current> = {}) {
   current = { ...current, ...overrides };
@@ -101,6 +102,35 @@ beforeEach(() => {
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.unstubAllGlobals(); });
 
 describe("PDFViewer document replacement", () => {
+  it("remembers the selected page and zoom across unmounts without replaying a used SyncTeX target", async () => {
+    const memory = createPdfViewMemory("alice", "paper", "main.tex");
+    const target = { page: 2, x: 20, y: 50, nonce: 1 };
+    await render({ viewMemory: memory, target }); await loaded(0);
+    expect(state.sessions[0].options.target).toBe(target);
+    await act(async () => state.sessions[0].callbacks.onTargetApplied(target));
+    await painted(0);
+    await pageChanged(0, 6, 10);
+    await chooseZoom("150%");
+    await act(async () => root.render(null));
+    await render(); await loaded(1);
+    expect(state.sessions[1].options).toMatchObject({ page: 6, zoom: 150, fitMode: null, target: null });
+
+    await pageChanged(1, 6, 10); await painted(1);
+    expect(container.querySelector<HTMLInputElement>(".pdf-page-input")?.value).toBe("6");
+    expect(container.querySelector(".pdf-zoom-value")?.textContent).toBe("150%");
+    await chooseZoom("editor.pdfFitPage");
+    expect(createPdfViewMemory("alice", "paper", "main.tex").read()).toMatchObject({ page: 6, fitMode: "page" });
+    await act(async () => root.render(null));
+    const newTarget = { page: 3, x: 10, y: 100, nonce: 2 };
+    await render({ target: newTarget }); await loaded(2);
+    expect(state.sessions[2].options).toMatchObject({ page: 6, fitMode: "page", target: newTarget });
+
+    for (const other of [createPdfViewMemory("eve", "paper", "main.tex"), createPdfViewMemory("alice", "other", "main.tex"),
+      createPdfViewMemory("alice", "paper", "appendix.tex")]) {
+      expect(other.read()).toEqual({ page: 1, zoom: 100, fitMode: "width" });
+    }
+  });
+
   it("keeps the outline tied to the displayed PDF and restores focus after navigation", async () => {
     await render(); await loaded(0); await painted(0);
     const trigger = () => container.querySelector<HTMLButtonElement>(".pdf-outline-toolbar-trigger");

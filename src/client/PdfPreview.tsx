@@ -7,6 +7,7 @@ import { PdfZoomMenu } from "./PdfZoomMenu";
 import { PdfOutline } from "./PdfOutline";
 import type { PdfOutlineEntry } from "./pdfBookmarks";
 import { formatShortcutKey } from "./shortcuts";
+import type { PdfViewMemory } from "./pdfViewMemory";
 
 export { evictPdfDocument, preloadPdf, preloadPdfRuntime, type PdfLoadingMode } from "./pdfDocuments";
 export type { PdfTarget } from "./pdfViewer";
@@ -15,6 +16,7 @@ interface PreviewDocument {
   url: string;
   lease: PdfDocumentLease;
   session: PdfViewerSession | null;
+  appliedTarget?: PdfTarget;
 }
 
 const pdfFindToggles = [["caseSensitive", "Aa", "matchCase"], ["wholeWord", "ab", "wholeWord"]] as const;
@@ -25,12 +27,13 @@ function dispose(document: PreviewDocument | null): void {
   document.lease.release();
 }
 
-export function PdfPreview({ url, loadingMode, target, compiling = false, showOutline = true, onViewportLocation, onDoubleClickLocation, onDisplayedUrlChange }: {
+export function PdfPreview({ url, loadingMode, target, compiling = false, showOutline = true, viewMemory, onViewportLocation, onDoubleClickLocation, onDisplayedUrlChange }: {
   url: string;
   loadingMode: PdfLoadingMode;
   target: PdfTarget | null;
   compiling?: boolean;
   showOutline?: boolean;
+  viewMemory?: PdfViewMemory;
   onViewportLocation: (page: number, x: number, y: number) => void;
   onDoubleClickLocation?: (page: number, x: number, y: number) => void;
   onDisplayedUrlChange?: (url: string) => void;
@@ -44,7 +47,10 @@ export function PdfPreview({ url, loadingMode, target, compiling = false, showOu
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
   const [retry, setRetry] = useState(0);
-  const [scale, setScale] = useState<PdfZoomState>({ zoom: 100, fitMode: "width" });
+  const [scale, setScale] = useState<PdfZoomState>(() => {
+    const saved = viewMemory?.read();
+    return saved ? { zoom: saved.zoom, fitMode: saved.fitMode } : { zoom: 100, fitMode: "width" };
+  });
   const { zoom, fitMode } = scale;
   const [pagination, setPagination] = useState({ page: 0, totalPages: 0 });
   const [outline, setOutline] = useState<{ owner: PreviewDocument; entries: readonly PdfOutlineEntry[]; activeId: number | null } | null>(null);
@@ -87,9 +93,12 @@ export function PdfPreview({ url, loadingMode, target, compiling = false, showOu
           setOutline(null);
           setFindResult(null);
           if (entry.session) {
-            setPagination(entry.session.pageState());
+            const pageState = entry.session.pageState();
+            setPagination(pageState);
             latest.current.scale = entry.session.zoomState();
             setScale(latest.current.scale);
+            viewMemory?.remember({ page: pageState.page, ...latest.current.scale });
+            if (entry.appliedTarget) viewMemory?.visitTarget(entry.appliedTarget);
             if (findQuery.current) entry.session.findText(findQuery.current);
           }
           setPageInput(null);
@@ -101,7 +110,13 @@ export function PdfPreview({ url, loadingMode, target, compiling = false, showOu
         },
         onError: fail,
         onPageChange: (page, totalPages) => {
-          if (displayed.current === entry) setPagination({ page, totalPages });
+          if (displayed.current !== entry) return;
+          setPagination({ page, totalPages });
+          viewMemory?.remember({ page });
+        },
+        onTargetApplied: (appliedTarget) => {
+          entry.appliedTarget = appliedTarget;
+          if (displayed.current === entry) viewMemory?.visitTarget(appliedTarget);
         },
         onFindResult: (result) => {
           if (displayed.current === entry && findQuery.current) setFindResult(result);
@@ -115,6 +130,7 @@ export function PdfPreview({ url, loadingMode, target, compiling = false, showOu
           if (displayed.current !== entry) return;
           const nextScale = { zoom: value, fitMode: mode };
           latest.current.scale = nextScale;
+          viewMemory?.remember(nextScale);
           setScale((current) => current.zoom === value && current.fitMode === mode ? current : nextScale);
         },
         onLocation: ({ page, x, y }) => {
@@ -127,14 +143,19 @@ export function PdfPreview({ url, loadingMode, target, compiling = false, showOu
             latest.current.onDoubleClickLocation?.(page, x, y);
           }
         }
-      }, { ...latest.current.scale, location: displayed.current?.session?.location(), target: latest.current.target });
+      }, {
+        ...latest.current.scale,
+        page: viewMemory?.read().page,
+        location: displayed.current?.session?.location(),
+        target: latest.current.target && viewMemory?.hasVisitedTarget(latest.current.target) ? null : latest.current.target
+      });
     }).catch(fail);
     return () => {
       cancelled = true;
       if (pending.current === entry) { pending.current = null; dispose(entry); }
       // Keep the displayed document alive while the next request/render starts.
     };
-  }, [url, loadingMode, retry]);
+  }, [url, loadingMode, retry, viewMemory]);
 
   useEffect(() => {
     displayed.current?.session?.setZoom(zoom, fitMode);
@@ -142,9 +163,10 @@ export function PdfPreview({ url, loadingMode, target, compiling = false, showOu
   }, [zoom, fitMode]);
 
   useEffect(() => {
+    if (target && viewMemory?.hasVisitedTarget(target)) return;
     if (displayed.current?.url === url) displayed.current.session?.showTarget(target);
     if (pending.current?.url === url) pending.current.session?.showTarget(target);
-  }, [url, target?.nonce]);
+  }, [url, target?.nonce, viewMemory]);
 
   useEffect(() => () => {
     dispose(pending.current);
@@ -159,6 +181,7 @@ export function PdfPreview({ url, loadingMode, target, compiling = false, showOu
   };
   const selectZoom = (value: number, mode: PdfFitMode) => {
     latest.current.scale = { zoom: value, fitMode: mode };
+    viewMemory?.remember(latest.current.scale);
     setScale(latest.current.scale);
   };
   const changeZoom = (difference: number) => selectZoom(Math.max(Math.min(PDF_MIN_ZOOM, zoom), Math.min(PDF_MAX_ZOOM, zoom + difference)), null);

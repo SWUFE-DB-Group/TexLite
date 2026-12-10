@@ -115,7 +115,7 @@ function flushFrames() {
   const frames = [...state.frames.values()]; state.frames.clear();
   for (const callback of frames) callback(0);
 }
-function create(options: { zoom: number; fitMode?: PdfFitMode; location?: { page: number; x: number; y: number }; target?: { page: number; x: number; y: number; nonce: number } } = { zoom: 100 }) {
+function create(options: { zoom: number; fitMode?: PdfFitMode; page?: number; location?: { page: number; x: number; y: number }; target?: { page: number; x: number; y: number; nonce: number } } = { zoom: 100 }) {
   session = new PdfViewerSession(host, pdf, callbacks, options);
   session.container.getBoundingClientRect = () => ({ left: 0, top: 0, right: 600, bottom: 700, width: 600, height: 700 } as DOMRect);
   Object.defineProperty(session.container, "clientWidth", { value: 600, configurable: true });
@@ -593,6 +593,14 @@ describe("PDFViewer adapter", () => {
     await Promise.resolve(); await Promise.resolve();
     expect(pdf.getPage).toHaveBeenCalledWith(2);
     expect(viewer().scrollPageIntoView).toHaveBeenCalledWith(expect.objectContaining({ pageNumber: 2 }));
+  });
+
+  it("clamps a remembered page before its first render without a SyncTeX marker", () => {
+    create({ zoom: 150, page: 30 });
+    emit("pagesinit");
+    expect(viewer().scalePages).toEqual([2]);
+    expect(viewer().currentPageNumber).toBe(2);
+    expect(session!.container.querySelector(".pdf-sync-marker")).toBeNull();
   });
 
   it("handles double-clicks in rendered pages but not on links or unrendered pages", () => {
