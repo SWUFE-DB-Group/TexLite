@@ -125,6 +125,7 @@
     "agentsNote": "当前 Docker 镜像未预装 Coding Agent CLI。如需使用此功能，推荐通过 npm 直接部署 TexLite，并在宿主机安装、配置所需 CLI。",
     "hub": "查看 Docker Hub",
     "repository": "打开 TexLite-Docker",
+    "migration": "旧部署迁移",
     "terminalTitle": "Docker 快速启动",
     "terminalComment": "# 打开 http://localhost:3040"
   },
