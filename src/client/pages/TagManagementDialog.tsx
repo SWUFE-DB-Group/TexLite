@@ -80,12 +80,16 @@ export function TagManagementDialog({
     finally { setCreating(false); }
   };
 
-  const beginEdit = (tag: ManagedProjectTag) => {
+  const toggleEdit = (tag: ManagedProjectTag) => {
     savedNotice.clear();
+    setError("");
+    if (editingId === tag.id) {
+      setEditingId(null);
+      return;
+    }
     setEditingId(tag.id);
     setEditingName(tag.name);
     setEditingColor(tag.color);
-    setError("");
   };
 
   const saveEdit = async (tag: ManagedProjectTag) => {
@@ -180,8 +184,8 @@ export function TagManagementDialog({
                   </div>
                 </div>
                 <div className="tag-management-item-actions">
-                  <button type="button" title={t("tags.edit")} aria-label={t("tags.edit")} disabled={busy} onClick={() => beginEdit(tag)}><Pencil aria-hidden size={14} /></button>
-                  <button type="button" className="danger-text" title={t("common.delete")} aria-label={t("common.delete")} disabled={busy} onClick={() => { setDeleteTarget(tag); setDeleteError(""); }}><Trash2 aria-hidden size={14} /></button>
+                  <button type="button" aria-label={t("tags.edit")} aria-expanded={editing} disabled={busy} onClick={() => toggleEdit(tag)}><Pencil aria-hidden size={14} /></button>
+                  <button type="button" className="danger-text" aria-label={t("common.delete")} disabled={busy} onClick={() => { setDeleteTarget(tag); setDeleteError(""); }}><Trash2 aria-hidden size={14} /></button>
                 </div>
                 {editing && <div className="tag-management-edit">
                   <label className="tag-management-field">

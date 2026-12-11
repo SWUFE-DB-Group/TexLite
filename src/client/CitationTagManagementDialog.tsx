@@ -27,6 +27,18 @@ export function CitationTagManagementDialog({ tags, onClose, onUpdated, onDelete
   const [deleteTarget, setDeleteTarget] = useState<CitationLibraryTag | null>(null);
   const [deleteError, setDeleteError] = useState("");
 
+  const toggleEdit = (tag: CitationLibraryTag) => {
+    completedAction.clear();
+    setError("");
+    if (editing?.id === tag.id) {
+      setEditing(null);
+      return;
+    }
+    setEditing(tag);
+    setEditName(tag.name);
+    setEditColor(tag.color);
+  };
+
   const save = async (tag?: CitationLibraryTag) => {
     const nextName = (tag ? editName : name).trim();
     if (busy || !nextName) return;
@@ -68,8 +80,8 @@ export function CitationTagManagementDialog({ tags, onClose, onUpdated, onDelete
         {tags.length === 0 ? <p className="tag-management-empty">{t("citationLibrary.noTags")}</p> : <div className="tag-management-list">{tags.map((tag) => <article key={tag.id} className={`tag-management-item${editing?.id === tag.id ? " editing" : ""}`}>
           <div className="tag-management-item-main"><span className={`tag-dot tag-${tag.color}`} aria-hidden /><strong title={tag.name}>{tag.name}</strong></div>
           <div className="tag-management-item-actions">
-            <button type="button" aria-label={t("citationTagManagement.edit", { tag: tag.name })} onClick={() => { setEditing(tag); setEditName(tag.name); setEditColor(tag.color); setError(""); }}><Pencil size={14} /></button>
-            <button type="button" className="danger-text" aria-label={t("citationTagManagement.delete", { tag: tag.name })} onClick={() => { setDeleteTarget(tag); setDeleteError(""); }}><Trash2 size={14} /></button>
+            <button type="button" aria-label={t("citationTagManagement.edit", { tag: tag.name })} aria-expanded={editing?.id === tag.id} onClick={() => toggleEdit(tag)}><Pencil aria-hidden size={14} /></button>
+            <button type="button" className="danger-text" aria-label={t("citationTagManagement.delete", { tag: tag.name })} onClick={() => { setDeleteTarget(tag); setDeleteError(""); }}><Trash2 aria-hidden size={14} /></button>
           </div>
           {editing?.id === tag.id && <form className="tag-management-edit" onSubmit={(event) => { event.preventDefault(); void save(tag); }}>
             <label className="tag-management-field"><span>{t("tags.rename")}</span><input maxLength={32} value={editName} onChange={(event) => setEditName(event.target.value)} /></label>

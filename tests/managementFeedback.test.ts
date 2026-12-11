@@ -257,7 +257,14 @@ describe("management action feedback", () => {
     const tag = { id: "tag", ownerId: admin.id, name: "Old tag", color: "blue" as const };
     const updated = vi.fn();
     await render(createElement(CitationTagManagementDialog, { tags: [tag], onClose: vi.fn(), onUpdated: updated, onDeleted: vi.fn() }));
-    await click(host.querySelector<HTMLElement>('[aria-label="Edit tag Old tag"]')!);
+    const edit = host.querySelector<HTMLButtonElement>('[aria-label="Edit tag Old tag"]')!;
+    await click(edit);
+    expect(edit.getAttribute("aria-expanded")).toBe("true");
+    expect(host.querySelector(".tag-management-item-actions [title], .tag-management-item-actions [data-tooltip]")).toBeNull();
+    await click(edit);
+    expect(edit.getAttribute("aria-expanded")).toBe("false");
+    expect(host.querySelector(".tag-management-edit")).toBeNull();
+    await click(edit);
     await act(async () => changeText(host.querySelector<HTMLInputElement>(".tag-management-edit input")!, "New tag"));
     vi.mocked(api).mockResolvedValueOnce({ tag: { ...tag, name: "New tag" } });
     const save = host.querySelector<HTMLButtonElement>(".tag-management-edit .save-button")!;

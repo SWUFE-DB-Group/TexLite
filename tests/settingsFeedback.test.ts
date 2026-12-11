@@ -282,6 +282,14 @@ describe("settings save feedback", () => {
     await act(async () => root.render(createElement(TagManagementDialog, { open: true, onOpenChange: vi.fn(),
       onTagCreated: vi.fn(), onTagUpdated: vi.fn(), onTagDeleted: vi.fn() })));
     await click('[aria-label="tags.edit"]');
+    expect(host.querySelector('[aria-label="tags.edit"]')?.getAttribute("aria-expanded")).toBe("true");
+    expect(host.querySelector(".tag-management-item-actions [title], .tag-management-item-actions [data-tooltip]")).toBeNull();
+    await act(async () => changeText(host.querySelector<HTMLInputElement>(".tag-management-edit input")!, "Unsaved"));
+    await click('[aria-label="tags.edit"]');
+    expect(host.querySelector(".tag-management-edit")).toBeNull();
+    expect(host.querySelector('[aria-label="tags.edit"]')?.getAttribute("aria-expanded")).toBe("false");
+    await click('[aria-label="tags.edit"]');
+    expect(host.querySelector<HTMLInputElement>(".tag-management-edit input")?.value).toBe("Paper");
     await act(async () => changeText(host.querySelector<HTMLInputElement>(".tag-management-edit input")!, "Renamed"));
     vi.mocked(api).mockResolvedValueOnce({ tag: { ...tag, name: "Renamed" } });
     await click(".tag-management-edit-actions .save-button");
