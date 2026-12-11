@@ -185,8 +185,9 @@
     "method": "安装方式",
     "npmHint": "在安装 TexLite 的宿主机上执行：",
     "restartHint": "PM2 部署使用上述重启命令，并保留原有 --config 路径（如有）；其他部署使用原有服务管理器。",
-    "dockerHint": "在 TexLite-Docker 仓库目录执行：",
-    "imageHint": "Docker 镜像可能晚于 npm 发布。拉取不会停止容器；镜像更新后 up -d 会替换容器并保留挂载数据。",
+    "dockerMigration": "还在使用 deployment.json？请先查看迁移指南。",
+    "dockerHint": "先备份配置和数据，再在 TexLite-Docker 仓库目录执行：",
+    "imageHint": "如果在 .env 中固定了 TEXLITE_IMAGE，请先更新再拉取。Docker 镜像可能晚于 npm 发布。",
     "releaseNotes": "版本说明"
   },
   "auth": {

@@ -300,18 +300,24 @@ Set `"updates": { "enabled": false }` in `texlite.config.json` and restart to
 disable both outbound checks and reminders. Existing configurations enable the
 feature by default without requiring a new entry.
 
-For Docker, run these commands from the TexLite-Docker checkout:
+For Docker, first stop the service and back up its host configuration and data
+directories together. If your deployment still uses `deployment.json`, follow
+the [migration guide](https://github.com/SWUFE-DB-Group/TexLite-Docker#migrate-from-deploymentjson)
+before starting the new Compose configuration. Otherwise, run these commands
+from the TexLite-Docker checkout:
 
 ~~~bash
 git pull --ff-only
-./scripts/compose.sh pull
-./scripts/compose.sh up -d
+docker compose pull
+docker compose up -d
 ~~~
 
-The first command updates the launcher. The next two download the image and
-recreate the container as needed, preserving mounted data. There is no need to
-stop it before pulling. Docker images may be published after the npm release;
-the reminder reports the npm version, not a verified Docker image version.
+The first command updates the Compose configuration. If `TEXLITE_IMAGE` pins
+a version in `.env`, update it before pulling. Compose recreates the container
+as needed and keeps the host directories mounted. Check
+`docker compose logs -f texlite` after startup. Docker images may be published
+after the npm release; the reminder reports the npm version, not a verified
+Docker image version.
 
 ### Source installation
 

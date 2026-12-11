@@ -80,6 +80,9 @@ export function UpdateNotification({ userId }: { userId: string }) {
         {(["npm", "docker"] as const).map((value) => <button type="button" key={value} aria-pressed={method === value} aria-controls="update-instructions" onClick={() => setMethod(value)}>{value === "npm" ? "npm" : "Docker"}</button>)}
       </div>
       <div id="update-instructions">
+        {method === "docker" && <div className="update-links">
+          <a href="https://github.com/SWUFE-DB-Group/TexLite-Docker#migrate-from-deploymentjson" target="_blank" rel="noreferrer">{t("updates.dockerMigration")}<ExternalLink aria-hidden size={12} /></a>
+        </div>}
         <p className="update-command-hint">{t(method === "npm" ? "updates.npmHint" : "updates.dockerHint")}</p>
         <pre className="update-commands"><code>{UPDATE_COMMANDS[method]}</code></pre>
         <p className="muted update-command-hint">{t(method === "npm" ? "updates.restartHint" : "updates.imageHint")}</p>

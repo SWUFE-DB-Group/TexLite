@@ -189,12 +189,12 @@ describe("update notifications", () => {
     expect(db.prepare("SELECT latest_version FROM update_check_cache").get()).toEqual({ latest_version: null });
   });
 
-  it("provides Docker instructions that update the launcher before pulling and recreating", async () => {
+  it("provides native Compose instructions that update the checkout before pulling and recreating", async () => {
     const updates = checker({ method: "docker" });
     await updates.check();
     expect(updates.notice("a")?.method).toBe("docker");
     expect(UPDATE_COMMANDS.docker.split("\n")).toEqual([
-      "git pull --ff-only", "./scripts/compose.sh pull", "./scripts/compose.sh up -d"
+      "git pull --ff-only", "docker compose pull", "docker compose up -d"
     ]);
   });
 });

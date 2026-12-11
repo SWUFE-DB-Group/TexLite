@@ -271,9 +271,11 @@ The dashboard polls the local cached endpoint every 30 minutes and when made
 visible, without adding requests to the writing workspace. The browser never
 contacts the registry. Only the version response is consumed; no project data
 or credentials are sent. Installation detection selects npm or Docker help,
-and administrators can switch the displayed method. Docker help updates the
-launcher with `git pull --ff-only` before image pull/container recreation;
-it explicitly notes that images can lag behind npm. Updates remain manual.
+and administrators can switch the displayed method. Docker help directs users
+of the legacy configuration to the migration guide. It updates the Compose
+checkout with `git pull --ff-only` before pulling and recreating the service
+with native Compose, and notes that images can lag behind npm. Updates remain
+manual.
 
 The npm package includes the built frontend, PDF worker, Adobe CMaps, formatter
 WASM, fonts, and generated Lucide SVGs. Browser libraries and build tools are

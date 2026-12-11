@@ -186,8 +186,9 @@
     "method": "Installation method",
     "npmHint": "Run on the host where TexLite is installed:",
     "restartHint": "For PM2, use the restart command with your original --config path, if any. Otherwise use your service manager.",
-    "dockerHint": "Run in your TexLite-Docker repository directory:",
-    "imageHint": "Docker images may lag npm releases. Pulling keeps the container running; up -d replaces it when the image changes, preserving mounted data.",
+    "dockerMigration": "Using deployment.json? Read the migration guide first.",
+    "dockerHint": "Back up your configuration and data, then run these in the TexLite-Docker repository:",
+    "imageHint": "If TEXLITE_IMAGE is pinned in .env, update it before pulling. Docker images may be published later than npm releases.",
     "releaseNotes": "Release notes"
   },
   "auth": {

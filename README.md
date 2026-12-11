@@ -188,14 +188,24 @@ integration, we recommend deploying TexLite directly via npm and installing and
 configuring the CLIs on the host.
 
 ```bash
-git clone https://github.com/SWUFE-DB-Group/TexLite-Docker.git
+git clone https://github.com/SWUFE-DB-Group/TexLite-Docker.git texlite-docker
 cd texlite-docker
-cp deployment.example.json deployment.json
-# Edit deployment.json before the first start.
-./scripts/compose.sh pull
-./scripts/compose.sh up -d
-# Open <http://127.0.0.1:3040>
+cp env.example .env
+# Edit .env as needed; the following paths are the defaults.
+mkdir -p -m 700 "$HOME/.config/texlite-docker"
+mkdir -p -m 700 "$HOME/.local/share/texlite-docker"
+docker compose run --rm texlite init
+docker compose up -d
+# Open http://127.0.0.1:3040
 ```
+
+Run `init` once to set the initial administrator password. If you change the
+mount paths or UID/GID in `.env`, create the configured directories and ensure
+the container user can read and write them.
+
+If you already deploy with `deployment.json`,
+[migrate your existing deployment](https://github.com/SWUFE-DB-Group/TexLite-Docker#migrate-from-deploymentjson)
+before starting the new Compose configuration. Do not run `init` again.
 
 See the [TexLite-Docker README](https://github.com/SWUFE-DB-Group/TexLite-Docker#readme)
 for its user-facing configuration and operations guide.

@@ -161,17 +161,25 @@ TeX 更新、数据位置与协作工作流的掌控。
 TexLite，并在宿主机安装、配置所需 CLI。
 
 ```bash
-git clone https://github.com/SWUFE-DB-Group/TexLite-Docker.git
+git clone https://github.com/SWUFE-DB-Group/TexLite-Docker.git texlite-docker
 cd texlite-docker
-cp deployment.example.json deployment.json
-# 首次启动前请编辑 deployment.json。
-./scripts/compose.sh pull
-./scripts/compose.sh up -d
-# 访问 <http://127.0.0.1:3040>
+cp env.example .env
+# 按需编辑 .env；下列路径为默认值。
+mkdir -p -m 700 "$HOME/.config/texlite-docker"
+mkdir -p -m 700 "$HOME/.local/share/texlite-docker"
+docker compose run --rm texlite init
+docker compose up -d
+# 访问 http://127.0.0.1:3040
 ```
 
+`init` 只需执行一次，用于设置初始管理员密码。如果修改了 `.env` 中的挂载路径或 UID/GID，
+请创建对应的宿主机目录，并确保容器用户有读写权限。
+
+如果现有部署使用 `deployment.json`，请先[迁移现有部署](https://github.com/SWUFE-DB-Group/TexLite-Docker/blob/main/README.zh-CN.md#从-deploymentjson-迁移)，
+再用新版 Compose 配置启动。无需重新执行 `init`。
+
 Docker 版的用户配置和日常运维请参见
-[TexLite-Docker README](https://github.com/SWUFE-DB-Group/TexLite-Docker#readme)。
+[TexLite-Docker 中文文档](https://github.com/SWUFE-DB-Group/TexLite-Docker/blob/main/README.zh-CN.md)。
 
 ## 文档导航
 

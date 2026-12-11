@@ -383,16 +383,27 @@
                   ><span data-i18n="docker.repository">打开 TexLite-Docker</span
                   ><span aria-hidden="true">↗</span></a
                 >
+                <a
+                  href="https://github.com/SWUFE-DB-Group/TexLite-Docker#migrate-from-deploymentjson"
+                  target="_blank"
+                  rel="noreferrer"
+                  ><span data-i18n="docker.migration">旧部署迁移</span
+                  ><span aria-hidden="true">↗</span></a
+                >
               </div>
             </div>
             <div class="terminal docker-terminal" aria-label="TexLite Docker commands">
               <div class="terminal-bar">
                 <span></span><span></span><span></span><em data-i18n="docker.terminalTitle">docker quick-start</em>
               </div>
-              <pre><code><b>$</b> git clone https://github.com/SWUFE-DB-Group/TexLite-Docker.git
+              <pre><code><b>$</b> git clone https://github.com/SWUFE-DB-Group/TexLite-Docker.git texlite-docker
 <b>$</b> cd texlite-docker
-<b>$</b> cp deployment.example.json deployment.json
-<b>$</b> ./scripts/compose.sh pull &amp;&amp; ./scripts/compose.sh up -d
+<b>$</b> cp env.example .env
+<span class="terminal-comment" data-i18n="docker.terminalSetup"># 按需编辑 .env；下列路径为默认值</span>
+<b>$</b> mkdir -p -m 700 "$HOME/.config/texlite-docker"
+<b>$</b> mkdir -p -m 700 "$HOME/.local/share/texlite-docker"
+<b>$</b> docker compose run --rm texlite init
+<b>$</b> docker compose up -d
 
 <span class="terminal-comment" data-i18n="docker.terminalComment"># Open http://localhost:3040</span></code></pre>
             </div>

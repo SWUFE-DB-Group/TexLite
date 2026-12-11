@@ -212,8 +212,9 @@
     "method": "安裝方式",
     "npmHint": "請在安裝 TexLite 的主機上執行：",
     "restartHint": "若使用 PM2，請執行上方的重新啟動指令，並保留原有的 --config 路徑（如有）。其他部署請使用原先管理服務的工具重新啟動。",
-    "dockerHint": "請在 TexLite-Docker 儲存庫目錄中執行：",
-    "imageHint": "Docker 映像檔可能比 npm 版本晚發布。下載映像檔不會停止容器；更新後執行 up -d 會更換容器並保留掛載的資料。",
+    "dockerMigration": "還在使用 deployment.json？請先參閱移轉指南。",
+    "dockerHint": "請先備份設定和資料，再到 TexLite-Docker 儲存庫目錄執行：",
+    "imageHint": "若已在 .env 固定 TEXLITE_IMAGE 的版本，請先更新再下載。Docker 映像檔可能晚於 npm 發布。",
     "releaseNotes": "版本說明"
   },
   "auth": {
