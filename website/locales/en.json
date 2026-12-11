@@ -127,7 +127,6 @@
     "repository": "Open TexLite-Docker",
     "migration": "Migrate an existing deployment",
     "terminalTitle": "docker quick-start",
-    "terminalSetup": "# Edit .env as needed; default paths below",
     "terminalComment": "# Open http://localhost:3040"
   },
   "closing": {

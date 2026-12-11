@@ -190,18 +190,15 @@ configuring the CLIs on the host.
 ```bash
 git clone https://github.com/SWUFE-DB-Group/TexLite-Docker.git texlite-docker
 cd texlite-docker
-cp env.example .env
-# Edit .env as needed; the following paths are the defaults.
-mkdir -p -m 700 "$HOME/.config/texlite-docker"
-mkdir -p -m 700 "$HOME/.local/share/texlite-docker"
-docker compose run --rm texlite init
+./scripts/init.sh
 docker compose up -d
 # Open http://127.0.0.1:3040
 ```
 
-Run `init` once to set the initial administrator password. If you change the
-mount paths or UID/GID in `.env`, create the configured directories and ensure
-the container user can read and write them.
+Run `./scripts/init.sh` once per deployment. It creates the missing `.env`
+and host directories, then prompts for the initial administrator password.
+To use custom paths, ports, or UID/GID, copy `env.example` to `.env` and edit it
+before running the script.
 
 If you already deploy with `deployment.json`,
 [migrate your existing deployment](https://github.com/SWUFE-DB-Group/TexLite-Docker#migrate-from-deploymentjson)

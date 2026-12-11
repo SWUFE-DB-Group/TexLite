@@ -24,7 +24,7 @@
             </g>
           </svg>
           <span>TexLite</span>
-          <small>v0.28.3</small>
+          <small>v0.28.4</small>
         </a>
         <div class="header-actions">
           <a
@@ -398,11 +398,7 @@
               </div>
               <pre><code><b>$</b> git clone https://github.com/SWUFE-DB-Group/TexLite-Docker.git texlite-docker
 <b>$</b> cd texlite-docker
-<b>$</b> cp env.example .env
-<span class="terminal-comment" data-i18n="docker.terminalSetup"># 按需编辑 .env；下列路径为默认值</span>
-<b>$</b> mkdir -p -m 700 "$HOME/.config/texlite-docker"
-<b>$</b> mkdir -p -m 700 "$HOME/.local/share/texlite-docker"
-<b>$</b> docker compose run --rm texlite init
+<b>$</b> ./scripts/init.sh
 <b>$</b> docker compose up -d
 
 <span class="terminal-comment" data-i18n="docker.terminalComment"># Open http://localhost:3040</span></code></pre>

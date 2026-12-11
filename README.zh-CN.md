@@ -163,17 +163,14 @@ TexLite，并在宿主机安装、配置所需 CLI。
 ```bash
 git clone https://github.com/SWUFE-DB-Group/TexLite-Docker.git texlite-docker
 cd texlite-docker
-cp env.example .env
-# 按需编辑 .env；下列路径为默认值。
-mkdir -p -m 700 "$HOME/.config/texlite-docker"
-mkdir -p -m 700 "$HOME/.local/share/texlite-docker"
-docker compose run --rm texlite init
+./scripts/init.sh
 docker compose up -d
 # 访问 http://127.0.0.1:3040
 ```
 
-`init` 只需执行一次，用于设置初始管理员密码。如果修改了 `.env` 中的挂载路径或 UID/GID，
-请创建对应的宿主机目录，并确保容器用户有读写权限。
+`./scripts/init.sh` 每套部署只需执行一次。脚本会创建缺失的 `.env` 和宿主机目录，
+并提示设置初始管理员密码。若要自定义路径、端口或 UID/GID，请先将 `env.example`
+复制为 `.env` 并编辑，再运行脚本。
 
 如果现有部署使用 `deployment.json`，请先[迁移现有部署](https://github.com/SWUFE-DB-Group/TexLite-Docker/blob/main/README.zh-CN.md#从-deploymentjson-迁移)，
 再用新版 Compose 配置启动。无需重新执行 `init`。

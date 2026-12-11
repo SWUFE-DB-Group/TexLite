@@ -127,7 +127,6 @@
     "repository": "打开 TexLite-Docker",
     "migration": "旧部署迁移",
     "terminalTitle": "Docker 快速启动",
-    "terminalSetup": "# 按需编辑 .env；下列路径为默认值",
     "terminalComment": "# 打开 http://localhost:3040"
   },
   "closing": {
