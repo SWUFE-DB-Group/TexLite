@@ -13,7 +13,7 @@ export function ProjectPermissionBadge({ permission, t, className = "" }: {
     className={`project-permission-badge is-readonly${className ? ` ${className}` : ""}`}
     title={`${t("common.permission")}: ${label}`}
   >
-    <Eye size={11} aria-hidden="true" />
+    <Eye size={10} aria-hidden="true" />
     <span>{label}</span>
   </span>;
 }

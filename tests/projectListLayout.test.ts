@@ -41,7 +41,10 @@ describe("project list title layout", () => {
     expect(mention.closest("button button")).toBeNull();
     expect(heading.contains(tags)).toBe(false); expect(heading.nextElementSibling).toBe(tags.parentElement);
     expect(heading.querySelector(".project-permission-badge")).toBeNull();
-    expect(badge.querySelector(".project-list-unresolved-label")?.textContent).toBe(i18n.t("projects.unresolvedCount", { count: 123 }));
+    const unresolvedLabel = i18n.t("projects.unresolvedCount", { count: 123 });
+    expect(badge.querySelector(".project-list-unresolved-label")?.textContent).toBe(unresolvedLabel);
+    expect(badge.querySelector(".project-list-unresolved-count")?.textContent).toBe("123");
+    expect(badge.closest("button")?.getAttribute("aria-label")).toBe(unresolvedLabel);
     expect(name.getAttribute("title")).toBe(project.name);
     const owner = host.querySelector<HTMLElement>(".project-list-owner")!;
     expect(owner.textContent).toContain("Author");
@@ -53,7 +56,10 @@ describe("project list title layout", () => {
     expect(Number.parseFloat(getComputedStyle(name).minWidth)).toBe(0);
     expect(getComputedStyle(name).flexShrink).toBe("1");
     expect(getComputedStyle(badge.parentElement!).flexShrink).toBe("0"); expect(getComputedStyle(badge).whiteSpace).toBe("nowrap");
-    expect(getComputedStyle(badge).minHeight).toBe("22px");
+    const tagFontSize = Number.parseFloat(getComputedStyle(tags.querySelector(".tag")!).fontSize);
+    for (const pill of [mention, badge]) {
+      expect(Number.parseFloat(getComputedStyle(pill).fontSize)).toBeLessThan(tagFontSize);
+    }
     expect(getComputedStyle(heading.parentElement!).flexDirection).toBe("column");
     expect(tags.querySelector(".tag-yellow")?.textContent).toBe("2027");
     expect(tags.querySelector('.tag-yellow > .tag-dot[aria-hidden="true"]')).not.toBeNull();
@@ -79,6 +85,7 @@ describe("project list title layout", () => {
     const readOnlyBadge = host.querySelector<HTMLElement>(".project-permission-badge")!;
     expect(readOnlyBadge.textContent).toBe(i18n.t("common.readOnly"));
     expect(readOnlyBadge.classList.contains("is-readonly")).toBe(true);
+    expect(Number.parseFloat(getComputedStyle(readOnlyBadge).fontSize)).toBeLessThan(tagFontSize);
     expect(getComputedStyle(readOnlyBadge).flexShrink).toBe("0");
     expect(getComputedStyle(readOnlyBadge).whiteSpace).toBe("nowrap");
   });

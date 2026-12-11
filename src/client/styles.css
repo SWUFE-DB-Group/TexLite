@@ -293,9 +293,9 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 .project-grid-card .project-action-menu-grid { position: absolute; right: 7px; bottom: 21px; }
 .project-grid:not(.list-view) .project-grid-card.project-card-menu-open { z-index: 4; border-color: var(--ui-accent-border, #8caf99); box-shadow: 0 10px 30px #25352a18; }
 .project-grid:not(.list-view).project-list-menu-active .project-grid-card:not(.project-card-menu-open) { opacity: .48; filter: saturate(.72); }
-.project-card-badges { position: absolute; top: 10px; right: 10px; max-width: calc(100% - 20px); display: flex; align-items: center; gap: 5px; }
+.project-card-badges { position: absolute; top: 0; right: 10px; max-width: calc(100% - 20px); display: flex; align-items: flex-start; gap: 5px; }
 .project-card-badges:empty { display: none; }
-.project-permission-badge { flex: none; display: inline-flex; align-items: center; gap: 4px; width: fit-content; border: 1px solid var(--ui-border, #d6ddd8); border-radius: 999px; padding: 2px 7px; font-size: 11px; font-weight: 550; line-height: 1.3; white-space: nowrap; }
+.project-permission-badge { display: inline-flex; align-items: center; width: fit-content; border: 1px solid var(--ui-border, #d6ddd8); border-radius: 999px; font-weight: 550; }
 .project-permission-badge > svg { flex: none; opacity: .82; }
 .project-permission-badge.is-readonly { border-color: var(--ui-border, #d6ddd8); background: color-mix(in srgb, var(--ui-surface, #fff) 92%, transparent); color: var(--ui-muted, #5c6960); }
 .project-card-permission { position: absolute; top: 10px; left: 10px; z-index: 2; backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); }
@@ -306,10 +306,6 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 .project-icon-external-glyph { width: 18px; height: 18px; display: block; background: currentColor; mask-position: center; mask-repeat: no-repeat; mask-size: contain; -webkit-mask-position: center; -webkit-mask-repeat: no-repeat; -webkit-mask-size: contain; }
 button.project-icon-avatar { cursor: pointer; font: inherit; }
 button.project-icon-avatar.editable:hover, button.project-icon-avatar.editable:focus-visible { border-color: var(--ui-accent-border, #8bae9a); box-shadow: 0 0 0 3px var(--ui-focus-ring, #176b4425); outline: 0; }
-.project-card-badges :is(.project-mentions-badge, .project-comments-badge) { flex: none; min-height: 23px; box-sizing: border-box; padding: 3px 7px; line-height: 1.4; white-space: nowrap; }
-.project-card-badges .project-mentions-badge { background: var(--ui-danger-bg, #fde8e7); }
-.project-card-badges .project-mentions-badge:hover { background: var(--ui-danger-bg, #fbd8d5); filter: brightness(.97); }
-.project-card-badges :is(.project-mentions-badge, .project-comments-badge):focus-visible { outline: 2px solid var(--ui-accent, #176b44); outline-offset: 2px; }
 .project-grid.list-view { --project-meta-width: clamp(96px, 11vw, 130px); display: flex; flex-direction: column; gap: 0; }
 .project-grid.list-view:has(> .project-list-row) { border: 1px solid var(--ui-border, #dfe2de); border-radius: 10px; background: var(--ui-surface, white); }
 .project-list-header,
@@ -417,9 +413,6 @@ button.project-icon-avatar.editable:hover, button.project-icon-avatar.editable:f
 .project-list-unresolved-count { display: none; }
 @container project-list-summary (max-width: 250px) {
   .project-list-title-line { flex-wrap: wrap; row-gap: 4px; }
-  .project-list-summary-open { flex-basis: 100%; }
-}
-@container project-list-summary (max-width: 170px) {
   .project-list-unresolved-label { display: none; }
   .project-list-unresolved-count { display: inline; }
 }
@@ -511,17 +504,16 @@ button.project-icon-avatar.editable:hover, button.project-icon-avatar.editable:f
 .project-action-menu button.danger { border-color: transparent; background: transparent; color: var(--ui-danger, #b3261e); }
 .project-action-menu button.danger:hover:not(:disabled), :is(.comment-actions-menu-content, .file-actions-menu) .danger-text[data-highlighted], .citation-entry-menu .danger-text[data-highlighted] { border-color: transparent; background: var(--ui-danger-bg, #fff1ef); color: var(--ui-danger, #b3261e); }
 .project-action-menu-separator, .citation-entry-menu-separator { height: 1px; margin: 4px 5px; background: var(--ui-border, #e0e6e1); }
-.project-comments-badge { display: inline-flex; align-items: center; gap: 3px; width: fit-content; border-radius: 999px; padding: 1px 6px; font-size: 11px; font-weight: 650; line-height: 1.4; }
+.project-comments-badge { display: inline-flex; align-items: center; width: fit-content; border-radius: 999px; font-weight: 650; }
 .project-comments-badge.unresolved { background: var(--ui-warning-bg, #fef3c7); color: var(--ui-warning, #92400e); border: 1px solid var(--ui-warning-border, #fde68a); }
-.project-mentions-badge { min-width: 0; display: inline-flex; align-items: center; gap: 3px; border: 1px solid var(--ui-danger-border, #f8c8c5); border-radius: 999px; padding: 2px 6px; background: var(--ui-subtle, #fde8e7); color: var(--ui-danger, #b3261e); font: inherit; font-size: 11px; font-weight: 700; line-height: 1.35; white-space: nowrap; }
-.project-mentions-badge:hover, .project-mentions-badge:focus-visible { border-color: var(--ui-danger-border, #f2a29d); background: var(--ui-hover, #fcdbd8); color: var(--ui-danger, #9c1f17); outline: none; }
-.project-mentions-badge svg { flex: none; }
-.project-list-activity-action { display: inline-flex; align-items: center; justify-content: center; flex: none; padding: 0; border: 0; border-radius: 999px; background: transparent; }
-.project-list-activity-action > :is(.project-mentions-badge, .project-comments-badge) { flex: none; min-height: 22px; padding: 2px 6px; line-height: 1.35; white-space: nowrap; }
-.project-list-activity .project-mentions-badge { background: var(--ui-danger-bg, #fde8e7); }
-.project-list-activity-action:hover > span { filter: brightness(.95); }
-.project-list-activity-action:focus-visible { outline: none; }
-.project-list-activity-action:focus-visible > span { outline: 2px solid var(--ui-accent, #176b44); outline-offset: 2px; }
+.project-mentions-badge { display: inline-flex; align-items: center; border: 1px solid var(--ui-danger-border, #f8c8c5); border-radius: 999px; background: var(--ui-danger-bg, #fde8e7); color: var(--ui-danger, #b3261e); font-weight: 700; }
+:is(.project-permission-badge, .project-mentions-badge, .project-comments-badge) { flex: none; gap: 3px; min-height: 17px; padding: 1px 5px; font-size: 10px; line-height: 1.25; white-space: nowrap; }
+.project-activity-action { display: inline-flex; align-items: center; justify-content: center; flex: none; min-height: 22px; padding: 0; border: 0; border-radius: 999px; background: transparent; }
+/* Keep the visible grid badges aligned with the read-only indicator, regardless of hit-area height. */
+.project-card-badges .project-activity-action { align-items: flex-start; padding-top: 10px; }
+.project-activity-action:hover > span { filter: brightness(.95); }
+.project-activity-action:focus-visible { outline: none; }
+.project-activity-action:focus-visible > span { outline: 2px solid var(--ui-accent, #176b44); outline-offset: 2px; }
 .tag { display: inline-flex; align-items: center; gap: 4px; width: fit-content; border-radius: 999px; padding: 2px 7px; background: var(--ui-subtle, #eef0ee); color: var(--ui-text, #4a524c); font-size: 11px; font-weight: 500; }
 .tag > .tag-dot { width: 6px; height: 6px; flex: none; background: var(--tag-color); }
 .tag-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -3296,8 +3288,7 @@ button.pdf-outline-item:hover, .pdf-outline-close:hover { background: var(--ui-h
     flex-shrink: 0; min-width: var(--ui-touch-target); min-height: var(--ui-touch-target);
   }
   .project-card-caption { padding-right: 56px; }
-  .project-card-badges button { min-width: var(--ui-touch-target); min-height: var(--ui-touch-target); }
-  .project-list-activity-action { min-width: var(--ui-touch-target); min-height: var(--ui-touch-target); }
+  .project-activity-action { min-width: var(--ui-touch-target); min-height: var(--ui-touch-target); }
   :root .dialog-footer button, :root .dialog-footer .resource-download, .dialog-content .lazy-load-actions button,
   :root .citation-edit-actions button, :root .tag-management-edit-actions button, :root .comment-form-actions button,
   .project-pagination button, .citation-library-pagination button,

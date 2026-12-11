@@ -88,10 +88,10 @@ export function ProjectListRow({
           <ProjectPermissionBadge permission={project.permission} t={t} />
         </button>
         {(mentions > 0 || unresolved > 0) && <span className="project-list-activity">
-          {mentions > 0 && <button type="button" className="project-list-activity-action" title={mentionsLabel} aria-label={mentionsLabel} onClick={onOpenMention}>
+          {mentions > 0 && <button type="button" className="project-activity-action" title={mentionsLabel} aria-label={mentionsLabel} onClick={onOpenMention}>
             <span className="project-mentions-badge"><AtSign aria-hidden size={10} /><span>{mentions}</span></span>
           </button>}
-          {unresolved > 0 && <button type="button" className="project-list-activity-action" aria-label={unresolvedLabel}
+          {unresolved > 0 && <button type="button" className="project-activity-action" aria-label={unresolvedLabel}
             title={t("projects.unresolvedCommentsTooltip", { count: totalComments, unresolved, total: totalComments })} onClick={onOpenProject}>
             <span className="project-comments-badge unresolved">
               <MessageSquare aria-hidden size={10} />

@@ -93,8 +93,8 @@ describe("project ownership tabs", () => {
     const badges = cards[0].querySelector(".project-card-badges")!;
     expect(badges.querySelector(".project-mentions-badge")?.textContent).toBe("1");
     expect(badges.querySelector(".project-comments-badge")?.textContent).toBe("5");
-    expect(badges.querySelector<HTMLElement>(".project-comments-badge")?.dataset.tooltip).toBe("5 unresolved");
-    expect(badges.firstElementChild?.classList.contains("project-mentions-badge")).toBe(true);
+    expect(badges.querySelector(".project-comments-badge")?.closest("button")?.dataset.tooltip).toBe("5 unresolved");
+    expect(badges.querySelector(".project-mentions-badge")?.closest("button")).toBe(badges.firstElementChild);
     expect(cards[0].querySelector(".project-card-tags")?.textContent).toBe("Research");
     expect(cards[0].querySelector(".project-card-permission")).toBeNull();
     expect(cards[0].querySelector('.project-card-tags .tag-blue > .tag-dot[aria-hidden="true"]')).not.toBeNull();
@@ -512,7 +512,7 @@ describe("project ownership tabs", () => {
     await render();
     const pending = deferred<{ mentions: Array<{ id: string }> }>();
     apiMock.mockReturnValueOnce(pending.promise);
-    await click(".project-mentions-badge");
+    await click("button:has(> .project-mentions-badge)");
     const signal = apiMock.mock.calls.at(-1)?.[1]?.signal as AbortSignal;
     const title = [...host.querySelectorAll(".project-card-title")].find((item) => item.textContent === projects[1].name)!;
     await act(async () => title.closest("button")!.click());
@@ -526,7 +526,7 @@ describe("project ownership tabs", () => {
     await render();
     const pending = deferred<{ mentions: Array<{ id: string }> }>();
     apiMock.mockReturnValueOnce(pending.promise);
-    await click(".project-mentions-badge");
+    await click("button:has(> .project-mentions-badge)");
     const signal = apiMock.mock.calls.at(-1)?.[1]?.signal as AbortSignal;
     const library = [...host.querySelectorAll("button")].find((button) => button.getAttribute("aria-label") === i18n.t("citationLibrary.title"))!;
     await act(async () => library.click());
