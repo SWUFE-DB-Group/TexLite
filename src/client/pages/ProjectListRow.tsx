@@ -56,6 +56,12 @@ export function ProjectListRow({
 }) {
   const ownerName = project.ownerDisplayName ?? project.ownerUsername ?? t("projects.deletedUser");
   const modifiedBy = project.lastModifiedDisplayName ?? project.lastModifiedUsername ?? t("projects.deletedUser");
+  const openLabel = t("projects.openProject", { project: project.name });
+  const mentions = project.unreadMentionCount ?? 0;
+  const unresolved = project.unresolvedCommentCount ?? 0;
+  const totalComments = project.commentCount ?? unresolved;
+  const mentionsLabel = mentions > 0 ? t("projects.unreadMentionsTooltip", { count: mentions }) : "";
+  const unresolvedLabel = unresolved > 0 ? t("projects.unresolvedCount", { count: unresolved }) : "";
 
   return <article
     ref={removing ? captureDeletionHeight : undefined}
@@ -76,25 +82,34 @@ export function ProjectListRow({
       className="project-list-avatar"
     />
     <span className="project-list-summary">
-      <button type="button" className="project-list-cell-open project-list-summary-open" onClick={onOpenProject} aria-label={t("projects.openProject", { project: project.name })}>
-        <span className="project-list-title-line">
+      <span className="project-list-title-line">
+        <button type="button" className="project-list-cell-open project-list-summary-open" onClick={onOpenProject} aria-label={openLabel}>
           <strong className="project-list-title" title={project.name}>{project.name}</strong>
           <ProjectPermissionBadge permission={project.permission} t={t} />
-          {Boolean(project.unresolvedCommentCount && project.unresolvedCommentCount > 0) && (
-            <span className="project-comments-badge unresolved" title={t("projects.unresolvedCommentsTooltip", { count: project.commentCount ?? project.unresolvedCommentCount, unresolved: project.unresolvedCommentCount, total: project.commentCount ?? project.unresolvedCommentCount })}>
+        </button>
+        {(mentions > 0 || unresolved > 0) && <span className="project-list-activity">
+          {mentions > 0 && <button type="button" className="project-list-activity-action" title={mentionsLabel} aria-label={mentionsLabel} onClick={onOpenMention}>
+            <span className="project-mentions-badge"><AtSign aria-hidden size={10} /><span>{mentions}</span></span>
+          </button>}
+          {unresolved > 0 && <button type="button" className="project-list-activity-action" aria-label={unresolvedLabel}
+            title={t("projects.unresolvedCommentsTooltip", { count: totalComments, unresolved, total: totalComments })} onClick={onOpenProject}>
+            <span className="project-comments-badge unresolved">
               <MessageSquare aria-hidden size={10} />
-              <span>{t("projects.unresolvedCount", { count: project.unresolvedCommentCount })}</span>
+              <span className="project-list-unresolved-label">{unresolvedLabel}</span>
+              <span className="project-list-unresolved-count" aria-hidden="true">{unresolved}</span>
             </span>
-          )}
-        </span>
-        {project.tags?.length > 0 && <TagMarquee className="project-list-tags">{project.tags.map((tag) => <span className={`tag tag-${tag.color}`} key={tag.id} title={tag.name}>
+          </button>}
+        </span>}
+      </span>
+      {project.tags?.length > 0 && <button type="button" className="project-list-cell-open project-list-tags-open" tabIndex={-1} onClick={onOpenProject} aria-label={openLabel}>
+        <TagMarquee className="project-list-tags">{project.tags.map((tag) => <span className={`tag tag-${tag.color}`} key={tag.id} title={tag.name}>
           <span className="tag-dot" aria-hidden="true" /><span className="tag-label">{tag.name}</span>
-        </span>)}</TagMarquee>}
-      </button>
+        </span>)}</TagMarquee>
+      </button>}
     </span>
     <button type="button" className="project-list-cell-open project-list-owner" onClick={onOpenProject} title={project.ownerUsername ? `@${project.ownerUsername}` : undefined} aria-label={t("projects.openProject", { project: project.name })}>
       <span className="sr-only">{t("projects.owner")}: </span>
-      {ownerName}
+      <span className="project-list-owner-name">{ownerName}</span>
     </button>
     <button type="button" className="project-list-cell-open project-list-created" onClick={onOpenProject} title={formatExactTime(project.createdAt)} aria-label={t("projects.openProject", { project: project.name })}>
       <span className="sr-only">{t("projects.created")}: </span>
@@ -105,12 +120,6 @@ export function ProjectListRow({
       <time dateTime={project.updatedAt}>{formatUpdatedTime(project.updatedAt)}</time>
       <small>{t("projects.byUser", { user: modifiedBy })}</small>
     </button>
-    {Boolean(project.unreadMentionCount && project.unreadMentionCount > 0)
-      ? <button className="project-mentions-badge project-list-mentions" type="button" title={t("projects.unreadMentionsTooltip", { count: project.unreadMentionCount })} onClick={onOpenMention}>
-          <AtSign aria-hidden size={10} />
-          <span>{project.unreadMentionCount}</span>
-        </button>
-      : <span className="project-list-mentions" />}
     <ProjectActionMenu
       variant="list"
       project={project}

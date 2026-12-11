@@ -91,6 +91,7 @@ export function Dashboard({ site, user, initialData, onDataChange, onUser, onPro
   const importInput = useRef<HTMLInputElement>(null);
   const projectSearchInput = useRef<HTMLInputElement>(null);
   const tagFilterControl = useRef<HTMLDivElement>(null);
+  const tagFilterToggle = useRef<HTMLButtonElement>(null);
   const [importing, setImporting] = useState(false);
   const [query, setQuery] = useState(() => initialData?.filters.search ?? "");
   const [tagFilter, setTagFilter] = useState(() => initialData?.filters.tag ?? "");
@@ -215,7 +216,9 @@ export function Dashboard({ site, user, initialData, onDataChange, onUser, onPro
       if (event.target instanceof Node && !tagFilterControl.current?.contains(event.target)) setTagFiltersOpen(false);
     };
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setTagFiltersOpen(false);
+      if (event.key !== "Escape") return;
+      if (tagFilterControl.current?.contains(document.activeElement)) tagFilterToggle.current?.focus();
+      setTagFiltersOpen(false);
     };
     document.addEventListener("pointerdown", closeWhenOutside);
     document.addEventListener("keydown", closeOnEscape);
@@ -241,6 +244,11 @@ export function Dashboard({ site, user, initialData, onDataChange, onUser, onPro
     if (next.trim() !== search) { setPage(1); setProjectMenuId(null); }
   };
   const changeTagFilter = (next: string) => { setTagFilter(next); setPage(1); };
+  const selectTagFilter = (next: string) => {
+    changeTagFilter(next);
+    setTagFiltersOpen(false);
+    tagFilterToggle.current?.focus();
+  };
   const importProject = async () => {
     if (!importFile) return;
     const file = importFile;
@@ -464,6 +472,9 @@ export function Dashboard({ site, user, initialData, onDataChange, onUser, onPro
     (key, values) => t(key, values),
     options
   );
+  const activeTag = tags.find((tag) => tag.id === tagFilter);
+  const tagFilterLabel = t("projects.filterTags");
+  const tagFilterDescription = activeTag ? `${tagFilterLabel}: ${activeTag.name}` : tagFilterLabel;
 
   return <div className="page">
     <header className="topbar">
@@ -487,40 +498,42 @@ export function Dashboard({ site, user, initialData, onDataChange, onUser, onPro
       <div className="project-catalog-content">
         <section id="project-catalog-panel" role="tabpanel" aria-labelledby={`project-tab-${ownership}`} aria-busy={!resultsCurrent && !error}>
           <div className="project-toolbar"><input ref={projectSearchInput} type="search" placeholder={t("projects.search")} value={query} onChange={(event) => changeSearch(event.target.value)} />
-            <div ref={tagFilterControl} className={`project-tag-filter${tagFilter ? " has-active-filter" : ""}`}>
-              <button
-                type="button"
-                className="project-tag-toggle"
-                title={t("projects.filterTags")}
-                aria-label={t("projects.filterTags")}
-                aria-expanded={tagFiltersOpen}
-                aria-controls="dashboard-tag-filters"
-                onClick={() => setTagFiltersOpen((current) => !current)}
-              >
-                {(() => {
-                  const activeTag = tagFilter ? tags.find((item) => item.id === tagFilter) : null;
-                  return activeTag
-                    ? <span className="project-tag-toggle-copy"><TagDot color={activeTag.color} /><span>{activeTag.name}</span></span>
-                    : <span className="project-tag-toggle-copy"><Tags aria-hidden size={14} /><span>{t("projects.filterTags")}</span></span>;
-                })()}
-                <ChevronRight className="project-tag-toggle-chevron" aria-hidden size={13} />
-              </button>
-              {tagFilter && <button type="button" className="project-tag-clear" title={t("projects.allTags")} aria-label={t("projects.allTags")} onClick={() => { changeTagFilter(""); setTagFiltersOpen(false); }}><X size={13} aria-hidden="true" /></button>}
-              {tagFiltersOpen && <div id="dashboard-tag-filters" className="project-tag-filters" role="group" aria-label={t("projects.filterTags")}>
-                <button type="button" className={!tagFilter ? "active" : ""} aria-pressed={!tagFilter} onClick={() => { changeTagFilter(""); setTagFiltersOpen(false); }}>{t("projects.allTags")}</button>
-                {tags.length > 0
-                  ? tags.map((tag) => <button type="button" key={tag.id} className={tagFilter === tag.id ? "active" : ""} title={tag.name} aria-pressed={tagFilter === tag.id} onClick={() => { changeTagFilter(tagFilter === tag.id ? "" : tag.id); setTagFiltersOpen(false); }}><TagDot color={tag.color} /><span>{tag.name}</span></button>)
-                  : <p className="project-tag-empty">{t("tags.none")}</p>}
-              </div>}
-            </div>
-            <div className="project-scope" role="group" aria-label={t("projects.scope")}>
-              <button type="button" className={activity === "all" ? "active" : ""} onClick={() => changeActivity("all")} aria-pressed={activity === "all"}><Folders aria-hidden size={14} />{t("projects.allActivity")}</button>
-              <button type="button" className={activity === "active" ? "active" : ""} onClick={() => changeActivity("active")} aria-pressed={activity === "active"}>
-                <FolderOpen aria-hidden size={14} />{t("projects.active")}{showProjectCounts && activeCounts[ownership] > 0 && <sup>{activeCounts[ownership]}</sup>}
-              </button>
-              <button type="button" className={activity === "archived" ? "active" : ""} onClick={() => changeActivity("archived")} aria-pressed={activity === "archived"}>
-                <Archive aria-hidden size={14} />{t("projects.archived")}{showProjectCounts && archivedCounts[ownership] > 0 && <sup>{archivedCounts[ownership]}</sup>}
-              </button>
+            <div className="project-filter-row">
+              <div ref={tagFilterControl} className={`project-tag-filter${tagFilter ? " has-active-filter" : ""}`}>
+                <button
+                  ref={tagFilterToggle}
+                  type="button"
+                  className="project-tag-toggle"
+                  title={tagFilterDescription}
+                  aria-label={tagFilterDescription}
+                  aria-expanded={tagFiltersOpen}
+                  aria-controls="dashboard-tag-filters"
+                  onClick={() => setTagFiltersOpen((current) => !current)}
+                >
+                  <span className="project-tag-toggle-copy">
+                    <Tags className="project-tag-toggle-icon" aria-hidden size={14} />
+                    {activeTag && <TagDot color={activeTag.color} />}
+                    <span className="project-tag-toggle-label">{activeTag?.name ?? tagFilterLabel}</span>
+                  </span>
+                  <ChevronRight className="project-tag-toggle-chevron" aria-hidden size={13} />
+                </button>
+                {tagFilter && <button type="button" className="project-tag-clear" title={t("projects.allTags")} aria-label={t("projects.allTags")} onClick={() => selectTagFilter("")}><X size={13} aria-hidden="true" /></button>}
+                {tagFiltersOpen && <div id="dashboard-tag-filters" className="project-tag-filters" role="group" aria-label={tagFilterLabel}>
+                  <button type="button" className={!tagFilter ? "active" : ""} aria-pressed={!tagFilter} onClick={() => selectTagFilter("")}>{t("projects.allTags")}</button>
+                  {tags.length > 0
+                    ? tags.map((tag) => <button type="button" key={tag.id} className={tagFilter === tag.id ? "active" : ""} title={tag.name} aria-pressed={tagFilter === tag.id} onClick={() => selectTagFilter(tagFilter === tag.id ? "" : tag.id)}><TagDot color={tag.color} /><span>{tag.name}</span></button>)
+                    : <p className="project-tag-empty">{t("tags.none")}</p>}
+                </div>}
+              </div>
+              <div className="project-scope" role="group" aria-label={t("projects.scope")}>
+                <button type="button" className={activity === "all" ? "active" : ""} onClick={() => changeActivity("all")} aria-pressed={activity === "all"}><Folders aria-hidden size={14} />{t("projects.allActivity")}</button>
+                <button type="button" className={activity === "active" ? "active" : ""} onClick={() => changeActivity("active")} aria-pressed={activity === "active"}>
+                  <FolderOpen aria-hidden size={14} />{t("projects.active")}{showProjectCounts && activeCounts[ownership] > 0 && <sup>{activeCounts[ownership]}</sup>}
+                </button>
+                <button type="button" className={activity === "archived" ? "active" : ""} onClick={() => changeActivity("archived")} aria-pressed={activity === "archived"}>
+                  <Archive aria-hidden size={14} />{t("projects.archived")}{showProjectCounts && archivedCounts[ownership] > 0 && <sup>{archivedCounts[ownership]}</sup>}
+                </button>
+              </div>
             </div>
             <label className="project-sort"><ArrowDownUp size={14} /><span>{t("projects.sortBy")}</span><select value={sort} onChange={(event) => changeSort(event.target.value as "updated" | "created")}><option value="updated">{t("projects.sortModified")}</option><option value="created">{t("projects.sortCreated")}</option></select></label><div className="view-toggle" role="group"><button type="button" className={view === "grid" ? "active" : ""} aria-pressed={view === "grid"} aria-label={t("projects.grid")} onClick={() => changeView("grid")} title={t("projects.grid")}><LayoutGrid size={15} aria-hidden="true" /></button><button type="button" className={view === "list" ? "active" : ""} aria-pressed={view === "list"} aria-label={t("projects.list")} onClick={() => changeView("list")} title={t("projects.list")}><List size={15} aria-hidden="true" /></button></div></div>
       {!resultsCurrent && !error && <div className="sr-only" role="status">{t("common.loading")}</div>}
@@ -556,10 +569,9 @@ export function Dashboard({ site, user, initialData, onDataChange, onUser, onPro
         {view === "list" && displayedProjects.length > 0 && <div className="project-list-header" aria-hidden="true">
           <span className="project-list-header-avatar" />
           <span className="project-list-header-name">{t("projects.title")}</span>
-          <span>{t("projects.owner")}</span>
+          <span className="project-list-header-owner">{t("projects.owner")}</span>
           <span className="project-list-header-created">{t("projects.created")}</span>
           <span className="project-list-header-modified">{t("projects.modified")}</span>
-          <span className="project-list-header-mentions">{t("projects.mentionsColumn")}</span>
           <span className="project-list-header-actions">{t("projects.actions")}</span>
         </div>}
         {view === "list"

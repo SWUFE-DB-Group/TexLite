@@ -133,7 +133,8 @@ describe("project ownership tabs", () => {
     await click(".view-toggle button:last-child");
     expect(lastParams().has("previews")).toBe(false);
     expect(host.querySelector(".project-card-preview")).toBeNull();
-    expect(host.querySelector(".project-list-title-line .project-comments-badge")?.textContent).toBe("5 unresolved");
+    expect(host.querySelector(".project-list-title-line .project-list-unresolved-label")?.textContent).toBe("5 unresolved");
+    expect(host.querySelector(".project-list-header")?.children).toHaveLength(6);
     expect(host.querySelector(".project-list-modified time")?.textContent).toBe("16h 31m ago");
   });
 
@@ -193,6 +194,24 @@ describe("project ownership tabs", () => {
     await changeSearch("Not found");
     expect(host.querySelectorAll('.project-ownership-tabs sup')).toHaveLength(0);
     expect(host.querySelector('.project-empty-archived')).toBeNull();
+  });
+
+  it("identifies the selected tag on the filter button and clears it from the popover", async () => {
+    await render();
+    const trigger = host.querySelector<HTMLButtonElement>(".project-tag-toggle")!;
+    expect(trigger.getAttribute("aria-label")).toBe(i18n.t("projects.filterTags"));
+    await click(".project-tag-toggle");
+    await click(".project-tag-filters button:last-child");
+    expect(trigger.getAttribute("aria-label")).toContain(tag.name);
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(trigger);
+
+    await click(".project-tag-toggle");
+    expect(host.querySelector(".project-tag-filters button:last-child")?.getAttribute("aria-pressed")).toBe("true");
+    await click(".project-tag-filters button:first-child");
+    expect(lastParams().has("tag")).toBe(false);
+    expect(trigger.getAttribute("aria-label")).toBe(i18n.t("projects.filterTags"));
+    expect(document.activeElement).toBe(trigger);
   });
 
   it.each(["grid", "list"])("clears search and tag filters from the empty %s without leaving the current scope", async (view) => {

@@ -13,7 +13,7 @@ const user: User = { id: "owner", username: "author", displayName: "Author", rol
 const project: Project = { id: "paper", name: "A very long collaborative research project title that must leave room for unresolved comments",
   ownerId: "owner", ownerDisplayName: "Author", ownerUsername: "author", lastModifiedBy: null, mainFile: "main.tex", engine: "pdflatex", latexmkrc: null, icon: null,
   permission: "owner", chktexEnabled: false, createdAt: "2026-10-29", updatedAt: "2026-10-29",
-  unresolvedCommentCount: 123, commentCount: 130, tags: [{ id: "year", name: "2027", color: "yellow" }, { id: "topic", name: "Research", color: "blue" }] };
+  unreadMentionCount: 1, unresolvedCommentCount: 123, commentCount: 130, tags: [{ id: "year", name: "2027", color: "yellow" }, { id: "topic", name: "Research", color: "blue" }] };
 const noop = () => {};
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -25,32 +25,42 @@ afterEach(async () => { await act(async () => root.unmount()); host.remove(); sh
 describe("project list title layout", () => {
   it.each(["en", "zh"])("puts tags below the title while protecting the %s unresolved badge", async (language) => {
     await i18n.changeLanguage(language);
-    const open = vi.fn();
+    const open = vi.fn(), openMention = vi.fn();
     await act(async () => root.render(createElement("div", { className: "project-grid list-view" }, createElement(ProjectListRow, {
       project, currentUser: user, archiveBusy: false, menuOpen: false, t: i18n.t.bind(i18n),
       formatCreatedDate: () => "2026/10/29", formatUpdatedTime: () => "1 day ago", formatExactTime: () => "2026/10/29 12:00",
-      onOpenProject: open, onOpenMention: noop, onToggleMenu: noop, onCloseMenu: noop, onAssignTags: noop,
+      onOpenProject: open, onOpenMention: openMention, onToggleMenu: noop, onCloseMenu: noop, onAssignTags: noop,
       onRename: noop, onDuplicate: noop, onArchive: noop, onTransfer: noop, onDelete: noop, onChooseIcon: noop
     }))));
     const heading = host.querySelector<HTMLElement>(".project-list-title-line")!;
     const tags = host.querySelector<HTMLElement>(".project-list-tags")!;
     const name = heading.querySelector<HTMLElement>(".project-list-title")!;
     const badge = heading.querySelector<HTMLElement>(".project-comments-badge")!;
-    expect(heading.contains(tags)).toBe(false); expect(heading.nextElementSibling).toBe(tags);
+    const mention = heading.querySelector<HTMLElement>(".project-mentions-badge")!;
+    expect(mention.closest("button")?.nextElementSibling).toBe(badge.closest("button"));
+    expect(mention.closest("button button")).toBeNull();
+    expect(heading.contains(tags)).toBe(false); expect(heading.nextElementSibling).toBe(tags.parentElement);
     expect(heading.querySelector(".project-permission-badge")).toBeNull();
-    expect(badge.textContent).toBe(i18n.t("projects.unresolvedCount", { count: 123 }));
+    expect(badge.querySelector(".project-list-unresolved-label")?.textContent).toBe(i18n.t("projects.unresolvedCount", { count: 123 }));
     expect(name.getAttribute("title")).toBe(project.name);
     const owner = host.querySelector<HTMLElement>(".project-list-owner")!;
     expect(owner.textContent).toContain("Author");
     expect(owner.getAttribute("title")).toBe("@author");
+    expect(getComputedStyle(owner).justifyContent).toBe("center");
+    const created = host.querySelector<HTMLElement>(".project-list-created")!;
+    expect(getComputedStyle(created).alignItems).toBe("center");
+    expect(getComputedStyle(created).textAlign).toBe("left");
     expect(Number.parseFloat(getComputedStyle(name).minWidth)).toBe(0);
     expect(getComputedStyle(name).flexShrink).toBe("1");
-    expect(getComputedStyle(badge).flexShrink).toBe("0"); expect(getComputedStyle(badge).whiteSpace).toBe("nowrap");
-    expect(getComputedStyle(tags.parentElement!).flexDirection).toBe("column");
+    expect(getComputedStyle(badge.parentElement!).flexShrink).toBe("0"); expect(getComputedStyle(badge).whiteSpace).toBe("nowrap");
+    expect(getComputedStyle(badge).minHeight).toBe("22px");
+    expect(getComputedStyle(heading.parentElement!).flexDirection).toBe("column");
     expect(tags.querySelector(".tag-yellow")?.textContent).toBe("2027");
     expect(tags.querySelector('.tag-yellow > .tag-dot[aria-hidden="true"]')).not.toBeNull();
     expect(tags.querySelector(".tag-blue .tag-label")?.textContent).toBe("Research");
-    await act(async () => tags.click()); expect(open).toHaveBeenCalledOnce();
+    await act(async () => mention.click());
+    expect(openMention).toHaveBeenCalledOnce(); expect(open).not.toHaveBeenCalled();
+    await act(async () => { tags.click(); badge.click(); }); expect(open).toHaveBeenCalledTimes(2);
 
     await act(async () => root.render(createElement("div", { className: "project-grid list-view" }, createElement(ProjectListRow, {
       project: { ...project, permission: "edit" }, currentUser: user, archiveBusy: false, menuOpen: false, t: i18n.t.bind(i18n),

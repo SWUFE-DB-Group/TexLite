@@ -314,7 +314,6 @@
     "owner": "擁有者",
     "created": "建立時間",
     "modified": "最後修改",
-    "mentionsColumn": "訊息",
     "actions": "操作",
     "openProject": "開啟「{{project}}」",
     "projectActions": "「{{project}}」的操作",
