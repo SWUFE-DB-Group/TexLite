@@ -31,6 +31,11 @@ clean shutdown on a temporary loopback port and data directory. It uses local
 TeX version fixtures and checks that the server reports the configured engine
 list. This does not test real TeX compilation or PM2.
 
+The Windows process job also runs `npm test -- tests/windowsBackgroundCommands.test.ts`.
+This uses a temporary console executable built by Windows PowerShell to check
+that background Git, writing checks, TeXcount, font inspection and SyncTeX can
+run without attaching a console. It does not require TeX Live or a visible desktop.
+
 Windows CI checks that Harper and Poppler are available and runs Harper on a
 LaTeX file. A separate, non-blocking smoke test exports a draw.io PDF with the
 runner's Chromium-family browser and inspects its fonts with Poppler. A smoke

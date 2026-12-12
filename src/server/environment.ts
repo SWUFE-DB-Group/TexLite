@@ -237,7 +237,7 @@ function commandVersion(command: string, timeoutMs: number, args: string[]): Pro
     let child;
     try {
       child = spawn(command, args, {
-        env: { ...process.env, LC_ALL: "C" }, shell: false, detached: detachedProcessGroup(),
+        env: { ...process.env, LC_ALL: "C" }, shell: false, windowsHide: true, detached: detachedProcessGroup(),
         stdio: ["ignore", "pipe", "pipe"]
       });
     } catch (error) {

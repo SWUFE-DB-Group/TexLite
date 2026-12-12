@@ -82,10 +82,11 @@ jobs:
           cache: npm
       - run: npm ci --no-audit --no-fund
       - run: npm run typecheck
-      - name: Exercise Windows process trees, Agent lifecycle, and file paths
+      - name: Exercise Windows process trees, background commands, Agent lifecycle, and file paths
         run: >-
           npm test --
           tests/windowsProcessTree.test.ts
+          tests/windowsBackgroundCommands.test.ts
           tests/drawioOwnedBrowser.test.ts
           tests/agentExecutionIntegration.test.ts
           tests/agentExecutionRecovery.test.ts

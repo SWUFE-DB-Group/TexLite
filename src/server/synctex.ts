@@ -49,7 +49,7 @@ export function relocateSyncTeXInputs(
 async function runSynctex(args: string[], cwd: string): Promise<string> {
   try {
     const { stdout } = await runFile("synctex", args, {
-      cwd, timeout: 10_000, maxBuffer: 1024 * 1024, encoding: "utf8"
+      cwd, windowsHide: true, timeout: 10_000, maxBuffer: 1024 * 1024, encoding: "utf8"
     });
     return stdout;
   } catch (error) {

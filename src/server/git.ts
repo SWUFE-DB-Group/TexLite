@@ -706,7 +706,7 @@ export class ProjectGitService {
       // A push can leave SSH, credential helpers and remote helpers behind.
       // Fast local status/history commands avoid the Windows job setup cost.
       const child = args[0] === "push" ? spawnOwnedCommand(this.config.git, args, { cwd, env })
-        : spawn(this.config.git, args, { cwd, env, shell: false, detached: detachedProcessGroup(), stdio: ["ignore", "pipe", "pipe"] });
+        : spawn(this.config.git, args, { cwd, env, shell: false, windowsHide: true, detached: detachedProcessGroup(), stdio: ["ignore", "pipe", "pipe"] });
       const stdout: Buffer[] = [];
       const stderr: Buffer[] = [];
       let size = 0;

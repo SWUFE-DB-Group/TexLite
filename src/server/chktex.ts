@@ -337,7 +337,7 @@ export class ChktexService {
       let child: ChildProcess;
       try {
         child = spawn(this.command, args, {
-          env: { ...process.env, LC_ALL: "C" }, shell: false, detached: detachedProcessGroup(),
+          env: { ...process.env, LC_ALL: "C" }, shell: false, windowsHide: true, detached: detachedProcessGroup(),
           stdio: ["pipe", "pipe", "pipe"]
         });
       } catch (error) {

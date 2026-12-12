@@ -24,7 +24,7 @@ export function inspectPdfFonts(pdfPath: string, signal?: AbortSignal): Promise<
   if (signal?.aborted) return Promise.reject(new DOMException("Aborted", "AbortError"));
   return new Promise((resolve, reject) => {
     const child = spawn("pdffonts", [pdfPath], {
-      shell: false, detached: detachedProcessGroup(), stdio: ["ignore", "pipe", "pipe"],
+      shell: false, windowsHide: true, detached: detachedProcessGroup(), stdio: ["ignore", "pipe", "pipe"],
       env: { ...process.env, LC_ALL: "C", LANG: "C" }
     });
     const stdout: Buffer[] = [];

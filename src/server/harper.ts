@@ -438,7 +438,7 @@ export class HarperService {
     return new Promise((resolve, reject) => {
       let child: ChildProcess;
       try {
-        child = spawn(this.command, args, { stdio: ["ignore", "pipe", "pipe"] });
+        child = spawn(this.command, args, { windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
       } catch (error) {
         reject(error);
         return;

@@ -53,6 +53,8 @@ describe("TeXcount output", () => {
     });
     const service = new TexcountService();
     await expect(service.countSource(".", "selected source")).resolves.toMatchObject({ totalWords: 3 });
+    expect(spawn).toHaveBeenCalledTimes(3);
+    for (const [, , options] of vi.mocked(spawn).mock.calls) expect(options).toMatchObject({ windowsHide: true });
     expect(inputs).toHaveLength(2);
     for (const end of inputs) expect(end).toHaveBeenCalledExactlyOnceWith("selected source", "utf8");
     await service.dispose();

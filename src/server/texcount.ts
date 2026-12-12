@@ -168,6 +168,7 @@ export class TexcountService {
           cwd,
           env: { ...process.env, LC_ALL: "C" },
           shell: false,
+          windowsHide: true,
           detached: detachedProcessGroup(),
           stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"]
         });

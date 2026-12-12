@@ -43,10 +43,10 @@ describe("PDF font inspection", () => {
     }
   });
 
-  it("runs the fixed optional tool without a shell and does not leak stderr paths", async () => {
+  it("runs the fixed optional tool without a shell or console window and does not leak stderr paths", async () => {
     const result = inspectPdfFonts("/private/project/main.pdf");
     expect(spawn).toHaveBeenCalledWith("pdffonts", ["/private/project/main.pdf"], expect.objectContaining({
-      shell: false, env: expect.objectContaining({ LC_ALL: "C" })
+      shell: false, windowsHide: true, env: expect.objectContaining({ LC_ALL: "C" })
     }));
     child.stdout.write(header + row); child.stderr.write("Syntax Warning: /private/font path"); child.emit("close", 0);
     expect(await result).toEqual({ fonts: parsePdfFonts(header + row), hasWarnings: true });
