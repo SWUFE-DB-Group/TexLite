@@ -475,7 +475,7 @@ export class ProjectCollaboration {
       for (let index = edits.length - 1; index >= 0; index -= 1) {
         const edit = edits[index];
         if (edit.to > edit.from) text.delete(edit.from, edit.to - edit.from);
-        if (edit.replacement) text.insert(edit.from, edit.replacement);
+        if (edit.replacement) text.insert(edit.from, edit.replacement.replace(/\r\n?/g, "\n"));
       }
     });
   }

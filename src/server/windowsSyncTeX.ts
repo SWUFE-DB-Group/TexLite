@@ -1,29 +1,16 @@
 import fs from "node:fs";
 import path from "node:path";
-import { execFile } from "node:child_process";
+import { compilerPathDecoder, windowsHostEncodings } from "./compilerPaths.js";
 import { promisify } from "node:util";
 import { gunzip, gzip } from "node:zlib";
 
 const unpack = promisify(gunzip);
 const pack = promisify(gzip);
-const run = promisify(execFile);
 const win = path.win32;
 
 export interface SyncQuery {
   directory: string;
   inputs: Map<string, string>;
-}
-
-let hostEncodings: Promise<string[]> | undefined;
-
-async function systemEncodings(): Promise<string[]> {
-  if (process.platform !== "win32" || !process.env.SystemRoot) return [];
-  try {
-    const { stdout } = await run(path.join(process.env.SystemRoot, "System32", "reg.exe"),
-      ["query", "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Nls\\CodePage"],
-      { windowsHide: true, timeout: 2000, maxBuffer: 256 * 1024 });
-    return Array.from(stdout.matchAll(/^\s*(?:ACP|OEMCP)\s+REG_SZ\s+(\d+)/gmi), m => "windows-" + m[1]);
-  } catch { return []; }
 }
 
 // A successful decode alone is not evidence of the encoding. Require exactly
@@ -34,18 +21,10 @@ export function windowsQueryData(raw: Buffer, cacheSource: string, files: string
     const key = win.resolve(cacheSource, file).toLowerCase();
     known.set(key, known.has(key) ? null : file);
   }
-  const decoders = new Map<string, TextDecoder>();
-  for (const label of ["utf-8", ...extraEncodings, "gbk", "shift_jis", "euc-kr", "big5"]) {
-    try {
-      const decoder = new TextDecoder(label, { fatal: true, ignoreBOM: true });
-      decoders.set(decoder.encoding, decoder);
-    } catch { /* Not all Windows code pages are supported by ICU. */ }
-  }
+  const decode = compilerPathDecoder(extraEncodings);
   function match(bytes: Buffer) {
     const matches = new Set<string>();
-    for (const decoder of decoders.values()) {
-      let name: string;
-      try { name = decoder.decode(bytes); } catch { continue; }
+    for (const name of decode(bytes)) {
       if (/[\0\uFFFD?]/.test(name) || /^[a-z]:(?![\\/])/i.test(name)) continue;
       const file = known.get(win.resolve(cacheSource, name).toLowerCase());
       if (file === null) return;
@@ -84,7 +63,7 @@ export function windowsQueryData(raw: Buffer, cacheSource: string, files: string
 export async function prepareWindowsQuery(root: string, pdf: string, sync: string, cacheSource: string, files: string[]) {
   const directory = path.join(root, "sync");
   const raw = await unpack(await fs.promises.readFile(sync));
-  const { data, inputs } = windowsQueryData(raw, cacheSource, files, await (hostEncodings ??= systemEncodings()));
+  const { data, inputs } = windowsQueryData(raw, cacheSource, files, await windowsHostEncodings());
   await fs.promises.mkdir(directory, { mode: 0o700 });
   const target = path.join(directory, "document.pdf");
   try { await fs.promises.link(pdf, target); }

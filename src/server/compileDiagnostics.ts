@@ -18,6 +18,7 @@ export interface CompileDiagnostic {
   message: string;
   raw: string;
   file?: string;
+  windowsPath?: boolean;
   line?: number;
   column?: number;
 }
@@ -297,7 +298,8 @@ function dedupeDiagnostics(items: MutableDiagnostic[]): MutableDiagnostic[] {
 }
 
 function publicDiagnostics(items: MutableDiagnostic[]): CompileDiagnostic[] {
-  return items.map(({ key: _key, latexPass: _latexPass, ...item }) => item);
+  return items.map(({ key: _key, latexPass: _latexPass, ...item }) =>
+    process.platform === "win32" && item.file ? { ...item, windowsPath: true } : item);
 }
 
 function isLatexPhase(phase: CompileDiagnosticPhase): boolean {

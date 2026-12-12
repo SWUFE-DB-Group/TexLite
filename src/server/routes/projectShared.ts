@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { editorText } from "../sourceLines.js";
 import { createHash } from "node:crypto";
 import type { Config } from "../config.js";
 import type { DatabaseConnection, ProjectRow, UserRow } from "../db.js";
@@ -284,7 +285,7 @@ function commentsForScope(db: DatabaseConnection, config: Config, projectId: str
   for (const row of rows) {
     if (sourceByPath.has(row.file_path)) continue;
     const absolute = resolveSourcePath(config, projectId, row.file_path);
-    const source = fs.existsSync(absolute) ? fs.readFileSync(absolute, "utf8") : "";
+    const source = fs.existsSync(absolute) ? editorText(fs.readFileSync(absolute, "utf8")) : "";
     sourceByPath.set(row.file_path, source);
     hashByPath.set(row.file_path, createHash("sha256").update(source, "utf8").digest("hex"));
   }

@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { editorText } from "../sourceLines.js";
 import { createHash, randomUUID } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import { requireUser } from "../auth.js";
@@ -147,7 +148,7 @@ export function registerCommentRoutes(app: FastifyInstance, context: CommentRout
     return await projectMutations.runWrite(id, () => {
       const absolute = resolveSourcePath(config, id, filePath);
       if (!fs.existsSync(absolute)) return apiError(reply, 404, "COMMENT_FILE_NOT_FOUND");
-      const source = fs.readFileSync(absolute, "utf8");
+      const source = editorText(fs.readFileSync(absolute, "utf8"));
       if (!Number.isInteger(body.startOffset) || !Number.isInteger(body.endOffset)) {
         return apiError(reply, 400, "COMMENT_RANGE_INVALID");
       }

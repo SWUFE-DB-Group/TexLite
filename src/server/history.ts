@@ -662,7 +662,7 @@ export class ProjectHistoryService {
 
   private copyStoredObject(projectId: string, digest: string, filePath: string, target: string): void {
     try {
-      fs.copyFileSync(this.objectPath(projectId, digest), target);
+      fs.copyFileSync(this.objectPath(projectId, digest), target, fs.constants.COPYFILE_EXCL);
     } catch (error) {
       this.rethrowHistoryObjectError(error, filePath);
     }
@@ -671,6 +671,7 @@ export class ProjectHistoryService {
   private rethrowHistoryObjectError(error: unknown, filePath: string): never {
     const code = typeof error === "object" && error !== null && "code" in error && typeof error.code === "string"
       ? error.code : "";
+    if (code === "EEXIST") throw httpError(409, "HISTORY_TARGET_CONFLICT", { path: filePath });
     if (code === "ENOENT" || code === "ENOTDIR" || code === "EISDIR") {
       throw httpError(410, "HISTORY_OBJECT_MISSING", { path: filePath });
     }
@@ -912,6 +913,22 @@ export class ProjectHistoryService {
     let liveMoved = false;
     let replacementInstalled = false;
     let gitMoved = false;
+    const spellings = new Map<string, string>();
+    const stagedPath = (input: string) => {
+      const relative = safeRelativePath(input);
+      if (process.platform === "win32") {
+        let prefix = "";
+        for (const part of relative.split("/")) {
+          prefix = prefix ? prefix + "/" + part : part;
+          const key = prefix.toUpperCase();
+          if (spellings.has(key) && spellings.get(key) !== prefix) {
+            throw httpError(409, "HISTORY_TARGET_CONFLICT", { path: relative });
+          }
+          spellings.set(key, prefix);
+        }
+      }
+      return path.join(temporary, relative);
+    };
     try {
       if (manifest.tracking) {
         const entries = listProjectFiles(this.config, projectId);
@@ -920,7 +937,7 @@ export class ProjectHistoryService {
         const files = entries.filter((entry) => entry.type === "file").map((entry) => entry.path);
         for (const folder of entries) {
           if (folder.type !== "directory" || files.some((filePath) => filePath.startsWith(`${folder.path}/`))) continue;
-          fs.mkdirSync(path.join(temporary, safeRelativePath(folder.path)), { recursive: true, mode: 0o700 });
+          fs.mkdirSync(stagedPath(folder.path), { recursive: true, mode: 0o700 });
         }
         // Files outside this snapshot's scope survive a project restore. Stage
         // them before swapping trees so a copy/conflict failure is harmless.
@@ -928,13 +945,13 @@ export class ProjectHistoryService {
           if (file.type !== "file" || manifest.files[file.path]) continue;
           const source = resolveSourcePath(this.config, projectId, file.path);
           if (this.tracksFile(projectId, file.path, manifest.tracking)) continue;
-          const target = path.join(temporary, safeRelativePath(file.path));
+          const target = stagedPath(file.path);
           fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
           fs.copyFileSync(source, target);
         }
       }
       for (const [filePath, entry] of Object.entries(manifest.files)) {
-        const target = path.join(temporary, safeRelativePath(filePath));
+        const target = stagedPath(filePath);
         fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
         this.copyStoredObject(projectId, entry.digest, filePath, target);
         fs.chmodSync(target, 0o600);

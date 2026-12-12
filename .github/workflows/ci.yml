@@ -97,8 +97,10 @@ jobs:
           tests/projectPaths.test.ts
           tests/compileDiagnostics.test.ts
           tests/synctex.test.ts
+          tests/submissionInputs.test.ts
           tests/zip.test.ts
           tests/projectTemplateImport.test.ts
+      - run: npx vitest run --config vitest.config.ts tests/history.test.ts -t "protects untracked case aliases"
       - run: npm run build
       - name: Install and start the packed npm artifact
         run: npm run test:package-smoke

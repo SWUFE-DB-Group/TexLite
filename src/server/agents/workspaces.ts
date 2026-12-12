@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { editorText } from "../sourceLines.js";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { textReplacements, type TextReplacement } from "../../shared/textDiff.js";
@@ -302,6 +303,8 @@ export async function writeAgentProjectContext(context: AgentWorkspaceContext, t
 }
 
 function externalEdit(filePath: string, before: string, after: string, authorId: string): EditHistorySegmentInput {
+  before = editorText(before);
+  after = editorText(after);
   const createdAt = new Date().toISOString();
   let shift = 0;
   const spans = changes(before, after).map((edit) => {

@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { editorText } from "../sourceLines.js";
 import { createHash } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import { requireUser } from "../auth.js";
@@ -46,7 +47,7 @@ export function registerSuggestionRoutes(app: FastifyInstance, context: CommentR
       if (comment.author_id !== user.id) throw httpError(403, "COMMENT_EDIT_FORBIDDEN");
       const absolute = resolveSourcePath(config, id, comment.file_path);
       if (comment.resolved || comment.orphaned || !isCollaborativeTextFile(comment.file_path) || !fs.existsSync(absolute)) throw httpError(409, "SUGGESTION_SOURCE_CHANGED");
-      const source = fs.readFileSync(absolute, "utf8");
+      const source = editorText(fs.readFileSync(absolute, "utf8"));
       if (comment.orphaned || createHash("sha256").update(source, "utf8").digest("hex") !== body.sourceHash
         || source.slice(comment.start_offset, comment.end_offset) !== comment.selected_text) throw httpError(409, "SUGGESTION_SOURCE_CHANGED");
       db.transaction(() => attachSuggestion(db, id, commentId, user.id, comment.selected_text, body))();

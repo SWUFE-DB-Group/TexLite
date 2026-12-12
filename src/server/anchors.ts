@@ -1,4 +1,5 @@
 import { makeDiff } from "@sanity/diff-match-patch";
+import { editorText } from "./sourceLines.js";
 import type { DatabaseConnection } from "./db.js";
 import { cleanupTextDiff } from "../shared/textDiff.js";
 import { anchorSource, mapSourceAnchor, sourceAnchorAt, type AnchorChange } from "../shared/sourceCommentAnchors.js";
@@ -30,6 +31,8 @@ export function reanchorFileComments(
   newSource: string,
   editBatches?: readonly (readonly SourceCommentEdit[])[]
 ): void {
+  oldSource = editorText(oldSource);
+  newSource = editorText(newSource);
   if (oldSource === newSource) return;
   const comments = db.prepare(`SELECT id, selected_text, start_offset, end_offset, context_before, context_after, orphaned
     FROM comments WHERE project_id = ? AND file_path = ?`).all(projectId, filePath) as unknown as AnchorRow[];

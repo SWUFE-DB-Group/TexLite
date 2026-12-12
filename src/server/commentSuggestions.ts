@@ -1,4 +1,5 @@
 import * as Y from "yjs";
+import { diskText, editorText } from "./sourceLines.js";
 import type { DatabaseConnection } from "./db.js";
 import { createSourceAnchor, offsetToLine } from "./anchors.js";
 import { httpError } from "./http.js";
@@ -80,7 +81,7 @@ export function suggestionsForProject(db: DatabaseConnection, projectId: string,
 }
 
 /** Journal a CRDT update BEFORE applying it. Its item IDs make every replay idempotent. */
-export function prepareSuggestionApplication(db: DatabaseConnection, projectId: string, commentId: string, doc: Y.Doc, userId: string, maxBytes: number): Uint8Array {
+export function prepareSuggestionApplication(db: DatabaseConnection, projectId: string, commentId: string, doc: Y.Doc, userId: string, maxBytes: number, previous = ""): Uint8Array {
   const row = suggestionRow(db, projectId, commentId);
   if (!row) throw httpError(404, "COMMENT_NOT_FOUND");
   if (row.apply_update) return row.apply_update;
@@ -91,7 +92,8 @@ export function prepareSuggestionApplication(db: DatabaseConnection, projectId: 
     throw httpError(409, "SUGGESTION_SOURCE_CHANGED");
   }
   const source = text.toString();
-  if (Buffer.byteLength(source.slice(0, row.start_offset) + row.replacement_text + source.slice(row.end_offset), "utf8") > maxBytes) {
+  const replacement = editorText(row.replacement_text);
+  if (Buffer.byteLength(diskText(source.slice(0, row.start_offset) + replacement + source.slice(row.end_offset), previous), "utf8") > maxBytes) {
     throw httpError(413, "FILE_TOO_LARGE", { path: row.file_path, size: Math.floor(maxBytes / 1024 / 1024) });
   }
   const copy = new Y.Doc();
@@ -101,12 +103,12 @@ export function prepareSuggestionApplication(db: DatabaseConnection, projectId: 
     const target = copy.getText(name);
     copy.transact(() => {
       target.delete(row.start_offset, row.end_offset - row.start_offset);
-      target.insert(row.start_offset, row.replacement_text);
+      target.insert(row.start_offset, replacement);
     });
     const update = Y.encodeStateAsUpdate(copy, vector);
     const range = JSON.stringify([
       Y.relativePositionToJSON(Y.createRelativePositionFromTypeIndex(target, row.start_offset, 0)),
-      Y.relativePositionToJSON(Y.createRelativePositionFromTypeIndex(target, row.start_offset + row.replacement_text.length, -1))
+      Y.relativePositionToJSON(Y.createRelativePositionFromTypeIndex(target, row.start_offset + replacement.length, -1))
     ]);
     db.prepare("UPDATE comment_suggestions SET apply_update = ?, apply_range = ?, decided_by = ?, decided_at = ? WHERE comment_id = ?")
       .run(Buffer.from(update), range, userId, new Date().toISOString(), commentId);

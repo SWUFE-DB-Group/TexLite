@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { editorText } from "../sourceLines.js";
 import path from "node:path";
 import type { FastifyInstance } from "fastify";
 import { requireUser } from "../auth.js";
@@ -96,7 +97,7 @@ export function registerProjectHistoryRoutes(app: FastifyInstance, context: Proj
       const source = resolveSourcePath(config, id, filePath);
       if (!fs.existsSync(source) || !fs.statSync(source).isFile()) return apiError(reply, 404, "FILE_NOT_FOUND", { path: filePath });
       if (fs.statSync(source).size > maxCollaborativeFileBytes(config)) return apiError(reply, 413, "FILE_TOO_LARGE", { path: filePath });
-      const content = fs.readFileSync(source, "utf8");
+      const content = editorText(fs.readFileSync(source, "utf8"));
       if (hashText(content) !== query.sourceHash) return apiError(reply, 409, "SELECTION_HISTORY_SOURCE_CHANGED");
       if (start > end || end > content.length) return apiError(reply, 400, "REQUEST_INVALID");
       return editHistory.selectionHistory(id, filePath, content, start, end, requestedLimit ?? undefined, offset);
@@ -132,7 +133,7 @@ export function registerProjectHistoryRoutes(app: FastifyInstance, context: Proj
         try { source = resolveSourcePath(config, id, filePath); }
         catch { continue; }
         if (!fs.existsSync(source) || !fs.statSync(source).isFile() || fs.statSync(source).size > maxCollaborativeFileBytes(config)) continue;
-        const content = fs.readFileSync(source, "utf8");
+        const content = editorText(fs.readFileSync(source, "utf8"));
         const changes = editHistory.agentChanges(id, filePath, content, user.id);
         if (changes.length) {
           const normalized = normalizeAgentChangeLineEndings(changes, content);

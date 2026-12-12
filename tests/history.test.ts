@@ -510,6 +510,24 @@ describe("project history retention", () => {
     expect(fs.readFileSync(path.join(sourceRoot(fixture.config, fixture.projectId), "figure.pdf"), "utf8")).toBe("new PDF");
   });
 
+  it("protects untracked case aliases during snapshot restore", () => {
+    const fixture = createFixture();
+    const { history, projectId, config } = fixture;
+    writeSource(fixture, "Figure.png", "old");
+    history.setFileTracking(projectId, "Figure.png", true);
+    const version = history.record(projectId, "user-1", "initial")!;
+    fs.unlinkSync(path.join(sourceRoot(config, projectId), "Figure.png"));
+    writeSource(fixture, "figure.png", "new");
+    const restore = () => history.restore(projectId, version.id);
+    if (process.platform === "win32" || fs.existsSync(path.join(sourceRoot(config, projectId), "Figure.png"))) {
+      expect(restore).toThrow(expect.objectContaining({ code: "HISTORY_TARGET_CONFLICT" }));
+    } else {
+      restore();
+      expect(readSource(fixture, "Figure.png")).toBe("old");
+    }
+    expect(readSource(fixture, "figure.png")).toBe("new");
+  });
+
   it("starts a new autosave window after changing scope without rewriting an older snapshot", () => {
     vi.useFakeTimers();
     const fixture = createFixture();

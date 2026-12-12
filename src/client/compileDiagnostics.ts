@@ -7,6 +7,7 @@ export interface CompileDiagnostic {
   message: string;
   raw: string;
   file?: string;
+  windowsPath?: boolean;
   line?: number;
   column?: number;
 }

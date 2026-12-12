@@ -85,6 +85,19 @@ describe("uncompiled PDF preview", () => {
   });
 });
 
+it.each(["./CHAPTERS/part.tex", "missing/part.tex", "C:/build/�/part.tex"])("does not misdirect Windows diagnostics for %s", file => {
+  const html = render({
+    previewTab: "diagnostics", diagnosticTab: "errors",
+    files: [{ path: "part.tex", type: "file" }, { path: "chapters/part.tex", type: "file" }],
+    compileDiagnostics: { warnings: [], errors: [{
+      phase: "xelatex", severity: "error", file, windowsPath: true,
+      line: 12, message: "Undefined control sequence.", raw: ""
+    }] }
+  });
+  if (file.startsWith("./")) expect(html).toContain("chapters/part.tex:12");
+  else expect(html).toMatch(/disabled="" class="compile-diagnostic-row"/);
+});
+
 it("links a Windows diagnostic to the most specific project file despite differing case", () => {
   const html = render({
     previewTab: "diagnostics", diagnosticTab: "errors",

@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { diskText, editorText } from "./sourceLines.js";
 import { createHash } from "node:crypto";
 import { isTextContent, resourceFileKind } from "../shared/fileTypes.js";
 import { PROJECT_SEARCH_MAX_MATCHES, type ProjectReplaceTarget, type ProjectSearchOptions } from "../shared/projectSearch.js";
@@ -46,7 +47,7 @@ export function prepareProjectReplacement(config: Config, projectId: string, opt
     const pieces: string[] = []; let offset = 0;
     for (const edit of edits) { pieces.push(before.slice(offset, edit.from), edit.insert); offset = edit.to; }
     pieces.push(before.slice(offset));
-    const content = pieces.join("");
+    const content = diskText(editorText(pieces.join("")), before);
     if (Buffer.byteLength(content, "utf8") > maxCollaborativeFileBytes(config)) throw httpError(413, "FILE_TOO_LARGE");
     return { path: target.path, before, edits };
   }).filter((file) => file.edits.length > 0);

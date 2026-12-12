@@ -2,9 +2,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { safeRelativePath, texFileStem } from "./files.js";
 import { httpError } from "./http.js";
+import { compilerPathDecoder, windowsHostEncodings } from "./compilerPaths.js";
 
 const maxRecordBytes = 16 * 1024 * 1024;
-const manifestName = "submission-inputs.json";
+// Older Windows manifests could silently omit non-UTF-8 dependencies. Do
+// not serve them or let the unchanged-source shortcut skip regeneration.
+const manifestName = process.platform === "win32" ? "submission-inputs-v2.json" : "submission-inputs.json";
 const bblExt = /\.bbl$/i;
 const pathKey = (value: string) => process.platform === "win32" ? value.toLowerCase() : value;
 
@@ -18,7 +21,7 @@ function relativeTo(root: string, absolute: string): string | null {
   try { return safeRelativePath(name) === name ? name : null; } catch { return null; }
 }
 
-async function readRecord(file: string): Promise<string | null> {
+async function readRecord(file: string, encoding: BufferEncoding = "utf8"): Promise<string | null> {
   try {
     if (!(await fs.promises.lstat(file)).isFile()) return null;
     const handle = await fs.promises.open(file, "r");
@@ -27,7 +30,7 @@ async function readRecord(file: string): Promise<string | null> {
       if (size === 0 || size > maxRecordBytes) return null;
       const data = Buffer.allocUnsafe(size);
       const { bytesRead } = await handle.read({ buffer: data });
-      return bytesRead === size ? data.toString("utf8") : null;
+      return bytesRead === size ? data.toString(encoding) : null;
     } finally { await handle.close(); }
   } catch { return null; }
 }
@@ -37,34 +40,60 @@ async function readRecord(file: string): Promise<string | null> {
 export async function recordSubmissionInputs({ sourceDir, outputDir, runRoot, mainFile, sourcePaths, latexmkrc }: {
   sourceDir: string; outputDir: string; runRoot: string; mainFile: string;
   sourcePaths: readonly string[]; latexmkrc: string | null;
-}): Promise<void> {
+}, windows = process.platform === "win32"): Promise<void> {
   const stem = path.join(outputDir, texFileStem(mainFile));
-  const [fls, fdb] = await Promise.all([readRecord(`${stem}.fls`), readRecord(`${stem}.fdb_latexmk`)]);
-  const manifest = fls && fdb ? await collectSubmissionInputs(fls, fdb, sourceDir, outputDir, mainFile, sourcePaths, latexmkrc) : null;
+  // Parse ASCII delimiters without losing bytes. TeX and latexmk can use
+  // different encodings even within the same build.
+  const [fls, fdb] = await Promise.all([readRecord(`${stem}.fls`, "latin1"), readRecord(`${stem}.fdb_latexmk`, "latin1")]);
+  const manifest = fls && fdb ? await collectSubmissionInputs(fls, fdb, sourceDir, outputDir, mainFile, sourcePaths, latexmkrc, windows) : null;
   // A null marker distinguishes a compiler with no usable recorder files
   // from a run produced before submission packages were supported.
   await fs.promises.writeFile(path.join(runRoot, manifestName), JSON.stringify(manifest), { mode: 0o600 });
 }
 
 async function collectSubmissionInputs(fls: string, fdb: string, sourceDir: string, outputDir: string, mainFile: string,
-  sourcePaths: readonly string[], latexmkrc: string | null): Promise<SubmissionManifest | null> {
-  const recorderCwd = /^PWD (.+)\r?$/m.exec(fls)?.[1];
-  if (!recorderCwd || !path.isAbsolute(recorderCwd) || !/^# Fdb version [1-4]\r?\n/.test(fdb)) return null;
+  sourcePaths: readonly string[], latexmkrc: string | null, windows: boolean): Promise<SubmissionManifest | null> {
+  const pwd = /^PWD (.+)\r?$/m.exec(fls)?.[1];
+  if (!pwd || !/^# Fdb version [1-4]\r?\n/.test(fdb)) return null;
+  const decode = compilerPathDecoder(windows ? await windowsHostEncodings() : [], windows);
+  const names = (value: string) => decode(Buffer.from(value, "latin1"));
   const [realSource, realOutput] = await Promise.all([fs.promises.realpath(sourceDir), fs.promises.realpath(outputDir)]);
-  if (![sourceDir, realSource].some((root) => !path.relative(root, recorderCwd) || relativeTo(root, recorderCwd))) return null;
+  const directories = [...names(pwd)].filter(dir => {
+    if (!path.isAbsolute(dir)) return false;
+    if ([sourceDir, realSource].some(root => !path.relative(root, dir))) return true;
+    if (!relativeTo(sourceDir, dir) && !relativeTo(realSource, dir)) return false;
+    try { return fs.lstatSync(dir, { throwIfNoEntry: false })?.isDirectory(); }
+    catch { return false; }
+  });
+  if (directories.length !== 1) return null;
+  const recorderCwd = directories[0];
   const actualNames = new Map(sourcePaths.map((name) => [pathKey(name), name]));
   const inputs = new Set<string>();
   const generated = new Set<string>();
   const bblInputs = new Set<string>();
+  let unreliable = false;
   const recordedPath = (input: string) => {
-    if (!input || input.includes("\0")) return null;
-    const absolute = path.resolve(recorderCwd, input);
-    // A host (notably macOS /var) can report the real cwd even if TexLite
-    // passed an outdir with a symlinked ancestor. Normalize both spellings.
-    const source = relativeTo(sourceDir, absolute) ?? relativeTo(realSource, absolute);
-    if (source) return path.join(realSource, source);
-    const output = relativeTo(outputDir, absolute) ?? relativeTo(realOutput, absolute);
-    return output ? path.join(realOutput, output) : null;
+    const candidates = names(input);
+    const matches = new Set<string>();
+    let local = false;
+    for (const candidate of candidates) {
+      const absolute = path.resolve(recorderCwd, candidate);
+      const source = relativeTo(sourceDir, absolute) ?? relativeTo(realSource, absolute);
+      if (source) {
+        local = true;
+        const actual = actualNames.get(pathKey(source));
+        if (actual) matches.add(path.join(realSource, actual));
+      }
+      const output = relativeTo(outputDir, absolute) ?? relativeTo(realOutput, absolute);
+      if (output && bblExt.test(output)) {
+        const target = path.join(realOutput, output);
+        try {
+          if (fs.lstatSync(target, { throwIfNoEntry: false })?.isFile()) matches.add(target);
+        } catch { unreliable = true; }
+      }
+    }
+    if (matches.size > 1 || !candidates.size || (local && !matches.size && /[^\x00-\x7f]/.test(input))) unreliable = true;
+    return matches.values().next().value ?? null;
   };
   for (const line of fls.split(/\r?\n/)) {
     const record = /^(INPUT|OUTPUT) (.+)$/.exec(line);
@@ -82,7 +111,7 @@ async function collectSubmissionInputs(fls: string, fdb: string, sourceDir: stri
   // the TeX engine's INPUT lines. latexmk writes its active rules to the fdb.
   let section: "none" | "input" | "generated" = "none";
   for (const line of fdb.split(/\r?\n/)) {
-    const row = line.trim();
+    const row = line.replace(/^[ \t]+|[ \t]+$/g, "");
     if (row.startsWith('["')) { section = "input"; continue; }
     if (row === "(generated)" || row === "(rewritten before read)") { section = "generated"; continue; }
     const record = section === "input" ? /^"([^"]+)"\s+\S+\s+\d+\s+\S+(?:\s+"[^"]*")?$/.exec(row)
@@ -92,6 +121,7 @@ async function collectSubmissionInputs(fls: string, fdb: string, sourceDir: stri
     if (absolute) (section === "input" ? inputs : generated).add(section === "input" ? absolute : pathKey(absolute));
   }
 
+  if (unreliable) return null;
   const sources = new Set([mainFile]);
   if (latexmkrc && actualNames.has(pathKey(latexmkrc))) sources.add(actualNames.get(pathKey(latexmkrc))!);
   const bbl = new Map<string, SubmissionManifest["bbl"][number]>();
