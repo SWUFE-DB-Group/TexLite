@@ -1,6 +1,7 @@
 import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import type { SyncQuery } from "./windowsSyncTeX.js";
 
 const runFile = promisify(execFile);
 
@@ -67,14 +68,22 @@ export async function sourceToPdf(
   pdfPath: string,
   sourcePath: string,
   line: number,
-  column: number
+  column: number,
+  query?: SyncQuery
 ): Promise<PdfSyncLocation | null> {
-  const view = (input: string) => runSynctex(["view", "-i", `${line}:${column}:${input}`, "-o", pdfPath], sourceDirectory);
+  const view = (input: string) => runSynctex(["view", "-i", `${line}:${column}:${input}`, "-o",
+    query ? "document.pdf" : pdfPath], query?.directory ?? sourceDirectory);
   // TeX Live can record absolute names even for relative \input paths. The
   // SyncTeX CLI may not match a relative query against those records.
-  const absoluteInput = path.resolve(sourceDirectory, sourcePath);
-  let output = await view(absoluteInput);
-  if (absoluteInput !== sourcePath && numericField(output, "Page") === null) output = await view(sourcePath);
+  const candidates = query
+    ? [...query.inputs].filter(([, file]) => file === sourcePath).map(([alias]) => alias)
+    : [...new Set([path.resolve(sourceDirectory, sourcePath), sourcePath])];
+  if (!candidates.length) throw new SyncTeXError();
+  let output = "";
+  for (const input of candidates) {
+    output = await view(input);
+    if (numericField(output, "Page") !== null) break;
+  }
   const page = numericField(output, "Page");
   const x = numericField(output, "x");
   const y = numericField(output, "y");
@@ -97,12 +106,14 @@ export async function pdfToSource(
   pdfPath: string,
   page: number,
   x: number,
-  y: number
+  y: number,
+  query?: SyncQuery
 ): Promise<SourceSyncLocation> {
   const output = await runSynctex([
-    "edit", "-o", `${page}:${x}:${y}:${pdfPath}`
-  ], sourceDirectory);
-  const input = textField(output, "Input");
+    "edit", "-o", `${page}:${x}:${y}:${query ? "document.pdf" : pdfPath}`
+  ], query?.directory ?? sourceDirectory);
+  const recorded = textField(output, "Input");
+  const input = query && recorded ? query.inputs.get(recorded) : recorded;
   const line = numericField(output, "Line");
   const column = numericField(output, "Column");
   if (!input || !line) throw new SyncTeXError();

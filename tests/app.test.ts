@@ -972,6 +972,9 @@ It works.
       expect(edit.json()).toMatchObject({ path: "main.tex", line: location });
     }
     const firstOutput = path.join(outputRoot(config, project.id), ".texlite", "runs", first, "output");
+    fs.unlinkSync(path.join(firstOutput, "../source/main.tex"));
+    expect((await reverse(first)).json().code).toBe("SOURCE_FILE_NOT_FOUND");
+    expect((await reverse(second)).json().line).toBe(6);
     fs.unlinkSync(path.join(firstOutput, "main.synctex.gz"));
     for (const response of [await forward(first), await reverse(first)]) {
       expect(response.statusCode).toBe(409);

@@ -27,6 +27,7 @@ import {
 import type { CompileSnapshot } from "../compiler.js";
 import { parseCompileDiagnostics } from "../compileDiagnostics.js";
 import { pdfToSource, sourceToPdf } from "../synctex.js";
+import { hasWindowsQuery, readWindowsQuery } from "../windowsSyncTeX.js";
 import { inspectPdfFonts } from "../pdfFonts.js";
 import type { CollaborationService } from "../collaboration.js";
 import type { ProjectMutationCoordinator } from "../projectMutations.js";
@@ -99,8 +100,13 @@ class CompileSnapshotBusyError extends Error {
 export function registerCompileRoutes(app: FastifyInstance, context: CompileRouteContext): void {
   const { config, db, collaboration, projectMutations, compileCoordinator, metrics, pruneCompileRuns } = context;
   const syncRun = db.prepare(`SELECT 1 FROM compile_runs WHERE id = ? AND project_id = ? AND main_file = ? AND status = 'succeeded'`);
-  const syncArtifactsForRun = (projectId: string, mainFile: string, runId: string) =>
-    syncRun.get(runId, projectId, mainFile) ? syncArtifacts(config, projectId, mainFile, runId) : null;
+  const syncArtifactsForRun = (projectId: string, mainFile: string, runId: string) => {
+    if (!syncRun.get(runId, projectId, mainFile)) return null;
+    const artifacts = syncArtifacts(config, projectId, mainFile, runId);
+    if (!artifacts) return null;
+    const query = process.platform === "win32" ? readWindowsQuery(artifacts.source) : undefined;
+    return query === null ? null : { ...artifacts, query };
+  };
 
   app.get("/api/projects/:id/compile/latest", async (request, reply) => {
     const user = requireUser(request, reply, db);
@@ -386,7 +392,7 @@ export function registerCompileRoutes(app: FastifyInstance, context: CompileRout
       }
       const artifacts = syncArtifactsForRun(id, mainFile, runId);
       if (!artifacts) return apiError(reply, 409, "SYNCTEX_NOT_AVAILABLE");
-      return await sourceToPdf(artifacts.source, artifacts.pdf, sourcePath, line, column);
+      return await sourceToPdf(artifacts.source, artifacts.pdf, sourcePath, line, column, artifacts.query);
     }, { preflight: () => {
       if (!accessibleProject(db, id, user)) throw httpError(404, "PROJECT_NOT_FOUND");
     } });
@@ -412,13 +418,18 @@ export function registerCompileRoutes(app: FastifyInstance, context: CompileRout
     return await projectMutations.runConsistentRead(id, async () => {
       const artifacts = syncArtifactsForRun(id, mainFile, runId);
       if (!artifacts) return apiError(reply, 409, "SYNCTEX_NOT_AVAILABLE");
-      const location = await pdfToSource(artifacts.source, artifacts.pdf, page, x, y);
+      const location = await pdfToSource(artifacts.source, artifacts.pdf, page, x, y, artifacts.query);
       const sourceDirectory = path.resolve(artifacts.source);
       const relative = path.relative(sourceDirectory, path.resolve(location.input));
-      if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) {
+      if (!relative || relative === ".." || relative.startsWith(".." + path.sep) || path.isAbsolute(relative)) {
         return apiError(reply, 400, "SYNCTEX_EXTERNAL_PATH");
       }
-      return { path: safeRelativePath(relative.replaceAll(path.sep, "/")), line: location.line, column: location.column };
+      const file = safeRelativePath(relative.replaceAll(path.sep, "/"));
+      if (!fs.lstatSync(location.input, { throwIfNoEntry: false })?.isFile()
+        || !fs.lstatSync(resolveSourcePath(config, id, file), { throwIfNoEntry: false })?.isFile()) {
+        return apiError(reply, 404, "SOURCE_FILE_NOT_FOUND");
+      }
+      return { path: file, line: location.line, column: location.column };
     }, { preflight: () => {
       if (!accessibleProject(db, id, user)) throw httpError(404, "PROJECT_NOT_FOUND");
     } });
@@ -690,6 +701,7 @@ export function registerCompileRoutes(app: FastifyInstance, context: CompileRout
             WHERE project_id = ? AND main_file = ? AND id <> ? AND status IN ('queued', 'running') LIMIT 1`).get(id, mainFile, runId);
           if (!activeRun && published && publishedRun?.status === "succeeded"
             && latestRun?.id === publishedRun.id && snapshot.revision === published.revision
+            && (process.platform !== "win32" || !published.synctex || hasWindowsQuery(published.source))
             && hasCompileCache(config, id, mainFile) && hasSubmissionInputRecord(published.source)) {
             discardCompileSnapshot(snapshot);
             snapshot = null;

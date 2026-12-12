@@ -11,6 +11,7 @@ import { listProjectFilesAsync, outputRoot, resolveSourcePath, safeRelativePath,
 import { parseCompileDiagnostics, type CompileDiagnostics } from "./compileDiagnostics.js";
 import { afterProcessStop, spawnOwnedCommand, stopProcessTree } from "./processTree.js";
 import { relocateSyncTeXInputs } from "./synctex.js";
+import { prepareWindowsQuery } from "./windowsSyncTeX.js";
 import { recordSubmissionInputs } from "./submissionPackage.js";
 
 const MAX_COMPILE_LOG_SIZE = 2_000_000;
@@ -766,17 +767,27 @@ function pruneCompileSource(root: string, prefix: string, validFiles: Set<string
   }
 }
 
-function materializeCompileArtifacts(cache: PreparedCompileCache, snapshot: CompileSnapshot, basename: string): {
+async function materializeCompileArtifacts(cache: PreparedCompileCache, snapshot: CompileSnapshot, basename: string): Promise<{
   pdfPath: string;
   synctexPath: string | null;
-} {
+}> {
   fs.rmSync(snapshot.outputDir, { recursive: true, force: true });
   fs.mkdirSync(snapshot.outputDir, { recursive: true, mode: 0o700 });
   copyCompileArtifacts(cache.outputDir, snapshot.outputDir);
   const pdfPath = path.join(snapshot.outputDir, `${basename}.pdf`);
   const synctexPath = path.join(snapshot.outputDir, `${basename}.synctex.gz`);
-  if (fs.existsSync(synctexPath)) rewriteSynctexSource(synctexPath, cache.sourceDir, snapshot.sourceDir);
-  return { pdfPath, synctexPath: fs.existsSync(synctexPath) ? synctexPath : null };
+  if (!fs.existsSync(synctexPath)) return { pdfPath, synctexPath: null };
+  if (process.platform === "win32") {
+    try {
+      await prepareWindowsQuery(snapshot.root, pdfPath, synctexPath, cache.sourceDir, snapshot.files.map(file => file.path));
+    } catch {
+      // A failed optional index must not invalidate a successfully built PDF.
+      console.warn("Could not prepare the Windows SyncTeX query bundle.");
+    }
+  } else {
+    rewriteSynctexSource(synctexPath, cache.sourceDir, snapshot.sourceDir);
+  }
+  return { pdfPath, synctexPath };
 }
 
 function copyCompileArtifacts(source: string, destination: string): void {
@@ -918,7 +929,7 @@ export async function compileProject(
     cacheSyncMs, latexmkMs, artifactCopyMs: 0, totalMs: performance.now() - startedAt
   });
   const artifactStartedAt = performance.now();
-  const artifacts = materializeCompileArtifacts(cache, snapshot, basename);
+  const artifacts = await materializeCompileArtifacts(cache, snapshot, basename);
   await recordSubmissionInputs({ sourceDir: cache.sourceDir, outputDir: cache.outputDir, runRoot: snapshot.root,
     mainFile, sourcePaths: snapshot.files.map((file) => file.path), latexmkrc });
   const artifactCopyMs = performance.now() - artifactStartedAt;

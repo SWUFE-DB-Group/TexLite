@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { syncArtifacts } from "../src/server/compileArtifacts.js";
 import { captureCompileSnapshot, compileProject, publishCompileArtifacts } from "../src/server/compiler.js";
 import { pdfToSource, sourceToPdf } from "../src/server/synctex.js";
+import { readWindowsQuery } from "../src/server/windowsSyncTeX.js";
 import { createTestConfig } from "./helpers/testConfig.js";
 
 const engines = ["pdflatex", "xelatex", "lualatex"] as const;
@@ -63,10 +64,12 @@ describe.runIf(process.env.TEXLITE_TEST_NATIVE_TEXLIVE === "1")("native TeX Live
     expect(artifact?.pdf).toBeTruthy();
     expect(artifact?.synctex).toBeTruthy();
 
+    const query = process.platform === "win32" ? readWindowsQuery(artifact!.source) : undefined;
+    if (query === null) throw new Error("Missing Windows SyncTeX bundle");
     for (const [file, line, page] of [["main.tex", 3, 1], [chapter, 1, 2]] as const) {
-      const pdf = await sourceToPdf(artifact!.source, artifact!.pdf, file, line, 1);
+      const pdf = await sourceToPdf(artifact!.source, artifact!.pdf, file, line, 1, query);
       expect(pdf, file).toMatchObject({ page });
-      const restored = await pdfToSource(artifact!.source, artifact!.pdf, page, pdf!.x + 1, pdf!.y - 1);
+      const restored = await pdfToSource(artifact!.source, artifact!.pdf, page, pdf!.x + 1, pdf!.y - 1, query);
       expect(path.relative(second.sourceDir, restored.input).split(path.sep).join("/")).toBe(file);
       expect(restored.line).toBe(line);
     }

@@ -52,8 +52,15 @@ public static class ConsoleProbe {
         Console.WriteLine((Array.IndexOf(args, "-char") >= 0
           ? "__TEXLITE_TEXCOUNT_CHARS__|12" : "__TEXLITE_TEXCOUNT_WORDS__|3") + "|0|0|0|0|0|0");
         return 0;
-      case "view": Console.WriteLine("Page:1\\nx:20\\ny:30"); return 0;
-      case "edit": Console.WriteLine("Input:main.tex\\nLine:3\\nColumn:1"); return 0;
+      case "view":
+        if (File.Exists("document.pdf") && (args[2] != "3:1:tl-1.tex" || args[4] != "document.pdf")) return 9;
+        Console.WriteLine("Page:1\\nx:20\\ny:30"); return 0;
+      case "edit":
+        if (File.Exists("document.pdf")) {
+          if (args[2] != "1:20:30:document.pdf") return 9;
+          Console.WriteLine("Input:tl-1.tex\\nLine:3\\nColumn:1"); return 0;
+        }
+        Console.WriteLine("Input:main.tex\\nLine:3\\nColumn:1"); return 0;
     }
 
     if (args[0].EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)) {
@@ -123,6 +130,19 @@ describe.runIf(process.platform === "win32")("Windows background commands", () =
       await Promise.all([harper.dispose(), chktex.dispose()]);
     }
   }, 10_000);
+
+  it("uses only ASCII arguments from the run's Unicode query directory", async () => {
+    const directory = path.join(root!, "测试目录");
+    await fs.mkdir(directory);
+    await fs.writeFile(path.join(directory, "document.pdf"), "fixture");
+    const file = "章节/实验二报告.tex";
+    const pdf = path.join(root!, "实验二报告.pdf");
+    const query = { directory, inputs: new Map([["tl-1.tex", file]]) };
+    await expect(sourceToPdf(root!, pdf, file, 3, 1, query)).resolves.toMatchObject({ page: 1 });
+    await expect(pdfToSource(root!, pdf, 1, 20, 30, query)).resolves.toMatchObject({ input: path.join(root!, file), line: 3 });
+    query.inputs.clear();
+    await expect(pdfToSource(root!, pdf, 1, 20, 30, query)).rejects.toMatchObject({ code: "SYNCTEX_FAILED" });
+  });
 
   it("counts words, inspects PDF fonts, and runs SyncTeX without a console", async () => {
     const texcount = new TexcountService(probe);

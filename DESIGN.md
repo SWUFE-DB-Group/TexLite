@@ -1460,6 +1460,10 @@ Compilation follows this sequence:
    request can finish. Both directions of SyncTeX look up the immutable run
    associated with the PDF being navigated. If that run has been removed,
    the lookup reports missing SyncTeX data instead of using another run.
+   Windows preserves the original SyncTeX bytes and builds a private per-run
+   query copy with ASCII input aliases and a relative PDF name. Only paths
+   uniquely matched to snapshot files across candidate encodings are mapped.
+   Missing or ambiguous sources never fall back to a basename lookup.
 
 The previous successful PDF remains visible during a new compile. The latest
 published bundle is recovered after a restart independently of collaboration
