@@ -589,13 +589,13 @@ against the venue's requirements before submitting.
 
 ## Development and verification
 
-Run the API/server watcher and Vite in separate terminals. Development uses a
-dedicated `.texlite-dev/` directory in this repository and port `3001`, so it
-does not reuse or lock the normal user configuration, database, or port `3000`:
+Run the API/server watcher and Vite in separate terminals. The development
+launcher uses `.texlite-dev/` for its configuration and data and port `3009`
+for the backend, separate from the default deployed instance:
 
 ~~~bash
 npm run dev:init   # once: create the development config and administrator
-npm run dev        # API/server: http://127.0.0.1:3001
+npm run dev        # API/server: http://127.0.0.1:3009
 npm run dev:web   # Vite UI:    http://127.0.0.1:5173
 ~~~
 
@@ -604,19 +604,13 @@ and restart both terminals. Vite reads this development configuration, serves
 the matching prefix, and proxies the prefixed API and WebSocket endpoints:
 
 ~~~bash
-npm run dev       # API/server, for example http://127.0.0.1:3001/texlite/
+npm run dev       # API/server, for example http://127.0.0.1:3009/texlite/
 npm run dev:web   # Vite UI, for example http://127.0.0.1:5173/texlite/
 ~~~
 
-Vite proxies API requests to the server. Validate a production-style build
-with:
-
-~~~bash
-npm run typecheck
-npm test
-npm run build
-npm start
-~~~
+See [Testing TexLite locally](NPM_TESTING.md) for source checks, isolated
+browser testing, native TeX Live checks, and testing the installed npm artifact
+without using the deployed service's configuration or data.
 
 ## External agent terminals
 

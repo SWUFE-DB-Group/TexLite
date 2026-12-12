@@ -1,18 +1,145 @@
-# Testing the npm package locally
+# Testing TexLite locally
 
-Use the packed npm artifact for release testing. Installing the tarball into a
-temporary npm prefix is closer to a real global installation than running the
-source tree directly, and it does not modify the host's global npm packages.
+Run from source to test a change in the browser. Use `npm test` for automated
+checks and the packed npm artifact to verify a release. Installing the tarball
+into a temporary npm prefix is closer to a real global installation and leaves
+the host's global npm packages untouched.
+
+## Run from source
+
+From the repository root, use Node.js 24 or newer and install development
+dependencies. For manual compilation, put `latexmk` and every engine in
+`latex.allowedEngines` on `PATH`. The default allowlist contains `pdflatex`,
+`xelatex`, and `lualatex`. If initialization stops because an engine is
+missing, it still creates the configuration file. For example, to test with
+only XeLaTeX, add `"latex": { "defaultEngine": "xelatex", "allowedEngines": ["xelatex"] }`
+to that **test** file, then retry `init`. Install `synctex` as well if you
+want to test PDF/source navigation.
+
+~~~bash
+npm ci
+npm run dev:init  # once: create development configuration and an administrator
+~~~
+
+Then start the backend and frontend in **separate terminals**, both from the
+repository root:
+
+~~~bash
+npm run dev      # API and WebSocket server: port 3009
+~~~
+
+~~~bash
+npm run dev:web  # Vite browser UI: http://127.0.0.1:5173 by default
+~~~
+
+Open the URL printed by Vite and sign in with the development administrator.
+Vite forwards API and WebSocket traffic to `127.0.0.1:3009`. Use the Vite URL
+for source changes; an existing build served by the backend may be stale.
+Stop the two processes with Ctrl+C when finished.
+
+These commands all use `scripts/run-dev.mjs`, which deliberately sets:
+
+| Setting | Development value |
+| --- | --- |
+| `TEXLITE_CONFIG` | `.texlite-dev/texlite.config.json` |
+| `TEXLITE_DATA_DIR` | `.texlite-dev/data/` (SQLite database and projects) |
+| `TEXLITE_PORT` | `3009` |
+| `TEXLITE_DEV_SERVER_PORT` | `3009` (Vite's proxy target, not its own port) |
+
+The paths are relative to the repository root. The launcher overrides these
+four inherited settings so the development server cannot accidentally use the
+regular TexLite configuration or data directory. `.texlite-dev/` is ignored by
+Git but **persists across restarts**. Do not delete it to work around a port or
+data-directory lock; it may contain test projects you want to keep. If a port
+is already in use, check which instance owns it. For a second independent
+server, use the custom setup below instead of overriding `npm run dev`.
+
+For a quick browser check, create a disposable project, edit and save
+`main.tex`, then reload to verify persistence. Compile it, check the output
+and PDF preview, and try PDF/source navigation in both directions. To test
+deployment under a URL prefix, set `server.basePath` in
+`.texlite-dev/texlite.config.json`, restart both processes, and open that
+prefix on Vite (for example, <http://127.0.0.1:5173/texlite/>).
+
+## Run a second, isolated source instance
+
+Use this when you need a clean database or a different port while leaving an
+existing development or deployed service alone. Invoke the source CLI directly:
+`npm run dev` would override your test paths and port. Build the browser UI into
+the temporary directory as well; this avoids overwriting a live `dist/client`.
+Use a dedicated test terminal so these settings do not carry over to normal
+deployment commands. From the repository root, after `npm ci`, in a POSIX shell:
+
+~~~bash
+SOURCE_TEST_ROOT="$(mktemp -d /tmp/texlite-source-test.XXXXXX)"
+export TEXLITE_CONFIG="$SOURCE_TEST_ROOT/texlite.config.json"
+export TEXLITE_DATA_DIR="$SOURCE_TEST_ROOT/data"
+export TEXLITE_CLIENT_DIR="$SOURCE_TEST_ROOT/client"
+export TEXLITE_HOST=127.0.0.1
+export TEXLITE_PORT=3301  # choose another unused port if needed
+export TEXLITE_BASE_PATH=/
+~~~
+
+On Windows, use a dedicated PowerShell session and set the same variables:
+
+~~~powershell
+$sourceTestRoot = node -p "require('node:fs').mkdtempSync(require('node:path').join(require('node:os').tmpdir(), 'texlite-source-test-'))"
+$env:TEXLITE_CONFIG = Join-Path $sourceTestRoot 'texlite.config.json'
+$env:TEXLITE_DATA_DIR = Join-Path $sourceTestRoot 'data'
+$env:TEXLITE_CLIENT_DIR = Join-Path $sourceTestRoot 'client'
+$env:TEXLITE_HOST = '127.0.0.1'
+$env:TEXLITE_PORT = '3301'
+$env:TEXLITE_BASE_PATH = '/'
+~~~
+
+Generate the assets and build the UI into the temporary directory (on
+PowerShell, use `"$env:TEXLITE_CLIENT_DIR"` for the `--outDir` argument):
+
+~~~bash
+npm run generate:lucide-icons
+npm run generate:bibtex-parser
+npm run generate:latex-parser
+npm exec -- vite build --outDir "$TEXLITE_CLIENT_DIR"
+~~~
+
+Initialize the new data directory and check the paths and port before
+starting `serve`:
+
+~~~bash
+npm exec -- tsx src/server/cli.ts init
+npm exec -- tsx src/server/cli.ts config
+npm exec -- tsx src/server/cli.ts serve
+~~~
+
+Open <http://127.0.0.1:3301> (adjust if you chose another port); this build
+does not need Vite running. Stop it with Ctrl+C, then remove only the
+temporary instance directory when no longer needed. Two TexLite processes
+must not share a data directory, even if their ports are different.
+
+## Run automated checks from source
+
+~~~bash
+npm test -- tests/synctex.test.ts   # example: one focused test file
+npm run typecheck
+npm test                          # full standard suite
+git diff --check
+~~~
+
+`npm test` regenerates icon and parser assets before running Vitest. Standard
+tests do not use `.texlite-dev/`; API tests such as `tests/app.test.ts` use
+Fastify's in-process `app.inject()` and temporary project data, not port 3009.
+The opt-in test below is the one to run for real TeX Live compilation and
+SyncTeX coverage on the host.
 
 ## Build and inspect the package
 
-Run the project checks first:
+After the source checks, build and inspect the package from the repository
+root. The build writes to `dist/`; do not rebuild in place if a running
+instance is serving that directory. Use a separate checkout in that case.
 
 ~~~bash
-npm run typecheck
-npm test
 npm run build
-npm pack --dry-run
+npm pack --dry-run --ignore-scripts
 ~~~
 
 The dry run lists the files that would be published. Check that it contains the
@@ -83,12 +210,14 @@ npm pack --pack-destination "$TEST_ROOT"
 npm_config_cache="$TEST_ROOT/npm-cache" \
 npm install --omit=dev --prefix "$TEST_ROOT/prefix" --global "$TEST_ROOT/$PACKAGE_FILE"
 
+cd "$TEST_ROOT"
 "$TEST_ROOT/prefix/bin/texlite" --version
 "$TEST_ROOT/prefix/bin/texlite" --help
 ~~~
 
 The version in `PACKAGE_FILE` is read from `package.json`, so the commands also
-work after a version bump.
+work after a version bump. These manual tarball examples use a POSIX shell;
+Windows users can run `npm run test:package-smoke` for an automated package check.
 
 Frontend libraries are development dependencies. The tarball already contains
 the built application, PDF worker, formatter WASM, fonts, and generated Lucide
@@ -102,13 +231,18 @@ dependencies included.
 
 ## Test configuration, data paths, and environment checks
 
-Use temporary XDG directories and a non-interactive administrator account:
+In the same dedicated test shell, set explicit paths and choose an unused
+loopback port. Run the installed commands from outside the source checkout:
 
 ~~~bash
+export TEXLITE_CONFIG="$TEST_ROOT/config/texlite.config.json"
+export TEXLITE_DATA_DIR="$TEST_ROOT/data"
+export TEXLITE_HOST=127.0.0.1
+export TEXLITE_PORT=3300
+export TEXLITE_BASE_PATH=/
+
 "$TEST_ROOT/prefix/bin/texlite" requirements
 
-XDG_CONFIG_HOME="$TEST_ROOT/config" \
-XDG_DATA_HOME="$TEST_ROOT/data" \
 TEXLITE_SITE_NAME='TexLite Package Test' \
 TEXLITE_ADMIN_EMAIL='' \
 TEXLITE_INIT_USERNAME=admin \
@@ -116,16 +250,12 @@ TEXLITE_INIT_DISPLAY_NAME=Administrator \
 TEXLITE_INIT_PASSWORD='use-a-password-of-at-least-8-characters' \
 "$TEST_ROOT/prefix/bin/texlite" init
 
-XDG_CONFIG_HOME="$TEST_ROOT/config" \
-XDG_DATA_HOME="$TEST_ROOT/data" \
 "$TEST_ROOT/prefix/bin/texlite" config
-
-XDG_CONFIG_HOME="$TEST_ROOT/config" \
-XDG_DATA_HOME="$TEST_ROOT/data" \
 "$TEST_ROOT/prefix/bin/texlite" doctor
 ~~~
 
-The `config` output should show the temporary configuration and data paths.
+The `config` output should show the temporary configuration and data paths,
+and port `3300` (or the unused test port you selected).
 The generated JSON is intentionally minimal: unspecified settings are omitted
 and resolved at runtime. The explicit test site name is saved; default history,
 compiler, PDF and other settings should not be copied into the file.
@@ -139,8 +269,6 @@ failure to start TexLite.
 To verify the configurable data directory explicitly:
 
 ~~~bash
-XDG_CONFIG_HOME="$TEST_ROOT/config" \
-XDG_DATA_HOME="$TEST_ROOT/data" \
 TEXLITE_DATA_DIR="$TEST_ROOT/custom-data" \
 "$TEST_ROOT/prefix/bin/texlite" config
 ~~~
@@ -150,12 +278,10 @@ TEXLITE_DATA_DIR="$TEST_ROOT/custom-data" \
 Run the installed package in the foreground:
 
 ~~~bash
-XDG_CONFIG_HOME="$TEST_ROOT/config" \
-XDG_DATA_HOME="$TEST_ROOT/data" \
 "$TEST_ROOT/prefix/bin/texlite" serve
 ~~~
 
-Open <http://127.0.0.1:3000> in a browser and exercise login, project
+Open <http://127.0.0.1:3300> (or your selected port) and exercise login, project
 creation, editing, compilation, file upload, comments, and PDF preview. Press
 Ctrl+C to stop the server.
 
@@ -184,36 +310,23 @@ browser assets even though xterm packages are development dependencies.
 
 ## Test the PM2 lifecycle in isolation
 
-Use both a private `PM2_HOME` and a test-only port. Every lifecycle command must
-receive the same environment so it addresses the same configuration and PM2
-daemon without touching the host user's real processes:
+Stop the foreground server before running these commands. Keep the test
+configuration, data directory and port exported as above and use a private
+`PM2_HOME`. Every lifecycle command must receive the same environment so it
+addresses the same test instance and PM2 daemon:
 
 ~~~bash
-PM2_HOME="$TEST_ROOT/pm2" \
-XDG_CONFIG_HOME="$TEST_ROOT/config" \
-XDG_DATA_HOME="$TEST_ROOT/data" \
-TEXLITE_PORT=3300 \
-"$TEST_ROOT/prefix/bin/texlite" start
-
-PM2_HOME="$TEST_ROOT/pm2" \
-XDG_CONFIG_HOME="$TEST_ROOT/config" \
-XDG_DATA_HOME="$TEST_ROOT/data" \
-TEXLITE_PORT=3300 \
-"$TEST_ROOT/prefix/bin/texlite" status
-
-PM2_HOME="$TEST_ROOT/pm2" \
-XDG_CONFIG_HOME="$TEST_ROOT/config" \
-XDG_DATA_HOME="$TEST_ROOT/data" \
-TEXLITE_PORT=3300 \
-"$TEST_ROOT/prefix/bin/texlite" stop
+(
+  export PM2_HOME="$TEST_ROOT/pm2"
+  "$TEST_ROOT/prefix/bin/texlite" start
+  "$TEST_ROOT/prefix/bin/texlite" status
+  "$TEST_ROOT/prefix/bin/texlite" stop
+)
 ~~~
 
-The custom XDG configuration receives a path-derived PM2 name such as
+The custom configuration receives a path-derived PM2 name such as
 `texlite-a1b2c3d4`; the private `PM2_HOME` additionally prevents the test daemon
 and logs from mixing with the normal installation.
 
-Remove the temporary test installation when finished:
-
-~~~bash
-rm -rf "$TEST_ROOT"
-~~~
+When finished, leave the temporary directory, close the test shell so its
+environment does not carry over, and remove the confirmed test directory.
