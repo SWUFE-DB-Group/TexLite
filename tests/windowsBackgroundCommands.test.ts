@@ -16,8 +16,8 @@ import { createTestConfig } from "./helpers/testConfig.js";
 const run = promisify(execFile);
 
 // This console-subsystem executable acts as each tool without requiring TeX
-// Live or a visible desktop. The control invocation below must detect an
-// attached console when hiding is disabled.
+// Live or a visible desktop. A hidden process can still have a console, so
+// inspect libuv's window startup request rather than the console code page.
 const compileProbe = `
 $ErrorActionPreference = 'Stop'
 Add-Type -Language CSharp -OutputType ConsoleApplication -OutputAssembly $env:TEXLITE_TEST_CONSOLE_EXE -TypeDefinition @'
@@ -26,12 +26,27 @@ using System.IO;
 using System.Runtime.InteropServices;
 
 public static class ConsoleProbe {
-  [DllImport("kernel32.dll")]
-  private static extern uint GetConsoleCP();
+  private const uint STARTF_USESHOWWINDOW = 1;
+  private const ushort SW_HIDE = 0;
+
+  [StructLayout(LayoutKind.Sequential)]
+  private struct StartupInfo {
+    public uint cb;
+    public IntPtr lpReserved, lpDesktop, lpTitle;
+    public uint dwX, dwY, dwXSize, dwYSize, dwXCountChars, dwYCountChars;
+    public uint dwFillAttribute, dwFlags;
+    public ushort wShowWindow, cbReserved2;
+    public IntPtr lpReserved2, hStdInput, hStdOutput, hStdError;
+  }
+
+  [DllImport("kernel32.dll", ExactSpelling = true)]
+  private static extern void GetStartupInfoW(out StartupInfo info);
 
   public static int Main(string[] args) {
-    if (GetConsoleCP() != 0) {
-      Console.Error.WriteLine("This process has an attached console.");
+    StartupInfo info;
+    GetStartupInfoW(out info);
+    if ((info.dwFlags & STARTF_USESHOWWINDOW) == 0 || info.wShowWindow != SW_HIDE) {
+      Console.Error.WriteLine("Missing hidden-window request: dwFlags={0}, wShowWindow={1}", info.dwFlags, info.wShowWindow);
       return 19;
     }
 
@@ -97,14 +112,14 @@ describe.runIf(process.platform === "win32")("Windows background commands", () =
     if (root) await fs.rm(root, { recursive: true, force: true, maxRetries: 3 });
   });
 
-  it("detects a console without windowsHide and succeeds with it", async () => {
+  it("detects the hidden-window request only with windowsHide enabled", async () => {
     await expect(run(probe, ["--version"], { windowsHide: false, timeout: 5_000 }))
-      .rejects.toMatchObject({ code: 19, stderr: expect.stringContaining("attached console") });
+      .rejects.toMatchObject({ code: 19, stderr: expect.stringContaining("Missing hidden-window request") });
     await expect(run(probe, ["--version"], { windowsHide: true, timeout: 5_000 }))
       .resolves.toMatchObject({ stdout: expect.stringContaining("console probe 1.0.0") });
   });
 
-  it("probes Git and runs local backup commands without a console", async () => {
+  it("requests hidden windows for Git probes and local backup commands", async () => {
     const config = createTestConfig(root!, { git: probe });
     const project: ProjectRow = {
       id: "paper", owner_id: "author", last_modified_by: null, name: "Paper", main_file: "main.tex", latexmkrc: null,
@@ -120,7 +135,7 @@ describe.runIf(process.platform === "win32")("Windows background commands", () =
     }
   }, 10_000);
 
-  it("runs writing checks and returns their results without a console", async () => {
+  it("requests hidden windows for writing checks and returns their results", async () => {
     const harper = new HarperService(probe);
     const chktex = new ChktexService(probe);
     try {
@@ -144,7 +159,7 @@ describe.runIf(process.platform === "win32")("Windows background commands", () =
     await expect(pdfToSource(root!, pdf, 1, 20, 30, query)).rejects.toMatchObject({ code: "SYNCTEX_FAILED" });
   });
 
-  it("counts words, inspects PDF fonts, and runs SyncTeX without a console", async () => {
+  it("requests hidden windows for word counts, PDF font inspection, and SyncTeX", async () => {
     const texcount = new TexcountService(probe);
     const pdf = path.join(root!, "main.pdf");
     try {
