@@ -404,6 +404,15 @@ these fixed paths. Already-running `texlite start` is a no-op. Old numbered
 logs in `~/.pm2/logs` and PM2's own daemon log are not deleted or rotated by
 TexLite; other PM2 applications are unaffected.
 
+`texlite status` reports the running server version from its health check.
+If an older server does not report a version, it shows `unknown` and lists the
+installed CLI version separately.
+
+Before rolling back, let connected users finish and save, then stop the managed
+instance cleanly and back up its data directory. Older releases cannot recover
+unsaved drafts from the newer on-disk collaboration state format; they reopen
+the saved project files instead.
+
 For a source checkout, `ecosystem.config.cjs` and the `npm run pm2:*` scripts
 remain available. Run exactly one forked instance: cluster mode and multiple
 TexLite processes sharing one data directory are unsupported because

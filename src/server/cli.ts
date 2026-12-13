@@ -534,6 +534,7 @@ export function formatProcessStatus(status: ProcessStatus, colors = false): stri
     `     Health: ${health} (PM2: ${status.pm2Status})`,
     `   Main PID: ${status.pid ?? "n/a"}`,
     `    Version: ${status.version}`,
+    ...(status.cliVersion !== status.version ? [`CLI version: ${status.cliVersion}`] : []),
     `   Restarts: ${status.restarts}`,
     `     Listen: ${status.address}`,
     `     Config: ${status.configPath}`,

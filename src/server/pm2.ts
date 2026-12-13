@@ -6,7 +6,8 @@ import type { ProcessDescription, StartOptions } from "pm2";
 import type { Config } from "./config.js";
 import { basePathHref, withBasePath } from "../shared/basePath.js";
 import { managedLogPaths } from "./logRotation.js";
-import { defaultConfigPath, packageRootDirectory, packageServerEntry } from "./runtimePaths.js";
+import { defaultConfigPath, packageRootDirectory, packageServerEntry, readPackageVersion } from "./runtimePaths.js";
+import { valid } from "semver";
 
 export interface ManagedProcess {
   name: string;
@@ -25,6 +26,7 @@ export interface ProcessStatus {
   uptimeSeconds: number | null;
   restarts: number;
   version: string;
+  cliVersion: string;
   address: string;
   dataDir: string;
   cwd: string;
@@ -36,6 +38,7 @@ interface HealthProbe {
   ok: boolean;
   pid: number | null;
   error: string | null;
+  version?: string;
 }
 
 type Pm2Api = typeof import("pm2");
@@ -223,7 +226,7 @@ export async function processStatus(config: Config): Promise<ProcessStatus> {
   const description = managed.description;
   const env = description ? description.pm2_env : undefined;
   const pm2Status = env?.status ?? "missing";
-  const probe = pm2Status === "online" ? await probeService(config) : { ok: false, pid: null, error: null };
+  const probe: HealthProbe = pm2Status === "online" ? await probeService(config) : { ok: false, pid: null, error: null };
   const healthy = Boolean(description?.pid && probe.ok && probe.pid === description.pid);
   const active = pm2Status === "online" || pm2Status === "launching";
   const startedAt = active && typeof env?.pm_uptime === "number" ? env.pm_uptime : null;
@@ -237,7 +240,8 @@ export async function processStatus(config: Config): Promise<ProcessStatus> {
     startedAt: startedAt === null ? null : new Date(startedAt).toISOString(),
     uptimeSeconds: startedAt === null ? null : Math.max(0, Math.floor((Date.now() - startedAt) / 1000)),
     restarts: env?.restart_time ?? 0,
-    version: packageVersion(),
+    version: healthy ? probe.version ?? "unknown" : "unknown",
+    cliVersion: readPackageVersion(),
     address: `http://${config.host}:${config.port}${basePathHref(config.basePath)}`,
     dataDir: config.dataDir,
     cwd: env?.pm_cwd ?? packageRootDirectory(),
@@ -316,10 +320,11 @@ function probeService(config: Config, timeoutMs = 1_500): Promise<HealthProbe> {
           return;
         }
         try {
-          const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { ok?: unknown; pid?: unknown };
+          const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { ok?: unknown; pid?: unknown; version?: unknown };
           finish({
             ok: body.ok === true && Number.isInteger(body.pid),
             pid: Number.isInteger(body.pid) ? body.pid as number : null,
+            version: typeof body.version === "string" ? valid(body.version) ?? undefined : undefined,
             error: body.ok === true && Number.isInteger(body.pid) ? null : "health endpoint returned an invalid response"
           });
         } catch {
@@ -357,18 +362,6 @@ export async function streamLogs(config: Config): Promise<void> {
     process.once("SIGINT", finish);
     process.once("SIGTERM", finish);
   });
-}
-
-function packageVersion(): string {
-  try {
-    const packageJson = requirePackageJson();
-    return typeof packageJson.version === "string" ? packageJson.version : "unknown";
-  } catch { return "unknown"; }
-}
-
-function requirePackageJson(): { version?: unknown } {
-  const packagePath = path.join(packageRootDirectory(), "package.json");
-  return JSON.parse(fs.readFileSync(packagePath, "utf8")) as { version?: unknown };
 }
 
 function assertNameAvailable(processes: ProcessDescription[], name: string, configPath: string): void {

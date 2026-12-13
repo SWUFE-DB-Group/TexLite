@@ -105,6 +105,8 @@ export interface ResolveSourcePathOptions {
   allowFinalSymlink?: boolean;
   /** Only a case-only move may probe its destination using different casing. */
   allowFinalCaseAlias?: boolean;
+  /** A restore must not overwrite an existing entry under another spelling. */
+  requireExactRestorePath?: boolean;
 }
 
 function isGitEntry(name: string): boolean {
@@ -138,6 +140,9 @@ function assertSourcePathComponents(
     if (stat.isSymbolicLink() && !(options.allowFinalSymlink && isFinal && relativePath.length > 0)) {
       const displayed = relativePath || segments.slice(0, index + 1).join("/");
       throw symbolicLinkError(displayed);
+    }
+    if (options.requireExactRestorePath && index > 0 && !fs.readdirSync(path.dirname(current)).includes(segments[index])) {
+      throw httpError(409, "HISTORY_TARGET_CONFLICT", { path: relativePath });
     }
     if (process.platform === "win32" && index > 0 && !stat.isSymbolicLink()) {
       const actualName = path.basename(fs.realpathSync.native(current));

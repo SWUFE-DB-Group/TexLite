@@ -90,6 +90,20 @@ describe("selection edit history", () => {
     expect(fixture.history.agentChanges(fixture.projectId, "other.tex", "q", "alice")).toHaveLength(1);
   });
 
+  it("carries verified legacy CRLF changes through later LF-coordinate edits", () => {
+    const { history, projectId } = createFixture();
+    history.record(projectId, [
+      { ...replaceSegment("main.tex", "alice", "2026-01-01T10:00:00.000Z", "lead\r\nold", "lead\r\nnew", "edit"), hasAgent: true },
+      replaceSegment("main.tex", "bob", "2026-01-01T10:10:00.000Z", "lead\nnew", "xlead\nnew", "edit")
+    ]);
+    const current = "xlead\nnew";
+    expect(history.agentChanges(projectId, "main.tex", current, "alice", "xlead\r\nnew"))
+      .toMatchObject([{ from: 6, to: 9, before: "old", after: "new" }]);
+    expect(history.selectionHistory(projectId, "main.tex", current, 6, 9, undefined, 0, "xlead\r\nnew"))
+      .toMatchObject({ chainComplete: true, baseline: { content: "old" } });
+    expect(history.agentChanges(projectId, "main.tex", "ylead\nnew", "alice", "ylead\r\nnew")).toEqual([]);
+  });
+
   it("streams past 5,000 unrelated edits to reconstruct an older selection", () => {
     const fixture = createFixture();
     let source = "new\n";

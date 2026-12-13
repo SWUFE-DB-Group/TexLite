@@ -4,6 +4,7 @@ import { CONFIG_DEFAULTS } from "./config.js";
 import { escapeGlobPattern, safeRelativePath } from "./files.js";
 import type { AgentChange } from "../shared/agentProtocol.js";
 import { collectAgentChanges, type AgentChangeStep } from "./agentChanges.js";
+import { diskText, editorText } from "./sourceLines.js";
 import type { SelectionHistoryAuthor, SelectionHistoryEntry, SelectionHistoryResult } from "../shared/historyProtocol.js";
 export type { SelectionHistoryAuthor, SelectionHistoryEntry, SelectionHistoryResult } from "../shared/historyProtocol.js";
 
@@ -117,6 +118,120 @@ interface PassageState {
 
 interface OpenSelectionHistoryEntry extends SelectionHistoryEntry {
   authorKeys: Set<string>;
+}
+
+function verifiedSteps(row: Pick<EditHistoryRow, "steps_json" | "before_hash" | "after_hash">): EditHistoryStep[] | undefined {
+  const steps = parseSteps(row.steps_json);
+  if (steps[0]?.beforeHash !== row.before_hash || steps.at(-1)?.afterHash !== row.after_hash ||
+    steps.some((step, i) => i > 0 && steps[i - 1].afterHash !== step.beforeHash)) return;
+  return steps;
+}
+
+/** Reconstruct whole revisions lazily, only across a verified legacy boundary. */
+class LegacyLineHistory {
+  private readonly newer: EditHistoryStep[] = [];
+  private raw: string | undefined;
+  private budget = 32 * 1024 * 1024;
+  private newerCost = 0;
+
+  constructor(private readonly diskSource?: string) {}
+
+  private undo(source: string, step: EditHistoryStep): string | undefined {
+    this.budget -= source.length + 1;
+    if (this.budget < 0) return;
+    const parts: string[] = [];
+    let from = 0;
+    let shift = 0;
+    for (const span of step.spans) {
+      if (span.truncated || span.afterStart < from || span.afterEnd > source.length ||
+        span.beforeStart !== span.afterStart + shift ||
+        span.deletedPreview.length !== span.deletedLength || source.slice(span.afterStart, span.afterEnd) !== span.insertedPreview) return;
+      parts.push(source.slice(from, span.afterStart), span.deletedPreview);
+      from = span.afterEnd;
+      shift += span.deletedLength - span.insertedLength;
+    }
+    parts.push(source.slice(from));
+    const before = parts.join("");
+    return hashText(before) === step.beforeHash ? before : undefined;
+  }
+
+  map(steps: EditHistoryStep[], expected: string): EditHistoryStep[] | undefined {
+    if (this.raw === undefined && steps.at(-1)!.afterHash === expected &&
+      (this.diskSource === undefined || !steps.some(hasLegacySeparators))) {
+      if (this.diskSource !== undefined && this.newerCost <= this.budget) {
+        for (let i = steps.length - 1; i >= 0 && this.newerCost <= this.budget; i--) {
+          const step = steps[i];
+          this.newerCost += this.diskSource.length + 1 + step.spans.reduce((total, span) =>
+            total + span.deletedLength + span.insertedLength, 0);
+          if (this.newerCost <= this.budget) this.newer.push(step);
+        }
+      }
+      return steps;
+    }
+    if (this.diskSource === undefined || this.newerCost > this.budget) return;
+    let raw = this.raw ?? this.diskSource;
+    if (this.raw === undefined) {
+      for (const step of this.newer) {
+        const before = this.undo(editorText(raw), step);
+        if (before === undefined) return;
+        raw = diskText(before, raw);
+      }
+      this.newer.length = 0;
+      this.newerCost = 0;
+    }
+    const mapped: EditHistoryStep[] = [];
+    for (const step of steps.slice().reverse()) {
+      const normalized = editorText(raw);
+      if (step.afterHash === hashText(normalized) && !hasLegacySeparators(step)) {
+        const before = this.undo(normalized, step);
+        if (before === undefined) return;
+        raw = diskText(before, raw);
+        mapped.push(step);
+        continue;
+      }
+      const after = [raw, normalized, normalized.replaceAll("\n", "\r\n"), normalized.replaceAll("\n", "\r")]
+        .find(candidate => hashText(candidate) === step.afterHash);
+      if (after === undefined) return;
+      const before = this.undo(after, step);
+      if (before === undefined) return;
+      const beforeOffset = normalizedOffsetReader(before);
+      const afterOffset = normalizedOffsetReader(after);
+      const spans: EditHistorySpan[] = [];
+      for (const span of step.spans) {
+        const start = beforeOffset(span.beforeStart), end = beforeOffset(span.beforeEnd);
+        const nextStart = afterOffset(span.afterStart), nextEnd = afterOffset(span.afterEnd);
+        if (start === undefined || end === undefined || nextStart === undefined || nextEnd === undefined) return;
+        const deleted = editorText(span.deletedPreview), inserted = editorText(span.insertedPreview);
+        if (end - start !== deleted.length || nextEnd - nextStart !== inserted.length) return;
+        if (deleted !== inserted) spans.push(createEditHistorySpan(start, nextStart, deleted, inserted));
+      }
+      mapped.push({ ...step, beforeHash: hashText(editorText(before)), afterHash: hashText(normalized), spans });
+      raw = before;
+    }
+    this.raw = raw;
+    return mapped.reverse();
+  }
+
+  rawHash(): string | undefined {
+    return this.raw === undefined ? undefined : hashText(this.raw);
+  }
+}
+
+function hasLegacySeparators(step: EditHistoryStep): boolean {
+  return step.spans.some(span => span.deletedPreview.includes("\r") || span.insertedPreview.includes("\r"));
+}
+
+function normalizedOffsetReader(source: string) {
+  const breaks = source.matchAll(/\r\n/g);
+  let next = breaks.next().value;
+  let removed = 0;
+  return (offset: number) => {
+    while (next && next.index + 2 <= offset) {
+      removed++;
+      next = breaks.next().value;
+    }
+    return next && next.index + 1 === offset ? undefined : offset - removed;
+  };
 }
 
 /**
@@ -251,7 +366,8 @@ export class ProjectEditHistoryService {
      * by walking back from the current source, so a later page walks again
      * and returns the entries after these.
      */
-    offsetInput = 0
+    offsetInput = 0,
+    diskSource?: string
   ): SelectionHistoryResult {
     const filePath = safeRelativePath(filePathInput);
     const start = clamp(Math.min(startInput, endInput), 0, currentSource.length);
@@ -273,6 +389,7 @@ export class ProjectEditHistoryService {
     };
     let openEntry: OpenSelectionHistoryEntry | null = null;
     let expectedHash = hashText(currentSource);
+    const legacy = new LegacyLineHistory(diskSource);
     let chainComplete = true;
     let exhaustedRows = true;
     let baseline: SelectionHistoryResult["baseline"] = null;
@@ -283,12 +400,9 @@ export class ProjectEditHistoryService {
       // A direct file replacement, restoration, import, or retained-history
       // pruning can intentionally create a gap. Never guess across it: doing
       // so would attribute someone else's text to the wrong user.
-      if (row.after_hash !== expectedHash) {
-        chainComplete = false;
-        break;
-      }
-      const steps = parseSteps(row.steps_json);
-      if (!steps.length) {
+      const stored = verifiedSteps(row);
+      const steps = stored && legacy.map(stored, expectedHash);
+      if (!steps) {
         chainComplete = false;
         break;
       }
@@ -308,7 +422,7 @@ export class ProjectEditHistoryService {
         passage = undoPassage(passage, beforeRange, relevantSpans);
         expectedHash = step.beforeHash;
       }
-      if (!valid || expectedHash !== row.before_hash) {
+      if (!valid) {
         passage = afterPassage;
         expectedHash = afterHash;
         chainComplete = false;
@@ -334,7 +448,9 @@ export class ProjectEditHistoryService {
       }
     }
     if (openEntry && entries.length < limit) entries.push(stripEntryMetadata(openEntry));
-    if (chainComplete && exhaustedRows && this.reachedRetentionBoundary(projectId, filePath, expectedHash)) {
+    const legacyBoundary = legacy.rawHash();
+    if (chainComplete && exhaustedRows && (this.reachedRetentionBoundary(projectId, filePath, expectedHash)
+      || (legacyBoundary !== undefined && this.reachedRetentionBoundary(projectId, filePath, legacyBoundary)))) {
       chainComplete = false;
     }
     if (exhaustedRows && entries.length) {
@@ -351,7 +467,7 @@ export class ProjectEditHistoryService {
    * chain that does not end at the current source yields nothing rather than
    * misplaced ranges.
    */
-  agentChanges(projectId: string, filePathInput: string, currentSource: string, userId: string): AgentChange[] {
+  agentChanges(projectId: string, filePathInput: string, currentSource: string, userId: string, diskSource?: string): AgentChange[] {
     const filePath = safeRelativePath(filePathInput);
     // Browsers poll this while a task runs. The chain's shape and the source
     // decide the result, and reading them avoids parsing every stored edit.
@@ -359,10 +475,10 @@ export class ProjectEditHistoryService {
       FROM project_edit_segments WHERE project_id = ? AND file_path = ? AND agent_review_retired = 0`)
       .get(projectId, filePath) as { total: number; newest: number | null };
     const cacheKey = JSON.stringify([projectId, filePath, userId]);
-    const signature = `${shape.total}:${shape.newest}:${hashText(currentSource)}`;
+    const signature = `${shape.total}:${shape.newest}:${hashText(diskSource ?? currentSource)}`;
     const cached = this.agentChangeCache.get(cacheKey);
     if (cached?.signature === signature) return cached.changes;
-    const changes = this.mapAgentChanges(projectId, filePath, currentSource, userId);
+    const changes = this.mapAgentChanges(projectId, filePath, currentSource, userId, diskSource);
     this.agentChangeCache.delete(cacheKey);
     this.agentChangeCache.set(cacheKey, { signature, changes });
     for (const key of this.agentChangeCache.keys()) {
@@ -372,27 +488,25 @@ export class ProjectEditHistoryService {
     return changes;
   }
 
-  private mapAgentChanges(projectId: string, filePath: string, currentSource: string, userId: string): AgentChange[] {
+  private mapAgentChanges(projectId: string, filePath: string, currentSource: string, userId: string, diskSource?: string): AgentChange[] {
     const rows = (this.db.prepare(`SELECT id, author_id, has_agent, before_hash, after_hash, steps_json
       FROM project_edit_segments WHERE project_id = ? AND file_path = ? AND agent_review_retired = 0
       ORDER BY updated_at DESC, rowid DESC LIMIT ?`)
       .all(projectId, filePath, MAX_AGENT_CHANGE_CHAIN_SEGMENTS) as Array<Pick<EditHistoryRow,
-        "id" | "author_id" | "has_agent" | "before_hash" | "after_hash" | "steps_json">>).reverse();
-    let steps: AgentChangeStep[] = [];
-    let expectedHash: string | null = null;
+        "id" | "author_id" | "has_agent" | "before_hash" | "after_hash" | "steps_json">>);
+    const newestFirst: AgentChangeStep[][] = [];
+    let expectedHash = hashText(currentSource);
+    const legacy = new LegacyLineHistory(diskSource);
     for (const row of rows) {
-      const parsed = parseSteps(row.steps_json);
-      const valid = parsed.length > 0 && parsed[0].beforeHash === row.before_hash && parsed.at(-1)!.afterHash === row.after_hash
-        && parsed.every((step, index) => index === 0 || parsed[index - 1].afterHash === step.beforeHash);
-      // A gap before this row, or a row that cannot be replayed, means earlier
-      // positions cannot be carried forward.
-      if (!valid || (expectedHash !== null && row.before_hash !== expectedHash)) steps = [];
-      expectedHash = row.after_hash;
-      if (!valid) continue;
+      const stored = verifiedSteps(row);
+      const parsed = stored && legacy.map(stored, expectedHash);
+      if (!parsed || parsed.at(-1)!.afterHash !== expectedHash ||
+        parsed.some((step, i) => i > 0 && parsed[i - 1].afterHash !== step.beforeHash)) break;
+      expectedHash = parsed[0].beforeHash;
       const agent = Boolean(row.has_agent) && row.author_id === userId;
-      parsed.forEach((step, index) => steps.push({ id: `${row.id}:${index}`, agent, createdAt: step.createdAt, spans: step.spans }));
+      newestFirst.push(parsed.map((step, index) => ({ id: `${row.id}:${index}`, agent, createdAt: step.createdAt, spans: step.spans })));
     }
-    if (expectedHash !== hashText(currentSource)) return [];
+    const steps = newestFirst.reverse().flat();
     const first = steps.findIndex((step) => step.agent);
     return first < 0 ? [] : collectAgentChanges(steps.slice(first), currentSource);
   }

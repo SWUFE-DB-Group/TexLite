@@ -48,7 +48,7 @@ describe("CLI argument parsing", () => {
   it("formats a healthy process like a service status", () => {
     const status: ProcessStatus = {
       name: "texlite", configPath: "/tmp/config.json", status: "online", pm2Status: "online", healthy: true,
-      pid: 1234, startedAt: "2026-08-14T02:00:00.000Z", uptimeSeconds: 125, restarts: 0, version: "0.3.0",
+      pid: 1234, startedAt: "2026-08-14T02:00:00.000Z", uptimeSeconds: 125, restarts: 0, version: "0.3.0", cliVersion: "0.3.1",
       address: "http://127.0.0.1:3000", dataDir: "/tmp/data", cwd: "/opt/texlite",
       outputLog: "/tmp/out.log", errorLog: "/tmp/error.log"
     };
@@ -56,6 +56,8 @@ describe("CLI argument parsing", () => {
     expect(plain).toContain("● TexLite - Lightweight collaborative LaTeX editor");
     expect(plain).toContain("Active: active (running)");
     expect(plain).toContain("2min 5s ago");
+    expect(plain).toContain("Version: 0.3.0");
+    expect(plain).toContain("CLI version: 0.3.1");
     expect(plain).not.toContain("\u001b[");
     expect(formatProcessStatus(status, true)).toContain("\u001b[32m●\u001b[0m");
   });

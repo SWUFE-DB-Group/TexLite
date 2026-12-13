@@ -23,7 +23,7 @@ import { agentMessages } from "../src/shared/agentMessages.js";
 import { agentUiMessages } from "../src/client/agents/messages.js";
 import { agentTaskRoot, mergeAgentText } from "../src/server/agents/workspaces.js";
 import { loadAgentPty, type AgentPty, type AgentPtyFactory } from "../src/server/agents/terminal.js";
-import { CollaborationService, collaborationStatePath } from "../src/server/collaboration.js";
+import { CollaborationService, collaborationStatePath, collaborationStateUpdate } from "../src/server/collaboration.js";
 import { ProjectMutationCoordinator } from "../src/server/projectMutations.js";
 import { openDatabase, type DatabaseConnection, type UserRow } from "../src/server/db.js";
 import { loadConfig, type Config } from "../src/server/config.js";
@@ -1403,7 +1403,7 @@ describe("agent direct project editing", () => {
       expect(stateWrites()).toBe(1);
       const recovered = new Y.Doc();
       try {
-        Y.applyUpdate(recovered, fs.readFileSync(statePath));
+        Y.applyUpdate(recovered, collaborationStateUpdate(fs.readFileSync(statePath)));
         expect(recovered.getMap("test:durable").get("value")).toBe("state-only");
       } finally { recovered.destroy(); }
       collaboration.signalComments(projectId);

@@ -540,7 +540,7 @@ export class ProjectHistoryService {
   }
 
   private assertRestoreTargetIsFile(projectId: string, filePath: string): void {
-    const target = resolveSourcePath(this.config, projectId, filePath);
+    const target = resolveSourcePath(this.config, projectId, filePath, { requireExactRestorePath: true });
     const targetStat = fs.existsSync(target) ? fs.lstatSync(target) : null;
     if (targetStat && !targetStat.isFile()) {
       throw httpError(409, "HISTORY_TARGET_CONFLICT");

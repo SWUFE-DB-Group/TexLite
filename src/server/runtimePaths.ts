@@ -1,4 +1,5 @@
 import os from "node:os";
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -57,4 +58,11 @@ export function packageClientDirectory(moduleUrl: string = import.meta.url): str
 
 export function packageServerEntry(moduleUrl: string = import.meta.url): string {
   return path.resolve(path.dirname(fileURLToPath(moduleUrl)), "service.js");
+}
+
+export function readPackageVersion(): string {
+  try {
+    const metadata = JSON.parse(fs.readFileSync(path.join(packageRootDirectory(), "package.json"), "utf8"));
+    return typeof metadata.version === "string" ? metadata.version : "unknown";
+  } catch { return "unknown"; }
 }

@@ -16,6 +16,10 @@ import { apiError } from "../http.js";
 import { ResourceMetrics } from "../resourceMetrics.js";
 import { CompilerVersionService } from "../compilerVersions.js";
 import { inspectCompilerEnvironment } from "../environment.js";
+import { readPackageVersion } from "../runtimePaths.js";
+
+// Capture at module load; npm can replace package.json while this process runs.
+const runningVersion = readPackageVersion();
 
 interface SystemRouteContext {
   config: Config;
@@ -70,7 +74,10 @@ export function registerSystemRoutes(app: FastifyInstance, context: SystemRouteC
     allowProjectLatexmkrc: config.allowProjectLatexmkrc
   }));
 
-  app.get("/api/health", async () => ({ ok: true, pid: process.pid, latexmk: config.latexmk }));
+  app.get("/api/health", async (_request, reply) => {
+    reply.header("Cache-Control", "no-store");
+    return { ok: true, pid: process.pid, latexmk: config.latexmk, version: runningVersion };
+  });
 
   app.get("/api/health/metrics", async (request, reply) => {
     if (!requireAdmin(request, reply, db)) return;

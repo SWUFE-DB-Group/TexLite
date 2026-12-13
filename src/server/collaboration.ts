@@ -157,6 +157,7 @@ interface Room {
 
 interface RoomBootstrap {
   suggestionsRecovered: boolean;
+  legacyState: boolean;
   doc: Y.Doc;
   recoveredState: boolean;
   epoch: string;
@@ -563,7 +564,7 @@ export class CollaborationService {
     if (!room) return null;
     const filePath = safeRelativePath(filePathInput);
     if (!room.allowedPaths.has(filePath)) return null;
-    return diskText(this.trackedText(room, filePath).toString(), room.persistedContent.get(filePath) ?? "");
+    return diskText(this.trackedText(room, filePath).toString(), room.persistedContent.get(filePath) ?? "", room.pendingCommentEdits.get(filePath));
   }
 
   /**
@@ -904,6 +905,7 @@ export class CollaborationService {
     let doc = new Y.Doc();
     try {
       let recoveredState = false;
+      let legacyState = false;
       let persistedState: Buffer | null = null;
       try {
         persistedState = await fs.promises.readFile(collaborationStatePath(this.config, projectId));
@@ -912,7 +914,8 @@ export class CollaborationService {
       }
       if (persistedState) {
         try {
-          Y.applyUpdate(doc, persistedState, DISK_ORIGIN);
+          legacyState = !persistedState.subarray(0, STATE_FORMAT.length).equals(STATE_FORMAT);
+          Y.applyUpdate(doc, collaborationStateUpdate(persistedState), DISK_ORIGIN);
           recoveredState = true;
         } catch {
           // Malformed Yjs data is recoverable because source files remain the
@@ -925,7 +928,7 @@ export class CollaborationService {
       const suggestionsRecovered = recoverSuggestionApplications(this.db, projectId, doc, recoveredState);
       const epoch = await collaborationEpochAsync(this.config, projectId, recoveredState);
       const files = await this.readCollaborativeFiles(projectId);
-      return { doc, recoveredState, epoch, files, suggestionsRecovered };
+      return { doc, recoveredState, epoch, files, suggestionsRecovered, legacyState };
     } catch (error) {
       doc.destroy();
       throw error;
@@ -1042,13 +1045,9 @@ export class CollaborationService {
         const content = editorText(file.content);
         if (hasRecoveredText && text.toString().includes("\r")) {
           normalizedRecovery = true;
-          // Keep recovered item IDs (including unsaved edits) where possible.
-          const recovered = text.toString();
-          for (let i = recovered.length - 1; i >= 0; --i) {
-            if (recovered[i] !== "\r") continue;
-            text.delete(i, 1);
-            if (recovered[i + 1] !== "\n") text.insert(i, "\n");
-          }
+          // Apply one forward delta so Yjs doesn't rescan from the beginning
+          // for each line, while keeping IDs for all unchanged text.
+          normalizeRecoveredText(text);
         }
         if (hasRecoveredText && text.toString() !== content && !this.externalSources.has(projectId)) {
           room.dirtyPaths.add(file.path);
@@ -1110,7 +1109,7 @@ export class CollaborationService {
       // Persist a corrected state even when an oversized recovered document was
       // reverted to the source file and no source write remains dirty.
       if (recoveredDirty || rejectedRecoveredPaths.length > 0 || bootstrap.suggestionsRecovered) this.flushRoom(room);
-      else if (recoveredMetadataChanged || normalizedRecovery) this.scheduleStateSave(room);
+      else if (recoveredMetadataChanged || normalizedRecovery || bootstrap.legacyState) this.scheduleStateSave(room);
     } catch (error) {
       this.disposeRoom(room);
       throw error;
@@ -1709,7 +1708,7 @@ export class CollaborationService {
     const target = collaborationStatePath(this.config, room.projectId);
     const temporary = `${target}.tmp`;
     fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
-    fs.writeFileSync(temporary, Y.encodeStateAsUpdate(room.doc), { mode: 0o600 });
+    fs.writeFileSync(temporary, Buffer.concat([STATE_FORMAT, Y.encodeStateAsUpdate(room.doc)]), { mode: 0o600 });
     fs.renameSync(temporary, target);
     room.stateDirty = false;
   }
@@ -1746,7 +1745,7 @@ export class CollaborationService {
         finalizedPaths.add(filePath);
         continue;
       }
-      const output = diskText(next, previous);
+      const output = diskText(next, previous, room.pendingCommentEdits.get(filePath));
       const size = Buffer.byteLength(output, "utf8");
       if (size > maxCollaborativeFileBytes(this.config)) {
         failedPaths.push(filePath);
@@ -1898,7 +1897,7 @@ export class CollaborationService {
     for (const filePath of [...room.dirtyPaths]) {
       const text = this.trackedText(room, filePath);
       const previous = room.persistedContent.get(filePath) ?? "";
-      if (Buffer.byteLength(diskText(text.toString(), previous), "utf8") <= limit) continue;
+      if (Buffer.byteLength(diskText(text.toString(), previous, room.pendingCommentEdits.get(filePath)), "utf8") <= limit) continue;
       room.doc.transact(() => replaceText(text, editorText(previous)), DISK_ORIGIN);
       room.dirtyPaths.delete(filePath);
       room.rejectedPaths.add(filePath);
@@ -1946,6 +1945,27 @@ function roomHasPendingChanges(room: Room): boolean {
 
 export function collaborationStatePath(config: Config, projectId: string): string {
   return path.join(outputRoot(config, projectId), ".texlite", "collaboration.bin");
+}
+
+// Older servers decode the first field as a varuint. An overflowing prefix
+// makes them rebuild from disk instead of treating editor LF as unsaved edits.
+const STATE_FORMAT = Buffer.from([255, 255, 255, 255, 255, 255, 255, 255, 1]);
+
+export function collaborationStateUpdate(state: Buffer): Buffer {
+  return state.subarray(0, STATE_FORMAT.length).equals(STATE_FORMAT) ? state.subarray(STATE_FORMAT.length) : state;
+}
+
+function normalizeRecoveredText(text: Y.Text): void {
+  const source = text.toString();
+  const delta: Array<{ retain: number } | { delete: number } | { insert: string }> = [];
+  let start = 0;
+  for (const match of source.matchAll(/\r/g)) {
+    if (match.index > start) delta.push({ retain: match.index - start });
+    delta.push({ delete: 1 });
+    if (source[match.index + 1] !== "\n") delta.push({ insert: "\n" });
+    start = match.index + 1;
+  }
+  text.applyDelta(delta);
 }
 
 export function collaborationEpochPath(config: Config, projectId: string): string {

@@ -180,7 +180,7 @@ describe("texLite application", () => {
   it("requires authentication and exposes only public site config", async () => {
     const health = await app.inject({ method: "GET", url: "/api/health" });
     expect(health.statusCode).toBe(200);
-    expect(health.json()).toMatchObject({ ok: true, pid: process.pid, latexmk: "latexmk" });
+    expect(health.json()).toMatchObject({ ok: true, pid: process.pid, latexmk: "latexmk", version: expect.stringMatching(/^\d+\.\d+\.\d+/) });
     const unauthenticated = await app.inject({ method: "GET", url: "/api/projects" });
     expect(unauthenticated.statusCode).toBe(401);
     expect(unauthenticated.json()).toMatchObject({ code: "AUTH_REQUIRED" });

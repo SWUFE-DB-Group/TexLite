@@ -510,7 +510,7 @@ describe("project history retention", () => {
     expect(fs.readFileSync(path.join(sourceRoot(fixture.config, fixture.projectId), "figure.pdf"), "utf8")).toBe("new PDF");
   });
 
-  it("protects untracked case aliases during snapshot restore", () => {
+  it.each([undefined, "Figure.png"])("protects untracked case aliases during snapshot restore (%s)", (filePath) => {
     const fixture = createFixture();
     const { history, projectId, config } = fixture;
     writeSource(fixture, "Figure.png", "old");
@@ -518,8 +518,8 @@ describe("project history retention", () => {
     const version = history.record(projectId, "user-1", "initial")!;
     fs.unlinkSync(path.join(sourceRoot(config, projectId), "Figure.png"));
     writeSource(fixture, "figure.png", "new");
-    const restore = () => history.restore(projectId, version.id);
-    if (process.platform === "win32" || fs.existsSync(path.join(sourceRoot(config, projectId), "Figure.png"))) {
+    const restore = () => history.restore(projectId, version.id, filePath);
+    if (fs.existsSync(path.join(sourceRoot(config, projectId), "Figure.png"))) {
       expect(restore).toThrow(expect.objectContaining({ code: "HISTORY_TARGET_CONFLICT" }));
     } else {
       restore();
