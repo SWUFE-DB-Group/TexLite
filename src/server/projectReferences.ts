@@ -13,6 +13,7 @@ import {
   documentSourceOrder,
   documentSourceTraversal,
   latexDocumentDirectives,
+  latexPathLookup,
   resolveProjectReferencePath,
   uniqueProjectPaths,
   type LatexDocumentDirectives
@@ -313,7 +314,7 @@ function citationLookupOrder(
   // Callers without a selected root retain the conservative legacy behavior:
   // prefer in-source thebibliography entries before standalone .bib files.
   if (documentSources.length === 0) return uniqueProjectPaths([...sourcePaths, ...bibPaths]);
-  const bibPathSet = new Set(bibPaths);
+  const lookup = latexPathLookup(new Set(bibPaths));
   const declaredBibliographies: string[] = [];
   for (const sourcePath of documentSources) {
     const directives = sourceDirectives.get(sourcePath);
@@ -323,7 +324,7 @@ function citationLookupOrder(
         bibliography,
         sourcePath,
         ".bib",
-        bibPathSet,
+        lookup,
         "project-root-then-source-file"
       );
       if (resolved) declaredBibliographies.push(resolved);

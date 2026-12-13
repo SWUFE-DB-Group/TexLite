@@ -9,7 +9,7 @@ import type { DatabaseConnection } from "../db.js";
 import { hashText, MAX_SELECTION_HISTORY_OFFSET, type ProjectEditHistoryService } from "../editHistory.js";
 import type { HistoryReason, ProjectHistoryService } from "../history.js";
 import { HISTORY_RETENTION_DELAY_MS } from "../historyRetention.js";
-import { resolveSourcePath, safeRelativePath } from "../files.js";
+import { resolveRecordedSourcePath, resolveSourcePath, safeRelativePath } from "../files.js";
 import { apiError, httpError } from "../http.js";
 import type { DifferencePdfJobs } from "./differencePdf.js";
 import { renderSnapshotDiff, snapshotDiffMain, supplySnapshotDiffImages } from "../snapshotDiff.js";
@@ -295,8 +295,8 @@ export function registerProjectHistoryRoutes(app: FastifyInstance, context: Proj
           comparisonExists = true;
         }
       } else {
-        const current = resolveSourcePath(config, id, filePath);
-        if (fs.existsSync(current) && fs.statSync(current).isFile()) {
+        const current = resolveRecordedSourcePath(config, id, filePath);
+        if (current && fs.existsSync(current) && fs.statSync(current).isFile()) {
           if (fs.statSync(current).size > MAX_TEXT_PREVIEW_BYTES) return apiError(reply, 415, "HISTORY_FILE_PREVIEW_UNSUPPORTED", { path: filePath });
           const bytes = fs.readFileSync(current);
           if (!defaultHistoryTracking(filePath, bytes)) return apiError(reply, 415, "HISTORY_FILE_PREVIEW_UNSUPPORTED", { path: filePath });

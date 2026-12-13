@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { upgradeCommentAnchors, type AnchorRow } from "../anchors.js";
 import { editorText } from "../sourceLines.js";
 import { createHash } from "node:crypto";
 import type { FastifyInstance } from "fastify";
@@ -40,14 +41,16 @@ export function registerSuggestionRoutes(app: FastifyInstance, context: CommentR
     if (!request.body || typeof request.body !== "object" || Array.isArray(request.body)) return apiError(reply, 400, "REQUEST_INVALID");
     const body = request.body as { sourceHash?: unknown; replacementText?: unknown; reviewerId?: unknown };
     return projectMutations.runWrite(id, () => {
-      const comment = db.prepare("SELECT * FROM comments WHERE id = ? AND project_id = ?").get(commentId, id) as {
-        author_id: string | null; resolved: number; file_path: string; orphaned: number; start_offset: number; end_offset: number; selected_text: string;
+      const comment = db.prepare("SELECT * FROM comments WHERE id = ? AND project_id = ?").get(commentId, id) as AnchorRow & {
+        author_id: string | null; resolved: number; file_path: string;
       } | undefined;
       if (!comment) throw httpError(404, "COMMENT_NOT_FOUND");
       if (comment.author_id !== user.id) throw httpError(403, "COMMENT_EDIT_FORBIDDEN");
       const absolute = resolveSourcePath(config, id, comment.file_path);
       if (comment.resolved || comment.orphaned || !isCollaborativeTextFile(comment.file_path) || !fs.existsSync(absolute)) throw httpError(409, "SUGGESTION_SOURCE_CHANGED");
-      const source = editorText(fs.readFileSync(absolute, "utf8"));
+      const raw = fs.readFileSync(absolute, "utf8");
+      const source = editorText(raw);
+      upgradeCommentAnchors(db, raw, source, [comment]);
       if (comment.orphaned || createHash("sha256").update(source, "utf8").digest("hex") !== body.sourceHash
         || source.slice(comment.start_offset, comment.end_offset) !== comment.selected_text) throw httpError(409, "SUGGESTION_SOURCE_CHANGED");
       db.transaction(() => attachSuggestion(db, id, commentId, user.id, comment.selected_text, body))();
@@ -84,6 +87,7 @@ export function registerSuggestionRoutes(app: FastifyInstance, context: CommentR
       if (action === "accept") {
         if (!fs.existsSync(resolveSourcePath(config, id, row.file_path))) throw httpError(409, "SUGGESTION_SOURCE_CHANGED");
         collaboration.applyCommentSuggestion(id, row.file_path, commentId, user.id);
+        if (suggestionRow(db, id, commentId)?.status !== "accepted") throw httpError(409, "SUGGESTION_SOURCE_CHANGED");
       }
       else {
         if (row.apply_update) throw httpError(409, "SUGGESTION_APPLYING");

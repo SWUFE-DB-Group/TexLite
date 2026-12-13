@@ -20,7 +20,7 @@ describe("database migrations", () => {
     let database = openDatabase(config);
     try {
       database.exec(`ALTER TABLE projects DROP COLUMN icon_color;
-        DELETE FROM texlite_schema_migrations WHERE version = 36;
+        DELETE FROM texlite_schema_migrations WHERE version >= 36;
         INSERT INTO users (id, username, display_name, password_hash, role, created_at) VALUES ('owner', 'owner', 'Owner', 'hash', 'user', '2026-10-01');
         INSERT INTO projects (id, owner_id, name, icon, created_at, updated_at) VALUES ('old', 'owner', 'Old project', 'file-text', '2026-10-01', '2026-10-01');`);
       database.close(); database = openDatabase(config);
@@ -790,7 +790,8 @@ describe("database migrations", () => {
           { version: 33, name: "remember_comment_reply_submissions" },
           { version: 34, name: "remove_stale_unread_comment_mentions" },
           { version: 35, name: "remove_redundant_history_snapshots" },
-          { version: 36, name: "add_project_icon_color" }
+          { version: 36, name: "add_project_icon_color" },
+          { version: 37, name: "track_comment_anchor_coordinates" }
         ]);
 
       // The old untracked migration copied this tag at every startup. Once
@@ -842,7 +843,8 @@ describe("database migrations", () => {
           { version: 33, name: "remember_comment_reply_submissions" },
           { version: 34, name: "remove_stale_unread_comment_mentions" },
           { version: 35, name: "remove_redundant_history_snapshots" },
-          { version: 36, name: "add_project_icon_color" }
+          { version: 36, name: "add_project_icon_color" },
+          { version: 37, name: "track_comment_anchor_coordinates" }
         ]);
 
       migrated.prepare("INSERT INTO sessions (id, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)")
@@ -882,7 +884,7 @@ describe("database migrations", () => {
 
       database = openDatabase(config);
       expect(database.prepare("SELECT COUNT(*) AS count FROM user_tags").get()).toEqual({ count: 0 });
-      expect(database.prepare("SELECT version FROM texlite_schema_migrations").all()).toEqual(Array.from({ length: 36 }, (_, i) => ({ version: i + 1 })));
+      expect(database.prepare("SELECT version FROM texlite_schema_migrations").all()).toEqual(Array.from({ length: 37 }, (_, i) => ({ version: i + 1 })));
       expect(database.prepare("SELECT last_modified_by FROM projects WHERE id = 'project-1'").get())
         .toEqual({ last_modified_by: null });
       expect(database.prepare("SELECT main_file FROM compile_runs WHERE id = 'run-1'").get())
@@ -1011,7 +1013,7 @@ describe("database migrations", () => {
 
       const migrated = openDatabase(config);
       try {
-        expect(migrated.prepare("SELECT version FROM texlite_schema_migrations").all()).toEqual(Array.from({ length: 36 }, (_, i) => ({ version: i + 1 })));
+        expect(migrated.prepare("SELECT version FROM texlite_schema_migrations").all()).toEqual(Array.from({ length: 37 }, (_, i) => ({ version: i + 1 })));
       } finally {
         migrated.close();
       }

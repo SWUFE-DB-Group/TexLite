@@ -1,7 +1,7 @@
 import * as Y from "yjs";
 import { diskText, editorText } from "./sourceLines.js";
 import type { DatabaseConnection } from "./db.js";
-import { createSourceAnchor, offsetToLine } from "./anchors.js";
+import { createSourceAnchor, offsetToLine, upgradeCommentAnchors, type AnchorRow } from "./anchors.js";
 import { httpError } from "./http.js";
 import type { CommentSuggestion, MentionableUser } from "../shared/comments.js";
 import { MAX_SUGGESTION_LENGTH } from "../shared/comments.js";
@@ -49,9 +49,10 @@ interface SuggestionRow {
   apply_update: Buffer | null; apply_range: string | null; start_offset: number; end_offset: number; orphaned: number; resolved: number;
 }
 
-export function suggestionRow(db: DatabaseConnection, projectId: string, commentId: string): SuggestionRow | undefined {
-  return db.prepare(`SELECT s.*, c.author_id, c.file_path, c.start_offset, c.end_offset, c.orphaned, c.resolved FROM comment_suggestions s
-    JOIN comments c ON c.id = s.comment_id WHERE c.project_id = ? AND c.id = ?`).get(projectId, commentId) as SuggestionRow | undefined;
+export function suggestionRow(db: DatabaseConnection, projectId: string, commentId: string): (SuggestionRow & AnchorRow) | undefined {
+  return db.prepare(`SELECT s.*, c.id, c.anchor_normalized, c.selected_text, c.context_before, c.context_after,
+    c.author_id, c.file_path, c.start_offset, c.end_offset, c.orphaned, c.resolved FROM comment_suggestions s
+    JOIN comments c ON c.id = s.comment_id WHERE c.project_id = ? AND c.id = ?`).get(projectId, commentId) as (SuggestionRow & AnchorRow) | undefined;
 }
 
 export function hasPendingSuggestionApplication(db: DatabaseConnection, projectId: string): boolean {
@@ -88,12 +89,15 @@ export function prepareSuggestionApplication(db: DatabaseConnection, projectId: 
   if (row.status !== "pending") throw httpError(409, "SUGGESTION_DECIDED");
   const name = `source:${row.file_path}`;
   const text = doc.getText(name);
-  if (row.orphaned || row.end_offset <= row.start_offset || text.toString().slice(row.start_offset, row.end_offset) !== row.original_text) {
+  const source = text.toString();
+  upgradeCommentAnchors(db, previous, source, [row]);
+  if (row.orphaned || row.end_offset <= row.start_offset || source.slice(row.start_offset, row.end_offset) !== row.original_text) {
     throw httpError(409, "SUGGESTION_SOURCE_CHANGED");
   }
-  const source = text.toString();
   const replacement = editorText(row.replacement_text);
-  if (Buffer.byteLength(diskText(source.slice(0, row.start_offset) + replacement + source.slice(row.end_offset), previous), "utf8") > maxBytes) {
+  const edit = { from: row.start_offset, to: row.end_offset, insert: replacement };
+  const next = source.slice(0, edit.from) + replacement + source.slice(edit.to);
+  if (Buffer.byteLength(diskText(next, previous, [[edit]]), "utf8") > maxBytes) {
     throw httpError(413, "FILE_TOO_LARGE", { path: row.file_path, size: Math.floor(maxBytes / 1024 / 1024) });
   }
   const copy = new Y.Doc();
@@ -136,14 +140,20 @@ export function finishSuggestionApplications(db: DatabaseConnection, projectId: 
       const start = Y.createAbsolutePositionFromRelativePosition(Y.createRelativePositionFromJSON(positions[0]), doc);
       const end = Y.createAbsolutePositionFromRelativePosition(Y.createRelativePositionFromJSON(positions[1]), doc);
       const text = doc.getText(`source:${row.file_path}`);
-      if (start?.type === text && end?.type === text) {
-        const source = text.toString();
-        const anchor = createSourceAnchor(source, start.index, end.index);
-        db.prepare(`UPDATE comments SET selected_text = ?, start_offset = ?, end_offset = ?, context_before = ?, context_after = ?,
-          orphaned = 0, start_line = ?, end_line = ?, updated_at = ? WHERE id = ?`)
-          .run(anchor.selectedText, anchor.startOffset, anchor.endOffset, anchor.contextBefore, anchor.contextAfter,
-            offsetToLine(source, anchor.startOffset), offsetToLine(source, anchor.endOffset), row.decided_at, row.comment_id);
+      const source = text.toString();
+      // A size rejection can revert the entire Y.Text while the durable
+      // application journal survives. A later empty flush is not acceptance.
+      if (start?.type !== text || end?.type !== text || start.index > end.index
+        || source.slice(start.index, end.index) !== editorText(row.replacement_text)) {
+        db.prepare(`UPDATE comment_suggestions SET apply_update = NULL, apply_range = NULL,
+          decided_by = NULL, decided_at = NULL WHERE comment_id = ?`).run(row.comment_id);
+        continue;
       }
+      const anchor = createSourceAnchor(source, start.index, end.index);
+      db.prepare(`UPDATE comments SET anchor_normalized = 1, selected_text = ?, start_offset = ?, end_offset = ?, context_before = ?, context_after = ?,
+        orphaned = 0, start_line = ?, end_line = ?, updated_at = ? WHERE id = ?`)
+        .run(anchor.selectedText, anchor.startOffset, anchor.endOffset, anchor.contextBefore, anchor.contextAfter,
+          offsetToLine(source, anchor.startOffset), offsetToLine(source, anchor.endOffset), row.decided_at, row.comment_id);
       db.prepare("UPDATE comment_suggestions SET status = 'accepted', apply_update = NULL, apply_range = NULL WHERE comment_id = ?").run(row.comment_id);
       clearSuggestionReview(db, row.comment_id, row.decided_at!);
     }

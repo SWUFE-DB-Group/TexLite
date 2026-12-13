@@ -281,6 +281,13 @@ Compilation output layouts from before 0.2.0 are no longer read. If an old
 project has no PDF preview after upgrading, compile it again. This change does
 not remove source files, comments, or project snapshots.
 
+Migration 37 marks existing comment positions for verification. On first
+access, TexLite checks the quoted text and surrounding context against both
+disk and editor line endings. If the position is ambiguous, the discussion
+remains available as a detached comment and its suggestion cannot be applied.
+To roll back to a release that predates migration 37, restore the matching
+pre-upgrade data backup. Older releases reject newer database schemas.
+
 Uninstalling the package does not remove configuration or data:
 
 ~~~bash

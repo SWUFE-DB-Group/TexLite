@@ -3,7 +3,7 @@ import { findLatexSourceIncludes } from "../shared/latexDependencies.js";
 import { isTextContent } from "../shared/fileTypes.js";
 import type { Config } from "./config.js";
 import { listProjectFilesAsync, resolveSourcePath } from "./files.js";
-import { isStaticLatexInclude, resolveLatexInclude, toLatexIncludeDirective } from "./latexDocumentGraph.js";
+import { isStaticLatexInclude, latexPathLookup, resolveLatexInclude, toLatexIncludeDirective } from "./latexDocumentGraph.js";
 
 interface SourceComment {
   id: string;
@@ -50,6 +50,7 @@ export async function sortProjectCommentsBySource<T extends SourceComment>(
   const ordered: T[] = [];
   const emitted = new Set<string>();
   const visited = new Set<string>();
+  const lookup = latexPathLookup(files);
   let scannedBytes = 0;
   const append = (comment: T) => { ordered.push(comment); emitted.add(comment.id); };
   const readSource = async (filePath: string): Promise<string | null> => {
@@ -79,7 +80,7 @@ export async function sortProjectCommentsBySource<T extends SourceComment>(
     for (const reference of findLatexSourceIncludes(source)) {
       const directive = toLatexIncludeDirective(reference);
       if (!isStaticLatexInclude(directive)) continue;
-      const included = resolveLatexInclude(directive, importBase, files);
+      const included = resolveLatexInclude(directive, importBase, lookup);
       if (!included) continue;
       // A note on the include command/path itself precedes the included text.
       while (index < local.length && local[index].startOffset < reference.to) append(local[index++]);

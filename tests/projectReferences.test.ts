@@ -5,6 +5,8 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Config } from "../src/server/config.js";
 import { resolveProjectReference } from "../src/server/projectReferences.js";
+import { LatexCompletionService } from "../src/server/latexCompletion.js";
+import { ProjectOutlineService } from "../src/server/projectOutline.js";
 import * as documentGraph from "../src/server/latexDocumentGraph.js";
 
 const roots: string[] = [];
@@ -12,6 +14,37 @@ const roots: string[] = [];
 describe("project reference navigation", () => {
   afterEach(() => {
     for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it("uses Windows case matching only for unique directive targets", () => {
+    const names = new Set(["Chapters/Main.tex", "Chapters/Two.tex", "chapters/two.tex"]);
+    const windows = documentGraph.latexPathLookup(names, "win32");
+    expect(windows("chapters/main.tex")).toBe("Chapters/Main.tex");
+    expect(windows("CHAPTERS/TWO.TEX")).toBeNull();
+    expect(windows("Chapters/Two.tex")).toBe("Chapters/Two.tex");
+    expect(documentGraph.latexPathLookup(names, "linux")("chapters/main.tex")).toBeNull();
+  });
+
+  it("uses Windows case matching across outlines, navigation and bibliography completion", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "texlite-case-"));
+    roots.push(root);
+    const config = referenceConfig(root);
+    const dir = path.join(config.projectsDir, "paper", "source");
+    fs.mkdirSync(path.join(dir, "Sections"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "main.tex"), String.raw`\input{sections/chapter}`);
+    fs.writeFileSync(path.join(dir, "Sections", "Chapter.tex"), String.raw`\section{Result}\label{target}\bibliography{refs}`);
+    fs.writeFileSync(path.join(dir, "Refs.bib"), "@book{paper, title={Paper}}");
+    fs.writeFileSync(path.join(dir, "archive.tex"), String.raw`\label{target}\bibitem{paper} Archive`);
+    const platform = vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+    try {
+      const scope = { mainFile: "main.tex" };
+      expect(await new ProjectOutlineService(config).build("paper", scope.mainFile))
+        .toMatchObject([{ path: "Sections/Chapter.tex", title: "Result" }]);
+      expect(await resolveProjectReference(config, "paper", "label", "target", scope)).toMatchObject({ path: "Sections/Chapter.tex" });
+      expect(await resolveProjectReference(config, "paper", "citation", "paper", scope)).toMatchObject({ path: "Refs.bib" });
+      expect((await new LatexCompletionService(config).build("paper", scope.mainFile)).citations)
+        .toMatchObject([{ label: "paper", source: "Refs.bib" }]);
+    } finally { platform.mockRestore(); }
   });
 
   it("prefers an in-source bibitem and otherwise resolves project bibliography and labels", async () => {

@@ -1422,6 +1422,38 @@ describe("agent direct project editing", () => {
     } finally { writes.mockRestore(); }
   });
 
+  it("keeps a live room and Agent in sync through a case-only rename", async () => {
+    const task = await create();
+    const room = await liveRoom();
+    await service.start(task.id, owner);
+    const original = fs.readFileSync(workingFile(task), "utf8");
+    const target = workingFile(task, "Main.tex");
+    await coordinator.runWrite(projectId, () => {
+      fs.renameSync(workingFile(task), target);
+      collaboration.movePath(projectId, "main.tex", "Main.tex", editor.id);
+    });
+    expect(room.doc.getText("source:main.tex").toString()).toBe("");
+    expect(room.doc.getText("source:Main.tex").toString()).toBe(original);
+    recordHistory.mockClear();
+    fs.appendFileSync(target, "agent edit");
+    await service.stop(task.id, owner);
+    expect(recordHistory).toHaveBeenCalledWith(projectId, owner.id, "file", ["Main.tex"], { hasAgent: true });
+    expect(room.doc.getText("source:Main.tex").toString()).toBe(original + "agent edit");
+    expect(fs.readdirSync(sourceRoot(config, projectId))).not.toContain("main.tex");
+  });
+
+  it("does not attribute a binary case-only rename to the Agent", async () => {
+    const task = await create();
+    const file = workingFile(task, "figure.png");
+    fs.writeFileSync(file, Buffer.from([0, 1, 2]));
+    await service.start(task.id, owner);
+    fs.renameSync(file, workingFile(task, "Figure.png"));
+    collaboration.movePath(projectId, "figure.png", "Figure.png", editor.id);
+    recordHistory.mockClear();
+    await service.stop(task.id, owner);
+    expect(recordHistory).not.toHaveBeenCalled();
+  });
+
   it("does not attribute ordinary directory moves to the agent", async () => {
     const task = await create();
     fs.mkdirSync(workingFile(task, "folder"));

@@ -172,11 +172,14 @@ export interface CollaborationPersistEvent {
   durationMs: number;
 }
 
+interface ExternalSourceObserver {
+  beforeFlush: (paths: readonly string[]) => void;
+  written: (paths: readonly string[]) => void;
+  moved: (source: string, destination: string) => void;
+}
+
 export class CollaborationService {
-  private readonly externalSources = new Map<string, {
-    beforeFlush: (paths: readonly string[]) => void;
-    written: (paths: readonly string[]) => void;
-  }>();
+  private readonly externalSources = new Map<string, ExternalSourceObserver>();
   private readonly rooms = new Map<string, Room>();
   private readonly maintenanceProjects = new Map<string, string>();
   private readonly roomInitializations = new Map<string, Promise<Room>>();
@@ -341,10 +344,7 @@ export class CollaborationService {
   }
 
   /** Active external writers reconcile disk edits before an autosave can overwrite them. */
-  observeExternalSources(projectId: string, observer: {
-    beforeFlush: (paths: readonly string[]) => void;
-    written: (paths: readonly string[]) => void;
-  }): () => void {
+  observeExternalSources(projectId: string, observer: ExternalSourceObserver): () => void {
     this.externalSources.set(projectId, observer);
     return () => { if (this.externalSources.get(projectId) === observer) this.externalSources.delete(projectId); };
   }
@@ -593,7 +593,7 @@ export class CollaborationService {
   }
 
   movePath(projectId: string, sourceInput: string, destinationInput: string, userId: string): void {
-    this.externalSources.get(projectId)?.written([sourceInput, destinationInput]);
+    this.externalSources.get(projectId)?.moved(sourceInput, destinationInput);
     const room = this.rooms.get(projectId);
     if (!room) {
       this.invalidateProject(projectId);

@@ -8,7 +8,7 @@ import type { Config } from "../config.js";
 import type { DatabaseConnection, UserRow } from "../db.js";
 import type { CollaborationService } from "../collaboration.js";
 import { isCollaborativeTextFile, maxCollaborativeFileBytes } from "../collaboration.js";
-import { assertNoSourceSymlinks, outputRoot, resolveSourcePath, sourceRoot } from "../files.js";
+import { assertNoSourceSymlinks, outputRoot, resolveRecordedSourcePath, resolveSourcePath, sourceRoot } from "../files.js";
 import { httpError } from "../http.js";
 import type { ProjectMutationCoordinator } from "../projectMutations.js";
 import { requireEditableProject, touchProject } from "../routes/projectShared.js";
@@ -47,7 +47,7 @@ export async function ensureAgentInstructions(context: AgentWorkspaceContext, pr
   }, { preflight: () => { requireEditableProject(db, projectId, user); } });
 }
 
-interface FileState { signature: string; text: string | null }
+interface FileState { signature: string; ctimeMs: number | null; text: string | null }
 type Change = TextReplacement;
 const ignored = (name: string) => name === ".git" || name === ".texlite-agent-conflicts" || /\.(?:collaboration-\d+-[^.]+|agent-[^.]+)\.tmp$/.test(name);
 
@@ -95,6 +95,18 @@ export class AgentSourceSync {
       for (const relative of await this.files()) this.remember(relative);
       this.detach = collaboration.observeExternalSources(this.projectId, {
         beforeFlush: (paths) => { if (this.active) this.sync(paths); },
+        moved: (source, destination) => {
+          // Move the baseline with the source. Reopening the old spelling
+          // after a case-only rename may address the new file on Windows.
+          for (const [name, state] of [...this.known]) {
+            if (name !== source && !name.startsWith(source + "/")) continue;
+            this.known.delete(name);
+            // A rename alone can bump ctime. Binary files have no cached
+            // text to compare, so rebase that timestamp on the next scan.
+            if (name === source && state.text === null) state.ctimeMs = null;
+            this.known.set(destination + name.slice(source.length), state);
+          }
+        },
         written: (paths) => {
           if (this.syncing) return;
           // Ordinary browser/HTTP writes are not attributed to the agent.
@@ -174,17 +186,22 @@ export class AgentSourceSync {
 
   private read(relative: string): FileState | null {
     const { config } = this.context;
-    const filename = resolveSourcePath(config, this.projectId, relative);
+    // An asynchronous scan may have listed the old name before a move.
+    const filename = resolveRecordedSourcePath(config, this.projectId, relative);
+    if (!filename) return null;
     let stat: fs.Stats;
     try { stat = fs.lstatSync(filename); }
     catch (error) { if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) return null; throw error; }
     if (stat.isDirectory()) return null;
     if (!stat.isFile()) throw httpError(409, "SYMLINK_FORBIDDEN", { path: relative });
-    const signature = [stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs].join(":");
+    const signature = [stat.ino, stat.size, stat.mtimeMs].join(":");
     const previous = this.known.get(relative);
-    if (previous?.signature === signature) return previous;
+    if (previous?.signature === signature && (previous.ctimeMs === null || previous.ctimeMs === stat.ctimeMs)) {
+      previous.ctimeMs = stat.ctimeMs;
+      return previous;
+    }
     const bytes = stat.size <= maxCollaborativeFileBytes(config) ? fs.readFileSync(filename) : null;
-    return { signature, text: bytes && isTextContent(bytes) ? bytes.toString("utf8") : null };
+    return { signature, ctimeMs: stat.ctimeMs, text: bytes && isTextContent(bytes) ? bytes.toString("utf8") : null };
   }
 
   private remember(relative: string): void {
@@ -210,7 +227,7 @@ export class AgentSourceSync {
         if (relative.split("/").some(ignored)) continue;
         const before = this.known.get(relative);
         const after = this.read(relative);
-        if (before?.signature === after?.signature || (!before && !after)) continue;
+        if (before === after || (!before && !after)) continue;
         if (before?.text === after?.text && before && after && after.text !== null) { this.known.set(relative, after); continue; }
         const live = collaboration.fileContent(this.projectId, relative);
         let next = after?.text ?? null;

@@ -3,9 +3,9 @@ import { editorText } from "../sourceLines.js";
 import { createHash } from "node:crypto";
 import type { Config } from "../config.js";
 import type { DatabaseConnection, ProjectRow, UserRow } from "../db.js";
-import { reanchorFileComments, offsetToLine } from "../anchors.js";
+import { reanchorFileComments, offsetToLine, upgradeCommentAnchors, type AnchorRow } from "../anchors.js";
 import { isCollaborativeTextFile, maxCollaborativeFileBytes } from "../collaboration.js";
-import { listProjectFiles, resolveSourcePath } from "../files.js";
+import { listProjectFiles, resolveRecordedSourcePath, resolveSourcePath } from "../files.js";
 import { httpError, ValidationError } from "../http.js";
 import { accessibleProject, canEdit } from "../projects.js";
 import { isTextContent } from "../../shared/fileTypes.js";
@@ -209,25 +209,18 @@ export function movedProjectPath(value: string | null, source: string, destinati
   return value.startsWith(`${source}/`) ? `${destination}${value.slice(source.length)}` : value;
 }
 
-interface CommentRow {
-  id: string;
+interface CommentRow extends AnchorRow {
   file_path: string;
   author_id: string | null;
   author_username: string | null;
   author_display_name: string | null;
   author_avatar_style: string | null;
-  selected_text: string;
-  context_before: string;
-  context_after: string;
-  start_offset: number;
-  end_offset: number;
   content: string;
   resolved: number;
   resolved_by: string | null;
   resolved_by_username: string | null;
   resolved_by_display_name: string | null;
   resolved_at: string | null;
-  orphaned: number;
   created_at: string;
   updated_at: string;
   edited_at: string | null;
@@ -282,12 +275,19 @@ function commentsForScope(db: DatabaseConnection, config: Config, projectId: str
   const sourceByPath = new Map<string, string>();
   const hashByPath = new Map<string, string>();
   if (!rows.length) return { comments: [], sourceByPath };
+  const byFile = new Map<string, CommentRow[]>();
   for (const row of rows) {
-    if (sourceByPath.has(row.file_path)) continue;
-    const absolute = resolveSourcePath(config, projectId, row.file_path);
-    const source = fs.existsSync(absolute) ? editorText(fs.readFileSync(absolute, "utf8")) : "";
-    sourceByPath.set(row.file_path, source);
-    hashByPath.set(row.file_path, createHash("sha256").update(source, "utf8").digest("hex"));
+    const comments = byFile.get(row.file_path) ?? [];
+    comments.push(row);
+    byFile.set(row.file_path, comments);
+  }
+  for (const [name, comments] of byFile) {
+    const absolute = resolveRecordedSourcePath(config, projectId, name);
+    const raw = absolute && fs.existsSync(absolute) ? fs.readFileSync(absolute, "utf8") : "";
+    const source = editorText(raw);
+    upgradeCommentAnchors(db, raw, source, comments);
+    sourceByPath.set(name, source);
+    hashByPath.set(name, createHash("sha256").update(source, "utf8").digest("hex"));
   }
 
   const replies = db.prepare(`SELECT reply.*, user.username AS author_username, user.display_name AS author_display_name, user.avatar_style AS author_avatar_style

@@ -3,7 +3,7 @@ import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import type { Config } from "./config.js";
 import type { DatabaseConnection, ProjectRow } from "./db.js";
-import { assertNoSourceSymlinks, listProjectFiles, outputRoot, projectRoot, resolveSourcePath, safeRelativePath, sourceRoot } from "./files.js";
+import { assertNoSourceSymlinks, listProjectFiles, outputRoot, projectRoot, resolveRecordedSourcePath, resolveSourcePath, safeRelativePath, sourceRoot } from "./files.js";
 import { httpError } from "./http.js";
 import { MAX_TEXT_PREVIEW_BYTES } from "./limits.js";
 import { defaultHistoryTracking, historyTextCandidate, historyTrackingOverride, type HistoryTrackedFile, type HistoryTrackingPolicy } from "../shared/historyTracking.js";
@@ -592,8 +592,8 @@ export class ProjectHistoryService {
 
   private snapshotPath(projectId: string, root: string, tracking: HistoryTrackingPolicy): Record<string, HistoryFile> {
     const files: Record<string, HistoryFile> = {};
-    const absolute = resolveSourcePath(this.config, projectId, root);
-    if (!fs.existsSync(absolute)) return files;
+    const absolute = resolveRecordedSourcePath(this.config, projectId, root);
+    if (!absolute || !fs.existsSync(absolute)) return files;
     if (fs.statSync(absolute).isFile()) {
       const file = this.storeFile(projectId, root, tracking);
       if (file) files[root] = file;
@@ -913,6 +913,7 @@ export class ProjectHistoryService {
     let liveMoved = false;
     let replacementInstalled = false;
     let gitMoved = false;
+    const stagedFiles = new Set<string>();
     const spellings = new Map<string, string>();
     const stagedPath = (input: string) => {
       const relative = safeRelativePath(input);
@@ -948,12 +949,14 @@ export class ProjectHistoryService {
           const target = stagedPath(file.path);
           fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
           fs.copyFileSync(source, target);
+          stagedFiles.add(file.path);
         }
       }
       for (const [filePath, entry] of Object.entries(manifest.files)) {
         const target = stagedPath(filePath);
         fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
         this.copyStoredObject(projectId, entry.digest, filePath, target);
+        stagedFiles.add(filePath);
         fs.chmodSync(target, 0o600);
       }
       if (!restoreSettings) {
@@ -964,7 +967,7 @@ export class ProjectHistoryService {
           // Do not break a current compiler setting by removing its file.
           // Allow a restore to repair a project with an already missing file.
           if (fs.statSync(path.join(live, relative), { throwIfNoEntry: false })?.isFile()
-            && !fs.statSync(path.join(temporary, relative), { throwIfNoEntry: false })?.isFile()) {
+            && !stagedFiles.has(relative)) {
             throw httpError(409, "HISTORY_RESTORE_SETTINGS_CONFLICT", { path: relative });
           }
         }

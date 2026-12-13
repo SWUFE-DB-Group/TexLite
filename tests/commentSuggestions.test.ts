@@ -10,6 +10,7 @@ import { openDatabase, type DatabaseConnection } from "../src/server/db.js";
 import { createSessionToken } from "../src/server/security.js";
 import { resolveSourcePath } from "../src/server/files.js";
 import type { Comment } from "../src/shared/comments.js";
+import { createSourceAnchor } from "../src/server/anchors.js";
 import { CollaborationService, collaborationStatePath } from "../src/server/collaboration.js";
 
 let root: string, config: Config, db: DatabaseConnection, app: FastifyInstance, projectId: string;
@@ -213,6 +214,60 @@ describe("comment suggestion workflow", () => {
     expect((await request("reader", "PATCH", endpoint, { content: "Another question", expectedContent: "@owner take a look" })).statusCode).toBe(200);
     expect((await request("reader", "PATCH", endpoint, { content: "@owner another question", expectedContent: "Another question" })).statusCode).toBe(200);
     expect(await unread()).toMatchObject([{ kind: "mention" }]);
+  });
+
+  it.each(["disk", "editor", "ambiguous"])("upgrades %s CRLF coordinates before a direct review", async kind => {
+    const raw = kind === "ambiguous" ? "Amount:\r\n" + "1".repeat(140) : "Amount:\r\n1100";
+    const logical = raw.replace("\r\n", "\n");
+    await request("owner", "PUT", "/api/projects/:project/file", { path: "main.tex", content: raw });
+    const offset = kind === "ambiguous" ? 70 : logical.indexOf("1");
+    const response = await request("reader", "POST", "/api/projects/:project/comments", {
+      path: "main.tex", startOffset: offset, endOffset: offset + 1, sourceHash: hash(logical),
+      suggestion: { reviewerId: "owner", replacementText: "2" }
+    });
+    expect(response.statusCode, response.body).toBe(201);
+    const comment = response.json().comment as Comment;
+    await app.close();
+    const start = kind === "editor" ? offset : offset + 1;
+    const anchor = createSourceAnchor(kind === "editor" ? logical : raw, start, start + 1);
+    db.exec("ALTER TABLE comments DROP COLUMN anchor_normalized; DELETE FROM texlite_schema_migrations WHERE version >= 37");
+    db.prepare("UPDATE comments SET start_offset = ?, end_offset = ?, context_before = ?, context_after = ? WHERE id = ?")
+      .run(start, start + 1, anchor.contextBefore, anchor.contextAfter, comment.id);
+    db.close();
+    db = openDatabase(config); app = await buildApp(config, db, { logger: false }); await app.ready();
+    const decision = await review(comment);
+    if (kind === "ambiguous") {
+      expect(decision.statusCode).toBe(409);
+      expect(source()).toBe(raw);
+      expect(await comments()).toMatchObject([{ orphaned: true, suggestion: { applicable: false, status: "pending" } }]);
+    } else {
+      expect(decision.statusCode, decision.body).toBe(200);
+      expect(source()).toBe("Amount:\r\n2100");
+      expect(await comments()).toMatchObject([{ startOffset: offset, selectedText: "2", suggestion: { status: "accepted" } }]);
+    }
+    await app.close(); db.close();
+    db = openDatabase(config); app = await buildApp(config, db, { logger: false }); await app.ready();
+    expect(db.prepare("SELECT anchor_normalized FROM comments WHERE id = ?").get(comment.id)).toEqual({ anchor_normalized: 1 });
+  });
+
+  it("checks the exact mixed line endings before journaling a near-limit replacement", async () => {
+    config.maxUploadBytes = 1024 * 1024;
+    const raw = "A\r\nB\nC" + "Z".repeat(config.maxUploadBytes - 7);
+    fs.writeFileSync(resolveSourcePath(config, projectId, "main.tex"), raw);
+    const result = await request("reader", "POST", "/api/projects/:project/comments", {
+      path: "main.tex", startOffset: 2, endOffset: 4, sourceHash: hash(raw.replace("\r\n", "\n")),
+      suggestion: { reviewerId: "owner", replacementText: "Dd\n" }
+    });
+    expect(result.statusCode, result.body).toBe(201);
+    const comment = result.json().comment as Comment;
+    const decision = await review(comment);
+    expect(decision.statusCode, decision.body).toBe(413);
+    expect(decision.json().code).toBe("FILE_TOO_LARGE");
+    expect(await comments()).toMatchObject([{ suggestion: { status: "pending", applying: false } }]);
+    expect(source()).toBe(raw);
+    expect((await revise(comment, "D\n")).statusCode).toBe(200);
+    expect((await review((await comments())[0])).statusCode).toBe(200);
+    expect(source()).toBe(raw.replace("B\n", "D\r\n"));
   });
 
   it("accepts exactly once, preserves the surrounding source, history attribution and discussion", async () => {
@@ -423,6 +478,24 @@ describe("comment suggestion workflow", () => {
     expect((await comments())[0].suggestion?.status).toBe("accepted");
     expect((await review(comment)).statusCode).toBe(200);
     expect(source()).toBe(initial.replace("prove", "suggest"));
+  });
+
+  it("keeps the suggestion pending after recovery discards an oversized journaled edit", async () => {
+    const comment = await suggest("owner", "x".repeat(100));
+    const rename = fs.renameSync;
+    const spy = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+      if (String(to) === resolveSourcePath(config, projectId, "main.tex")) throw new Error("Simulated disk failure");
+      return rename(from, to);
+    });
+    expect((await review(comment)).statusCode).toBe(409);
+    await app.close(); spy.mockRestore(); db.close();
+    config.maxUploadBytes = Buffer.byteLength(initial);
+    db = openDatabase(config); app = await buildApp(config, db, { logger: false }); await app.ready();
+    const result = await request("owner", "GET", "/api/projects/:project/comments?path=main.tex");
+    expect(result.statusCode, result.body).toBe(200);
+    expect(await comments()).toMatchObject([{ suggestion: { status: "pending", applying: false, decidedById: null } }]);
+    expect(source()).toBe(initial);
+    expect((await review(comment)).statusCode).toBe(413);
   });
 
   it("recovers a durable pending application after restart, even if the previous shutdown could not write source", async () => {

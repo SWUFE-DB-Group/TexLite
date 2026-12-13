@@ -118,16 +118,16 @@ export function symbolicLinkError(relativePath: string): HttpError {
 }
 
 /**
- * Check every existing component below the project directory without
+ * Return false for an alternate spelling. Check every existing component without
  * resolving it.  `stat()` and most file APIs follow links, so a lexical
  * `safeRelativePath()` check alone is not sufficient after a Git checkout.
  */
-function assertSourcePathComponents(
+function checkSourcePathComponents(
   config: Config,
   projectId: string,
   relativePath: string,
   options: ResolveSourcePathOptions = {}
-): void {
+): boolean {
   let current = projectRoot(config, projectId);
   const segments = ["source", ...relativePath.split("/").filter(Boolean)];
   const projectStat = lstatIfPresent(current);
@@ -135,7 +135,7 @@ function assertSourcePathComponents(
   for (let index = 0; index < segments.length; index += 1) {
     current = path.join(current, segments[index]);
     const stat = lstatIfPresent(current);
-    if (!stat) return;
+    if (!stat) return true;
     const isFinal = index === segments.length - 1;
     if (stat.isSymbolicLink() && !(options.allowFinalSymlink && isFinal && relativePath.length > 0)) {
       const displayed = relativePath || segments.slice(0, index + 1).join("/");
@@ -152,10 +152,11 @@ function assertSourcePathComponents(
         && requestedName.toLowerCase() === actualName.toLowerCase())) {
         // Do not let differently cased or DOS short aliases open separate
         // Yjs rooms, hold independent locks, or bypass reserved paths.
-        throw httpError(400, "INVALID_PATH");
+        return false;
       }
     }
   }
+  return true;
 }
 
 function lstatIfPresent(target: string): fs.Stats | null {
@@ -188,7 +189,7 @@ export function assertNoSymbolicLinks(root: string, ignoreGitDirectory = false):
 
 /** Reject every link in a checked-out project source tree. */
 export function assertNoSourceSymlinks(config: Config, projectId: string): void {
-  assertSourcePathComponents(config, projectId, "");
+  checkSourcePathComponents(config, projectId, "");
   assertNoSymbolicLinks(sourceRoot(config, projectId), true);
 }
 
@@ -204,8 +205,15 @@ export function resolveSourcePath(
   options: ResolveSourcePathOptions = {}
 ): string {
   const relativePath = safeRelativePath(input);
-  assertSourcePathComponents(config, projectId, relativePath, options);
+  if (!checkSourcePathComponents(config, projectId, relativePath, options)) throw httpError(400, "INVALID_PATH");
   return path.join(sourceRoot(config, projectId), relativePath);
+}
+
+/** A recorded path may have been renamed since it was captured. Treat an
+ * alternate spelling as absent, without opening its alias or suppressing errors. */
+export function resolveRecordedSourcePath(config: Config, projectId: string, input: string): string | null {
+  const relative = safeRelativePath(input);
+  return checkSourcePathComponents(config, projectId, relative) ? path.join(sourceRoot(config, projectId), relative) : null;
 }
 
 export function resolveProjectMoveDestination(
@@ -254,7 +262,7 @@ export function listProjectFiles(config: Config, projectId: string): FileEntry[]
       }
     }
   };
-  assertSourcePathComponents(config, projectId, "");
+  checkSourcePathComponents(config, projectId, "");
   if (lstatIfPresent(root)) visit(root, "");
   return result;
 }
@@ -308,7 +316,7 @@ export async function listProjectFilesAsync(config: Config, projectId: string): 
     }
     await Promise.all(children);
   };
-  assertSourcePathComponents(config, projectId, "");
+  checkSourcePathComponents(config, projectId, "");
   try { await visit(root, ""); } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }

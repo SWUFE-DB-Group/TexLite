@@ -24,6 +24,27 @@ export interface ResolvedLatexInclude {
   importBase: string;
 }
 
+type ListedPaths = ReadonlySet<string> | ReadonlyMap<string, unknown>;
+type PathLookup = (candidate: string) => string | null;
+
+/** Resolve TeX directives to the spelling from this file listing. Only
+ * Windows gets a case-insensitive fallback, and only for a unique match. */
+export function latexPathLookup(paths: ListedPaths, platform = process.platform): PathLookup {
+  let folded: Map<string, string | null> | undefined;
+  return candidate => {
+    if (paths.has(candidate)) return candidate;
+    if (platform !== "win32") return null;
+    if (!folded) {
+      folded = new Map();
+      for (const name of paths.keys()) {
+        const key = name.toLowerCase();
+        folded.set(key, folded.has(key) ? null : name);
+      }
+    }
+    return folded.get(candidate.toLowerCase()) ?? null;
+  };
+}
+
 type ProjectReferenceResolution = "project-root" | "source-file" | "project-root-then-source-file";
 
 /**
@@ -70,10 +91,11 @@ export function documentSourceOrder(
 /** Yield each reachable path before requesting its directives, so callers
  * can load explicitly included sources on demand without scanning all files. */
 export function* documentSourceTraversal(
-  available: ReadonlySet<string> | ReadonlyMap<string, unknown>,
+  available: ListedPaths,
   mainFile: string
 ): Generator<string, void, LatexDocumentDirectives | undefined> {
   if (!mainFile || !available.has(mainFile)) return;
+  const lookup = latexPathLookup(available);
   const queued: Array<{ path: string; importBase: string }> = [{ path: mainFile, importBase: "" }];
   // A source can technically be reached under more than one import context.
   // Keeping its first discovered context mirrors the ordinary project graph
@@ -86,7 +108,7 @@ export function* documentSourceTraversal(
     const directives = yield current.path;
     if (!directives) continue;
     for (const include of directives.includes) {
-      const resolved = resolveLatexInclude(include, current.importBase, available);
+      const resolved = resolveLatexInclude(include, current.importBase, lookup);
       if (resolved && !seen.has(resolved.path)) queued.push(resolved);
     }
   }
@@ -103,7 +125,7 @@ export function declaredBibliographyPaths(
   bibPaths: readonly string[]
 ): string[] | null {
   if (!mainFile || !sources.has(mainFile)) return null;
-  const availableBibliographies = new Set(bibPaths);
+  const availableBibliographies = latexPathLookup(new Set(bibPaths));
   const declared: string[] = [];
   for (const sourcePath of documentSourceOrder(sources, mainFile)) {
     const directives = sources.get(sourcePath);
@@ -126,9 +148,10 @@ export function resolveProjectReferencePath(
   rawPath: string,
   currentPath: string,
   extension: ".tex" | ".bib",
-  available: ReadonlySet<string> | ReadonlyMap<string, unknown>,
+  paths: ListedPaths | PathLookup,
   resolution: ProjectReferenceResolution
 ): string | null {
+  const available = typeof paths === "function" ? paths : latexPathLookup(paths);
   const raw = normalizeReferenceInput(rawPath);
   if (!raw) return null;
   const parent = path.posix.dirname(currentPath);
@@ -152,8 +175,9 @@ export function resolveProjectReferencePath(
 export function resolveLatexInclude(
   include: LatexIncludeDirective,
   importBase: string,
-  available: ReadonlySet<string> | ReadonlyMap<string, unknown>
+  paths: ListedPaths | PathLookup
 ): ResolvedLatexInclude | null {
+  const available = typeof paths === "function" ? paths : latexPathLookup(paths);
   switch (include.command.toLowerCase()) {
     case "input":
     case "include": {
@@ -187,7 +211,7 @@ export function resolveLatexInclude(
 function resolveSubfilePath(
   rawPath: string,
   importBase: string,
-  available: ReadonlySet<string> | ReadonlyMap<string, unknown>
+  available: PathLookup
 ): { path: string; importBase: string } | null {
   const raw = normalizeReferenceInput(rawPath);
   if (!raw) return null;
@@ -203,7 +227,7 @@ function resolveSubfilePath(
 function resolveOrdinaryIncludePath(
   rawPath: string,
   importBase: string,
-  available: ReadonlySet<string> | ReadonlyMap<string, unknown>
+  available: PathLookup
 ): string | null {
   if (importBase) {
     const fromImportPath = resolveProjectPathAtBase(rawPath, importBase, ".tex", available);
@@ -216,7 +240,7 @@ function resolveProjectPathAtBase(
   rawPath: string,
   base: string,
   extension: ".tex" | ".bib",
-  available: ReadonlySet<string> | ReadonlyMap<string, unknown>
+  available: PathLookup
 ): string | null {
   const raw = normalizeReferenceInput(rawPath);
   const normalizedBase = normalizeImportBase(base);
@@ -237,7 +261,7 @@ function extendImportBase(importBase: string, extension: string): string | null 
 function resolveCandidatePaths(
   paths: readonly (string | null)[],
   extension: ".tex" | ".bib",
-  available: ReadonlySet<string> | ReadonlyMap<string, unknown>
+  available: PathLookup
 ): string | null {
   const candidates = paths.flatMap((candidate) => {
     if (!candidate) return [];
@@ -246,7 +270,8 @@ function resolveCandidatePaths(
       : [candidate, candidate + extension];
   });
   for (const candidate of uniqueProjectPaths(candidates)) {
-    if (available.has(candidate)) return candidate;
+    const match = available(candidate);
+    if (match) return match;
   }
   return null;
 }

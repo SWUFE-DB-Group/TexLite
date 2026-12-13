@@ -3,7 +3,7 @@ import { maskLatexComments } from "../shared/latexLiterals.js";
 import { findLatexSourceIncludes } from "../shared/latexDependencies.js";
 import { forEachLatexCommand, readLatexMandatoryArguments } from "../shared/latexScanner.js";
 import type { Config } from "./config.js";
-import { isStaticLatexInclude, resolveLatexInclude, toLatexIncludeDirective, type LatexIncludeDirective } from "./latexDocumentGraph.js";
+import { isStaticLatexInclude, latexPathLookup, resolveLatexInclude, toLatexIncludeDirective, type LatexIncludeDirective } from "./latexDocumentGraph.js";
 import { listProjectFilesAsync, resolveSourcePath, safeRelativePath, type FileEntry } from "./files.js";
 
 export interface ProjectOutlineItem {
@@ -34,6 +34,7 @@ async function buildProjectOutlineAsyncFromFiles(
 ): Promise<ProjectOutlineItem[]> {
   const result: ProjectOutlineItem[] = [];
   const visited = new Set<string>();
+  const lookup = latexPathLookup(availableFiles);
   const visit = async (filePath: string, importBase: string): Promise<void> => {
     if (visited.has(filePath) || visited.size >= 200) return;
     visited.add(filePath);
@@ -49,7 +50,7 @@ async function buildProjectOutlineAsyncFromFiles(
         result.push({ path: filePath, line: event.line, level: event.level, title: event.title });
         continue;
       }
-      const included = resolveLatexInclude(event.directive, importBase, availableFiles);
+      const included = resolveLatexInclude(event.directive, importBase, lookup);
       if (included) await visit(included.path, included.importBase);
     }
   };
