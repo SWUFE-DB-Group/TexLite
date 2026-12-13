@@ -1,3 +1,5 @@
+import { readProjectOrder, saveProjectOrder } from "../projectPreferences";
+import type { ProjectCatalogFilters } from "../types";
 import { formatBytes } from "../formatBytes";
 import { lazy, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Trans, useTranslation } from "react-i18next";
@@ -6,7 +8,7 @@ import { ConfirmDialog, Modal } from "../Dialog";
 import type { DashboardData, Project, ProjectCatalogCounts, ProjectListPagination, ProjectOwnershipScope, ProjectTag, SiteConfig, TagColor, User } from "../types";
 import i18n from "../i18n";
 import { errorMessage } from "../errors";
-import { Activity, AlertTriangle, Archive, ArrowDownUp, ArrowLeft, ArrowRightLeft, BookMarked, ChevronLeft, ChevronRight, FileArchive, FolderKanban, FolderOpen, FolderPlus, Folders, LayoutGrid, List, LoaderCircle, SearchX, Sparkles, Tags, TerminalSquare, Upload, Users, X } from "lucide-react";
+import { SlidersHorizontal, Activity, AlertTriangle, Archive, ArrowDownUp, ArrowLeft, ArrowRightLeft, BookMarked, ChevronLeft, ChevronRight, FileArchive, FolderKanban, FolderOpen, FolderPlus, Folders, LayoutGrid, List, LoaderCircle, SearchX, Sparkles, Tags, TerminalSquare, Upload, Users, X } from "lucide-react";
 import { UserMenu } from "../UserMenu";
 import { SiteFooter, SiteLogo } from "./SiteChrome";
 import { UpdateNotification } from "../UpdateNotification";
@@ -21,7 +23,7 @@ import { formatRelativeTime, useRelativeTimeNow } from "../relativeTime";
 import { formatDateTime } from "../dateTime";
 import { PROJECT_DELETION_DURATION_MS, useDeletionTransitions } from "../useDeletionTransitions";
 import { useAgentAccess } from "../agents/useAgentAccess";
-import { DEFAULT_PROJECT_PAGE_SIZE, type ProjectActivityScope } from "../../shared/projectCatalog";
+import { PROJECT_ORDER_LIMIT, DEFAULT_PROJECT_PAGE_SIZE, type ProjectActivityScope } from "../../shared/projectCatalog";
 import type { ProjectIconUpdate } from "../../shared/projectIcons";
 import { readStorage, writeStorage } from "../browserStorage";
 
@@ -36,7 +38,16 @@ const subscribeCompactActions = (notify: () => void) => {
   query?.addEventListener("change", notify);
   return () => query?.removeEventListener("change", notify);
 };
-const requestKey = (ownership: ProjectOwnershipScope, activity: ProjectActivityScope, page: number, search: string, tag: string, sort: "updated" | "created") =>
+const FAVORITES = "@favorites";
+type ProjectSort = ProjectCatalogFilters["sort"];
+
+function initialProjectView() {
+  const saved = readStorage(scopedStorageKey("texlite-project-view"));
+  if (saved === "grid" || saved === "list") return saved;
+  return window.matchMedia?.("(max-width: 600px)").matches ? "list" : "grid";
+}
+
+const requestKey = (ownership: ProjectOwnershipScope, activity: ProjectActivityScope, page: number, search: string, tag: string, sort: ProjectSort) =>
   JSON.stringify([ownership, activity, page, search, tag, sort]);
 
 const SystemMetricsDialog = lazy(() => import("../SystemMetricsDialog").then((module) => ({ default: module.SystemMetricsDialog })));
@@ -113,8 +124,23 @@ export function Dashboard({ site, user, initialData, onDataChange, onUser, onPro
   const [transferUserId, setTransferUserId] = useState("");
   const [transferBusy, setTransferBusy] = useState(false);
   const [transferError, setTransferError] = useState("");
-  const [view, setView] = useState<"grid" | "list">(() => readStorage(scopedStorageKey("texlite-project-view")) === "list" ? "list" : "grid");
-  const [sort, setSort] = useState<"updated" | "created">(() => initialData?.filters.sort ?? (readStorage(scopedStorageKey("texlite-project-sort")) === "created" ? "created" : "updated"));
+  const [view, setView] = useState<"grid" | "list">(initialProjectView);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [favorites, setFavorites] = useState(() => readProjectOrder(user.id));
+  const [sort, setSort] = useState<ProjectSort>(() => {
+    const value = initialData?.filters.sort ?? readStorage(scopedStorageKey("texlite-project-sort"));
+    return value === "created" ? value : "updated";
+  });
+  const toggleFavorite = (id: string) => {
+    const current = favorites.includes(id);
+    if (!current && favorites.length >= PROJECT_ORDER_LIMIT) {
+      setError(t("ui.favoriteLimit", { count: PROJECT_ORDER_LIMIT }));
+      return;
+    }
+    const next = current ? favorites.filter(item => item !== id) : [id, ...favorites];
+    if (!saveProjectOrder(user.id, next)) { setError(t("ui.storageError")); return; }
+    setFavorites(next);
+  };
   const [browseActivity, setBrowseActivity] = useState<ProjectActivityScope>(() => initialData?.filters.browseActivity ?? "active");
   const [searchActivity, setSearchActivity] = useState<ProjectActivityScope>(() => initialData?.filters.search.trim() ? initialData.filters.activity : "all");
   const search = query.trim();
@@ -148,11 +174,12 @@ export function Dashboard({ site, user, initialData, onDataChange, onUser, onPro
     scopeKey: `${currentRequestKey}|${view}|${adminOpen}|${citationLibraryOpen}`,
     deletedKey: deletedProjectId, keyOf: projectKey, duration: PROJECT_DELETION_DURATION_MS
   });
-  const load = (scope: ProjectOwnershipScope, activity: ProjectActivityScope, pageNumber: number, search: string, tag: string, order: "updated" | "created") => {
+  const load = (scope: ProjectOwnershipScope, activity: ProjectActivityScope, pageNumber: number, search: string, tag: string, order: ProjectSort) => {
     const params = new URLSearchParams({ page: String(pageNumber), pageSize: String(DEFAULT_PROJECT_PAGE_SIZE), sort: order, scope, activity });
     if (view === "grid") params.set("previews", "1");
     if (search) params.set("search", search);
-    if (tag) params.set("tag", tag);
+    if (tag === FAVORITES) params.set("favorites", favorites.join(","));
+    else if (tag) params.set("tag", tag);
     setError("");
     const sequence = ++requestSequence.current;
     loadController.current?.abort();
@@ -174,7 +201,7 @@ export function Dashboard({ site, user, initialData, onDataChange, onUser, onPro
   useEffect(() => {
     void load(ownership, activity, page, search, tagFilter, sort);
     return () => loadController.current?.abort();
-  }, [ownership, activity, page, search, tagFilter, sort, refreshVersion, view]);
+  }, [ownership, activity, page, search, tagFilter, sort, refreshVersion, view, tagFilter === FAVORITES ? favorites : null]);
   const visibleProjectIds = resultsCurrent ? projects.map(({ id }) => id).join(",") : "";
   useEffect(() => {
     if (!visibleProjectIds || agentsOpen || adminOpen || citationLibraryOpen) return;
@@ -228,7 +255,7 @@ export function Dashboard({ site, user, initialData, onDataChange, onUser, onPro
     };
   }, [tagFiltersOpen]);
   const changeView = (next: "grid" | "list") => { setProjectMenuId(null); setView(next); writeStorage(scopedStorageKey("texlite-project-view"), next); };
-  const changeSort = (next: "updated" | "created") => { setSort(next); setPage(1); writeStorage(scopedStorageKey("texlite-project-sort"), next); };
+  const changeSort = (next: ProjectSort) => { setSort(next); setPage(1); writeStorage(scopedStorageKey("texlite-project-sort"), next); };
   const changeOwnership = (next: ProjectOwnershipScope) => {
     if (next === ownership) return;
     setOwnership(next); setPage(1); setProjectMenuId(null);
@@ -421,6 +448,7 @@ export function Dashboard({ site, user, initialData, onDataChange, onUser, onPro
   const removeFromCatalog = (project: Project, action: "delete" | "archive") => {
     setProjects((current) => current.filter((item) => item.id !== project.id));
     if (action === "delete") {
+      if (favorites.includes(project.id)) toggleFavorite(project.id);
       const scope = project.ownerId === user.id ? "owned" : "shared";
       changeActivityCount(project, Boolean(project.archived), -1);
       setCounts((current) => ({ ...current, all: Math.max(0, current.all - 1), [scope]: Math.max(0, current[scope] - 1) }));
@@ -474,7 +502,9 @@ export function Dashboard({ site, user, initialData, onDataChange, onUser, onPro
   );
   const activeTag = tags.find((tag) => tag.id === tagFilter);
   const tagFilterLabel = t("projects.filterTags");
-  const tagFilterDescription = activeTag ? `${tagFilterLabel}: ${activeTag.name}` : tagFilterLabel;
+  const favoriteFilter = tagFilter === FAVORITES;
+  const filterName = favoriteFilter ? t("ui.favorites") : activeTag?.name;
+  const tagFilterDescription = filterName ? `${tagFilterLabel}: ${filterName}` : tagFilterLabel;
 
   return <div className="page">
     <header className="topbar">
@@ -497,7 +527,13 @@ export function Dashboard({ site, user, initialData, onDataChange, onUser, onPro
       {error && <p className="error">{error}</p>}
       <div className="project-catalog-content">
         <section id="project-catalog-panel" role="tabpanel" aria-labelledby={`project-tab-${ownership}`} aria-busy={!resultsCurrent && !error}>
-          <div className="project-toolbar"><input ref={projectSearchInput} type="search" placeholder={t("projects.search")} value={query} onChange={(event) => changeSearch(event.target.value)} />
+          <div className="project-toolbar" data-expanded={filtersOpen}>
+            <input aria-label={t("projects.search")} ref={projectSearchInput} type="search" placeholder={t("projects.search")} value={query} onChange={(event) => changeSearch(event.target.value)} />
+            <button type="button" className="catalog-filters-toggle" aria-expanded={filtersOpen} aria-controls="catalog-filters"
+              title={t("ui.filters")} aria-label={t("ui.filters")} onClick={() => { setFiltersOpen(!filtersOpen); setTagFiltersOpen(false); }}>
+              <SlidersHorizontal size={16} />{(tagFilter || activity !== "active" || sort !== "updated") && <span />}
+            </button>
+            <div className="catalog-filters" id="catalog-filters">
             <div className="project-filter-row">
               <div ref={tagFilterControl} className={`project-tag-filter${tagFilter ? " has-active-filter" : ""}`}>
                 <button
@@ -511,22 +547,26 @@ export function Dashboard({ site, user, initialData, onDataChange, onUser, onPro
                   onClick={() => setTagFiltersOpen((current) => !current)}
                 >
                   <span className="project-tag-toggle-copy">
-                    <Tags className="project-tag-toggle-icon" aria-hidden size={14} />
+                    {favoriteFilter ? <span className="project-star" aria-hidden>★</span> : <Tags className="project-tag-toggle-icon" aria-hidden size={14} />}
                     {activeTag && <TagDot color={activeTag.color} />}
-                    <span className="project-tag-toggle-label">{activeTag?.name ?? tagFilterLabel}</span>
+                    <span className="project-tag-toggle-label">{filterName ?? tagFilterLabel}</span>
                   </span>
                   <ChevronRight className="project-tag-toggle-chevron" aria-hidden size={13} />
                 </button>
                 {tagFilter && <button type="button" className="project-tag-clear" title={t("projects.allTags")} aria-label={t("projects.allTags")} onClick={() => selectTagFilter("")}><X size={13} aria-hidden="true" /></button>}
                 {tagFiltersOpen && <div id="dashboard-tag-filters" className="project-tag-filters" role="group" aria-label={tagFilterLabel}>
                   <button type="button" className={!tagFilter ? "active" : ""} aria-pressed={!tagFilter} onClick={() => selectTagFilter("")}>{t("projects.allTags")}</button>
+                  <button type="button" className={favoriteFilter ? "active" : ""} aria-pressed={favoriteFilter}
+                    title={t("ui.local")} onClick={() => selectTagFilter(favoriteFilter ? "" : FAVORITES)}>
+                    <span className="project-star" aria-hidden>★</span><span>{t("ui.favorites")}</span>
+                  </button>
                   {tags.length > 0
                     ? tags.map((tag) => <button type="button" key={tag.id} className={tagFilter === tag.id ? "active" : ""} title={tag.name} aria-pressed={tagFilter === tag.id} onClick={() => selectTagFilter(tagFilter === tag.id ? "" : tag.id)}><TagDot color={tag.color} /><span>{tag.name}</span></button>)
                     : <p className="project-tag-empty">{t("tags.none")}</p>}
                 </div>}
               </div>
               <div className="project-scope" role="group" aria-label={t("projects.scope")}>
-                <button type="button" className={activity === "all" ? "active" : ""} onClick={() => changeActivity("all")} aria-pressed={activity === "all"}><Folders aria-hidden size={14} />{t("projects.allActivity")}</button>
+                <button type="button" title={t("projects.scope")} className={activity === "all" ? "active" : ""} onClick={() => changeActivity("all")} aria-pressed={activity === "all"}><Folders aria-hidden size={14} />{t("ui.allStates")}</button>
                 <button type="button" className={activity === "active" ? "active" : ""} onClick={() => changeActivity("active")} aria-pressed={activity === "active"}>
                   <FolderOpen aria-hidden size={14} />{t("projects.active")}{showProjectCounts && activeCounts[ownership] > 0 && <sup>{activeCounts[ownership]}</sup>}
                 </button>
@@ -535,7 +575,10 @@ export function Dashboard({ site, user, initialData, onDataChange, onUser, onPro
                 </button>
               </div>
             </div>
-            <label className="project-sort"><ArrowDownUp size={14} /><span>{t("projects.sortBy")}</span><select value={sort} onChange={(event) => changeSort(event.target.value as "updated" | "created")}><option value="updated">{t("projects.sortModified")}</option><option value="created">{t("projects.sortCreated")}</option></select></label><div className="view-toggle" role="group"><button type="button" className={view === "grid" ? "active" : ""} aria-pressed={view === "grid"} aria-label={t("projects.grid")} onClick={() => changeView("grid")} title={t("projects.grid")}><LayoutGrid size={15} aria-hidden="true" /></button><button type="button" className={view === "list" ? "active" : ""} aria-pressed={view === "list"} aria-label={t("projects.list")} onClick={() => changeView("list")} title={t("projects.list")}><List size={15} aria-hidden="true" /></button></div></div>
+            <label className="project-sort"><ArrowDownUp size={14} /><span>{t("projects.sortBy")}</span><select value={sort} onChange={(event) => changeSort(event.target.value as ProjectSort)}><option value="updated">{t("projects.sortModified")}</option><option value="created">{t("projects.sortCreated")}</option>
+            </select></label>
+            </div>
+            <div className="view-toggle" role="group"><button type="button" className={view === "grid" ? "active" : ""} aria-pressed={view === "grid"} aria-label={t("projects.grid")} onClick={() => changeView("grid")} title={t("projects.grid")}><LayoutGrid size={15} aria-hidden="true" /></button><button type="button" className={view === "list" ? "active" : ""} aria-pressed={view === "list"} aria-label={t("projects.list")} onClick={() => changeView("list")} title={t("projects.list")}><List size={15} aria-hidden="true" /></button></div></div>
       {!resultsCurrent && !error && <div className="sr-only" role="status">{t("common.loading")}</div>}
       <div className={`project-grid ${view === "list" ? "list-view" : ""}${projectMenuId ? " project-list-menu-active" : ""}`}>
         {!resultsCurrent && !error && displayedProjects.length === 0 && Array.from({ length: 6 }, (_, index) => (
@@ -594,6 +637,7 @@ export function Dashboard({ site, user, initialData, onDataChange, onUser, onPro
             onAssignTags={() => { setTagAssignmentError(""); setTagProject(project); }}
             onRename={() => { setRenameError(""); setRenameProject(project); setRenameValue(project.name); }}
             onDuplicate={() => { setDuplicateError(""); setDuplicateProject(project); setDuplicateValue(`${project.name} (1)`); }}
+            favorite={favorites.includes(project.id)} onFavorite={() => toggleFavorite(project.id)}
             onArchive={() => void toggleArchive(project)}
             onTransfer={() => void openTransfer(project)}
             onDelete={() => { setDeleteProject(project); setDeleteError(""); }}
@@ -617,6 +661,7 @@ export function Dashboard({ site, user, initialData, onDataChange, onUser, onPro
             onAssignTags={() => { setTagAssignmentError(""); setTagProject(project); }}
             onRename={() => { setRenameError(""); setRenameProject(project); setRenameValue(project.name); }}
             onDuplicate={() => { setDuplicateError(""); setDuplicateProject(project); setDuplicateValue(`${project.name} (1)`); }}
+            favorite={favorites.includes(project.id)} onFavorite={() => toggleFavorite(project.id)}
             onArchive={() => void toggleArchive(project)}
             onTransfer={() => void openTransfer(project)}
             onDelete={() => { setDeleteProject(project); setDeleteError(""); }}

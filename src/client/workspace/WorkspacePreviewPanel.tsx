@@ -97,6 +97,7 @@ export function WorkspacePreviewPanel({
   const warnings = compileDiagnostics?.warnings ?? [];
   const errors = compileDiagnostics?.errors ?? [];
   const { t } = useTranslation();
+  const [toolbarHost, setToolbarHost] = useState<HTMLDivElement | null>(null);
   const [displayedPdfUrl, setDisplayedPdfUrl] = useState("");
   const displayedPdfUrlRef = useRef("");
   const updateDisplayedPdfUrl = (loadedUrl: string) => {
@@ -121,14 +122,21 @@ export function WorkspacePreviewPanel({
     <Panel id="preview" minSize="22%">
       <div className="workspace-preview-region">
       <div className={`workspace-output-layout${commentsOpen ? " has-comments" : ""}`}>
-      {mobileSync && !commentsOpen && previewTab === "pdf" && <WorkspaceMobileSyncButton direction="source"
-        disabled={!pdfViewport || !canSyncWithDisplayedPdf} onClick={syncVisiblePdfToSource} />}
-      {mobileSync && !commentsOpen && shownMarkdown && <WorkspaceMobileSyncButton direction="source" label={t("editor.markdown.showInSource")}
-        disabled={shownMarkdown.source === null} onClick={showMarkdownInSource} />}
         <WorkspaceCommentsSlot open={commentsOpen} onHost={onCommentsHost} />
       <section className="preview-panel">
-        <WorkspacePreviewHeader mainFile={activeMainFile} targetLabel={pdfTargetLabel} compiledAt={pdfCompiledAt} compiledLabel={pdfCompiledLabel} engine={pdfEngine} sizeBytes={pdfSizeBytes}
-          downloadUrl={pdfDownloadUrl} activeSurface={previewTab} onSelect={selectPreviewTab} diagnosticCount={warnings.length + errors.length} markdownFile={markdown?.path} compiling={compileBusy} />
+        <div className="preview-header">
+          <WorkspacePreviewHeader mainFile={activeMainFile} targetLabel={pdfTargetLabel}
+            compiledAt={pdfCompiledAt} compiledLabel={pdfCompiledLabel} engine={pdfEngine} sizeBytes={pdfSizeBytes}
+            downloadUrl={pdfDownloadUrl} activeSurface={previewTab} onSelect={selectPreviewTab}
+            diagnosticCount={warnings.length + errors.length} markdownFile={markdown?.path} compiling={compileBusy}
+            mobileAction={mobileSync && !commentsOpen && <>
+              {previewTab === "pdf" && <WorkspaceMobileSyncButton direction="source"
+                disabled={!pdfViewport || !canSyncWithDisplayedPdf} onClick={syncVisiblePdfToSource} />}
+              {shownMarkdown && <WorkspaceMobileSyncButton direction="source" label={t("editor.markdown.showInSource")}
+                disabled={shownMarkdown.source === null} onClick={showMarkdownInSource} />}
+            </>} />
+          <div className="preview-controls" ref={setToolbarHost} />
+        </div>
         {previewTab === "diagnostics" && <div className="preview-subtabs" role="tablist" aria-label={t("editor.outputTabs")}>
           <button role="tab" aria-selected={diagnosticTab === "log"} className={diagnosticTab === "log" ? "active" : ""} onClick={() => selectPreviewTab("log")}><Logs size={13} />{t("editor.log")}</button>
           <button role="tab" aria-selected={diagnosticTab === "warnings"} className={diagnosticTab === "warnings" ? "active" : ""} onClick={() => selectPreviewTab("warnings")}><AlertTriangle size={13} />{t("editor.warnings")}<span>{warnings.length}</span></button>
@@ -138,7 +146,7 @@ export function WorkspacePreviewPanel({
           <button role="tab" aria-selected={diagnosticTab === "clean"} className={diagnosticTab === "clean" ? "active" : ""} onClick={() => selectPreviewTab("clean")}><Eraser size={13} />{t("editor.clean")}</button>
         </div>}
         <div className={`preview-content preview-${previewTab} ${previewTab === "diagnostics" ? `preview-${diagnosticTab}` : ""}`}>
-          {previewTab === "pdf" && (pdfUrl ? <Suspense fallback={<div className="pdf-loading-state" role="status" aria-live="polite"><LoaderCircle className="spin" size={24} /><span>{t("editor.loadingPdf")}</span></div>}><PdfPreview key={pdfViewMemory?.key} viewMemory={pdfViewMemory} url={pdfUrl} loadingMode={pdfLoadingMode} target={pdfTarget} compiling={compileBusy} showOutline={showPdfOutline} onDisplayedUrlChange={updateDisplayedPdfUrl} onViewportLocation={(page, x, y) => { if (displayedPdfUrlRef.current === pdfUrl) onSetPdfViewport({ page, x, y }); }} onDoubleClickLocation={(page, x, y) => { if (displayedPdfUrlRef.current !== pdfUrl || !canSyncWithDisplayedPdf) return; onSetPdfViewport({ page, x, y }); void syncPdfToSource(page, x, y); }} /></Suspense>
+          {previewTab === "pdf" && (pdfUrl ? <Suspense fallback={<div className="pdf-loading-state" role="status" aria-live="polite"><LoaderCircle className="spin" size={24} /><span>{t("editor.loadingPdf")}</span></div>}><PdfPreview toolbarHost={toolbarHost} key={pdfViewMemory?.key} viewMemory={pdfViewMemory} url={pdfUrl} loadingMode={pdfLoadingMode} target={pdfTarget} compiling={compileBusy} showOutline={showPdfOutline} onDisplayedUrlChange={updateDisplayedPdfUrl} onViewportLocation={(page, x, y) => { if (displayedPdfUrlRef.current === pdfUrl) onSetPdfViewport({ page, x, y }); }} onDoubleClickLocation={(page, x, y) => { if (displayedPdfUrlRef.current !== pdfUrl || !canSyncWithDisplayedPdf) return; onSetPdfViewport({ page, x, y }); void syncPdfToSource(page, x, y); }} /></Suspense>
             : pdfLoading ? <div className="pdf-loading-state" role="status" aria-live="polite"><LoaderCircle className="spin" size={24} /><span>{t("editor.loadingPdf")}</span></div>
               : <div className="preview-empty preview-empty-uncompiled" role="status" aria-live="polite">
                 <span className="preview-empty-icon" aria-hidden="true">{compileBusy ? <LoaderCircle className="spin" size={26} /> : <PdfDocumentIcon size={32} />}</span>
@@ -152,8 +160,8 @@ export function WorkspacePreviewPanel({
                 reveal={shownMarkdown.reveal} onOpenPath={shownMarkdown.onOpenPath} onJumpToLine={shownMarkdown.onShowLine} />
             </Suspense>)}
           {previewTab === "diagnostics" && diagnosticTab === "log" && <CompileOutput lines={compileLog ? compileLog.split("\n") : []} empty={compileBusy ? t("editor.compiling") : t("editor.noLog")} />}
-          {previewTab === "diagnostics" && diagnosticTab === "warnings" && <CompileDiagnosticOutput tone="warning" diagnostics={warnings} files={files} empty={t("editor.noWarnings")} onJump={(path, line, column) => { if (workspaceLayout === "pdf-only") changeWorkspaceLayout("editor-pdf"); jumpToSource(path, line, column); }} />}
-          {previewTab === "diagnostics" && diagnosticTab === "errors" && <CompileDiagnosticOutput tone="error" diagnostics={errors} files={files} empty={t("editor.noErrors")} onJump={(path, line, column) => { if (workspaceLayout === "pdf-only") changeWorkspaceLayout("editor-pdf"); jumpToSource(path, line, column); }} />}
+          {previewTab === "diagnostics" && diagnosticTab === "warnings" && <CompileDiagnosticOutput onLog={() => selectPreviewTab("log")} tone="warning" diagnostics={warnings} files={files} empty={t("editor.noWarnings")} onJump={(path, line, column) => { if (workspaceLayout === "pdf-only") changeWorkspaceLayout("editor-pdf"); jumpToSource(path, line, column); }} />}
+          {previewTab === "diagnostics" && diagnosticTab === "errors" && <CompileDiagnosticOutput onLog={() => selectPreviewTab("log")} tone="error" diagnostics={errors} files={files} empty={t("editor.noErrors")} onJump={(path, line, column) => { if (workspaceLayout === "pdf-only") changeWorkspaceLayout("editor-pdf"); jumpToSource(path, line, column); }} />}
           {previewTab === "diagnostics" && diagnosticTab === "artifacts" && <CompileArtifacts projectId={projectId} mainFile={activeMainFile} artifacts={artifacts} submission={submission} preview={artifactPreview} loading={artifactLoading} onView={(artifact) => void viewArtifact(artifact)} />}
           {previewTab === "diagnostics" && diagnosticTab === "fonts" && <PdfFontsPanel key={`${projectId}:${activeMainFile}:${pdfUrl}`} projectId={projectId} mainFile={activeMainFile} pdfUrl={pdfUrl} />}
           {previewTab === "diagnostics" && diagnosticTab === "clean" && <CompileCleanup mainFile={activeMainFile} disabled={readOnly || !collaborationSynced || compileBusy} cleaning={cleaning} onCleanCache={() => onSetCleanMode("cache")} onCleanArtifacts={() => onSetCleanMode("artifacts")} />}

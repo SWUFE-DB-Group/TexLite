@@ -29,10 +29,13 @@ function render(overrides: Partial<WorkspacePreviewPanelProps> = {}): string {
 }
 
 describe("uncompiled PDF preview", () => {
-  it("places the producing engine before the PDF size and timestamp", async () => {
+  it("shows size and timestamp without a hover tooltip on the PDF tab", async () => {
     await i18n.changeLanguage("en");
     const html = render({ pdfEngine: "xelatex", pdfSizeBytes: 2048, pdfCompiledLabel: "12/03 14:30" });
-    expect(html).toContain("<small>XeLaTeX · 2.0 KB · Updated 12/03 14:30</small>");
+    const tab = html.match(/<button[^>]*class="pdf-tab[^>]*>/)?.[0];
+    expect(tab).toContain("XeLaTeX");
+    expect(tab).not.toMatch(/ title=|data-tooltip|data-texlite-tooltip-always/);
+    expect(html).toContain("<small>2.0 KB · Updated 12/03 14:30</small>");
   });
 
   it("places on-demand font diagnostics before recovery", () => {

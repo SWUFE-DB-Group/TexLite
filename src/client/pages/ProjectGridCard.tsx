@@ -62,6 +62,7 @@ export function ProjectGridCard({ removing, onRemovalEnd, onOpenProject, onOpenM
         <ProjectPermissionBadge permission={project.permission} t={t} className="project-card-permission" />
         <ProjectPaper preview={project.preview} />
         <TagMarquee className="project-card-tags" title={project.tags.map((tag) => tag.name).join(", ")}>
+          {menu.favorite && <span className="tag project-star" title={t("ui.favorites")} aria-label={t("ui.favorites")}>★</span>}
           {project.tags.map((tag) => <span className={`tag tag-${tag.color}`} key={tag.id}>
             <span className="tag-dot" aria-hidden="true" /><span className="tag-label">{tag.name}</span>
           </span>)}

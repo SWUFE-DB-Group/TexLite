@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import type { ReactNode } from "react";
-import { AlertCircle, AlertTriangle, AlignLeft, BookMarked, BookOpen, CheckCircle2, Eye, FileCheck2, FileCog, Keyboard, ListTree, LoaderCircle, MessageCircleQuestion, Palette, PanelsTopLeft, PencilLine, RefreshCw, Settings, Sigma, SpellCheck, SpellCheck2, Terminal, Type, WrapText, X } from "lucide-react";
+import { AlertCircle, AlertTriangle, AlignLeft, BookMarked, BookOpen, CheckCircle2, Eye, FileCheck2, FileCog, Keyboard, ListTree, LoaderCircle, Moon, MessageCircleQuestion, Palette, PanelsTopLeft, PencilLine, RefreshCw, Settings, Sigma, SpellCheck, SpellCheck2, Terminal, Type, WrapText, X } from "lucide-react";
 import { api, isAbortError } from "../api";
 import { texFmtToolStatus, type ClientToolRuntimeState } from "../clientToolStatus";
 import { editorFonts, preferredSpellCheckProvider, type EditorPreferences } from "../editorPreferences";
@@ -284,6 +284,13 @@ export function ProjectSettings({ onClose, project, projectId, site, files, dict
           <label className="editor-checkbox"><input type="checkbox" aria-describedby="settings-pdf-outline-hint" checked={appearancePreferences.showPdfOutline} onChange={(event) => applyAppearancePreferences({ ...appearancePreferences, showPdfOutline: event.target.checked })} /><ListTree size={15} aria-hidden="true" /><span>{t("projectSettings.showPdfOutline")}</span></label>
           <p className="field-hint" id="settings-pdf-outline-hint"><Trans i18nKey="projectSettings.showPdfOutlineHint"
             values={{ latex: String.raw`\usepackage[hidelinks]{hyperref}` }} components={{ code: <code /> }} /></p>
+        </div>
+        <div className="editor-preference">
+          <label className="editor-checkbox">
+            <input type="checkbox" checked={appearancePreferences.dimPdfPaper}
+              onChange={(event) => applyAppearancePreferences({ ...appearancePreferences, dimPdfPaper: event.target.checked })} />
+            <Moon size={15} aria-hidden="true" /><span>{t("projectSettings.dimPdfPaper")}</span>
+          </label>
         </div>
       </SettingsGroup>
       <SettingsGroup id="settings-group-writing" icon={<SpellCheck2 size={15} aria-hidden />} title={t("projectSettings.groupWriting")}>

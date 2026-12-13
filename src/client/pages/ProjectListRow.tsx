@@ -27,7 +27,7 @@ export function ProjectListRow({
   onAssignTags,
   onRename,
   onDuplicate,
-  onArchive,
+  favorite, onFavorite, onArchive,
   onTransfer,
   onDelete,
   onChooseIcon
@@ -49,6 +49,8 @@ export function ProjectListRow({
   onAssignTags: () => void;
   onRename: () => void;
   onDuplicate: () => void;
+  favorite?: boolean;
+  onFavorite?: () => void;
   onArchive: () => void;
   onTransfer: () => void;
   onDelete: () => void;
@@ -101,8 +103,9 @@ export function ProjectListRow({
           </button>}
         </span>}
       </span>
-      {project.tags?.length > 0 && <button type="button" className="project-list-cell-open project-list-tags-open" tabIndex={-1} onClick={onOpenProject} aria-label={openLabel}>
-        <TagMarquee className="project-list-tags">{project.tags.map((tag) => <span className={`tag tag-${tag.color}`} key={tag.id} title={tag.name}>
+      {(favorite || project.tags?.length > 0) && <button type="button" className="project-list-cell-open project-list-tags-open" tabIndex={-1} onClick={onOpenProject} aria-label={openLabel}>
+        <TagMarquee className="project-list-tags">{favorite && <span className="tag project-star" title={t("ui.favorites")} aria-label={t("ui.favorites")}>★</span>}
+          {project.tags.map((tag) => <span className={`tag tag-${tag.color}`} key={tag.id} title={tag.name}>
           <span className="tag-dot" aria-hidden="true" /><span className="tag-label">{tag.name}</span>
         </span>)}</TagMarquee>
       </button>}
@@ -132,6 +135,7 @@ export function ProjectListRow({
       onAssignTags={onAssignTags}
       onRename={onRename}
       onDuplicate={onDuplicate}
+      favorite={favorite} onFavorite={onFavorite}
       onArchive={onArchive}
       onTransfer={onTransfer}
       onDelete={onDelete}

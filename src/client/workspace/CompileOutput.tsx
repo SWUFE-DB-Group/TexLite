@@ -11,8 +11,18 @@ import { LATEX_ENGINE_LABELS, isLatexEngine } from "../../shared/latexEngines";
 import { SubmissionPackage } from "./SubmissionPackage";
 import type { SubmissionPackagePreview } from "../../shared/submissionPackage";
 
-export function CompileDiagnosticOutput({ diagnostics, files, empty, tone, onJump }: {
+function diagnosticHelp(message: string) {
+  if (/Undefined control sequence/i.test(message)) return "ui.command";
+  if (/Missing \$ inserted|math mode/i.test(message)) return "ui.math";
+  if (/Missing } inserted|Too many }|Runaway argument/i.test(message)) return "ui.braces";
+  if (/not found|can't find file/i.test(message)) return "ui.missing";
+  if (/(citation|reference).*undefined/i.test(message)) return "ui.reference";
+  return null;
+}
+
+export function CompileDiagnosticOutput({ diagnostics, files, empty, tone, onJump, onLog }: {
   diagnostics: CompileDiagnostic[];
+  onLog?: () => void;
   files: FileEntry[];
   empty: string;
   tone: "warning" | "error";
@@ -24,11 +34,17 @@ export function CompileDiagnosticOutput({ diagnostics, files, empty, tone, onJum
   return <div className={`compile-diagnostic-list compile-${tone}`}>{diagnostics.map((diagnostic, index) => {
     const projectPath = resolveDiagnosticPath(diagnostic.file, files, diagnostic.windowsPath);
     const canJump = Boolean(projectPath && diagnostic.line);
-    return <button type="button" disabled={!canJump} className="compile-diagnostic-row" key={`${diagnostic.phase}-${diagnostic.file ?? ""}-${diagnostic.line ?? 0}-${index}`} onClick={() => {
+    const help = diagnosticHelp(diagnostic.message);
+    const unparsed = diagnostic.phase === "system" && diagnostic.message.includes("without a parsed diagnostic");
+    return <div className="diagnostic-item" key={`${diagnostic.phase}-${diagnostic.file ?? ""}-${diagnostic.line ?? 0}-${index}`}>
+    <button type="button" disabled={!canJump} className="compile-diagnostic-row" onClick={() => {
       if (projectPath && diagnostic.line) onJump(projectPath, diagnostic.line, diagnostic.column ?? 1);
     }}>
-      <Icon size={15} /><span><strong>{diagnostic.message}</strong><small>{isLatexEngine(diagnostic.phase) ? LATEX_ENGINE_LABELS[diagnostic.phase] : diagnostic.phase}{projectPath ? ` · ${projectPath}${diagnostic.line ? `:${diagnostic.line}` : ""}` : diagnostic.line ? ` · ${t("editor.lineNumber", { line: diagnostic.line })}` : ""}</small></span>
-    </button>;
+      <Icon size={15} /><span><strong>{unparsed ? t("ui.noDiagnostic") : diagnostic.message}</strong><small>{isLatexEngine(diagnostic.phase) ? LATEX_ENGINE_LABELS[diagnostic.phase] : diagnostic.phase}{projectPath ? ` · ${projectPath}${diagnostic.line ? `:${diagnostic.line}` : ""}` : diagnostic.line ? ` · ${t("editor.lineNumber", { line: diagnostic.line })}` : ""}</small></span>
+    </button>
+    {help && <details><summary>{t("ui.help")}</summary>{t(help)}</details>}
+    {!canJump && onLog && <button type="button" className="diagnostic-log" onClick={onLog}>{t("ui.raw")}</button>}
+    </div>;
   })}</div>;
 }
 

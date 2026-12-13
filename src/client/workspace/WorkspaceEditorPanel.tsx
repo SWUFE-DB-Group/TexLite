@@ -135,11 +135,12 @@ export function WorkspaceEditorPanel({
       {formatControls.busy ? <LoaderCircle className="spin" size={15} aria-hidden="true" /> : <AlignLeft size={15} aria-hidden="true" />}
     </button>
   ) : null;
-  const editorContextActions = searchAction || formatAction ? (
+  const editorContextActions = searchAction || formatAction || mobileSync ? (
     <>
       {searchAction}
       {searchAction && formatAction && <span className="editor-actions-divider" aria-hidden="true" />}
       {formatAction}
+      {mobileSync && <WorkspaceMobileSyncButton direction="pdf" {...mobileSync} />}
     </>
   ) : null;
   const showContextBar = Boolean(figurePdf) || (!showTabs && Boolean(editorContextActions));
@@ -159,7 +160,6 @@ export function WorkspaceEditorPanel({
         </Suspense>
         </div>
         {editorNotice && <div className="editor-centered-notice" role="status" aria-live="polite">{editorNotice}</div>}
-        {mobileSync && <WorkspaceMobileSyncButton direction="pdf" {...mobileSync} />}
       </div>}
     </EditorTerminalLayout>
   </Panel>;

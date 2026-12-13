@@ -6,23 +6,23 @@
   --ui-control-height: 32px;
   --ui-control-font-size: 12px;
   --ui-control-radius: 6px;
-  --ui-menu-font-size: 11px;
+  --ui-menu-font-size: 12px;
   --ui-touch-target: 44px;
 
   /* Surfaces */
-  --ui-page: #f3f5f2;
+  --ui-page: #f6f7f8;
   --ui-surface: #ffffff;
   --ui-raised: #ffffff;
-  --ui-subtle: #edf1ed;
+  --ui-subtle: #f5f6f7;
   --ui-hover: #e5ece7;
 
   /* Borders */
   --ui-border-subtle: #e5eae6;
-  --ui-border: #d5ddd7;
+  --ui-border: #e1e4e8;
   --ui-border-strong: #b6c4ba;
 
   /* Ink */
-  --ui-text: #1f2b24;
+  --ui-text: #202824;
   --ui-muted: #55635a;
   --muted: var(--ui-muted);
 
@@ -34,7 +34,7 @@
 
   /* Brand & primary actions */
   --ui-accent: #176b44;
-  --ui-accent-bg: #e5f1ea;
+  --ui-accent-bg: #e7f3ec;
   --ui-accent-border: #8eb89e;
   --ui-primary-bg: #176b44;
   --ui-primary-hover: #125837;
@@ -45,7 +45,7 @@
   --ui-compile-border: #cbe0d2;
 
   /* Project cards */
-  --ui-project-icon-border: #d5ddd7;
+  --ui-project-icon-border: #e1e4e8;
   --ui-project-paper: #ffffff;
 
   /* Semantic feedback */
@@ -71,7 +71,7 @@
   --ui-switch-on-bg: #1f734b;
 
   /* PDF stage & code/log/diff surfaces */
-  --ui-pdf-stage: #e3e7e3;
+  --ui-pdf-stage: #e5e7eb;
   --ui-pdf-stage-text: #34443b;
   --ui-pdf-stage-muted: #58675e;
   --ui-pdf-scrollbar-track: #d7dcd7;
@@ -126,12 +126,12 @@
 
   /* Surfaces: harmonized pine-charcoal neutral ramp */
   --ui-page: #1a1f1e;
-  --ui-header-bg: #1f2b27;
+  --ui-header-bg: #16241f;
   --ui-header-text: #eef2ee;
   --ui-header-muted: #b4c1b9;
   --ui-header-focus: #bed4c6;
   --ui-surface: #222827;
-  --ui-raised: #2a3130;
+  --ui-raised: #303836;
   --ui-subtle: #1e2423;
   --ui-hover: #313b39;
 

@@ -1,6 +1,6 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import type { TFunction } from "i18next";
-import { Archive, ArchiveRestore, ArrowRightLeft, Copy, Download, MoreHorizontal, Pencil, Tags, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, ArrowRightLeft, Copy, Download, Star, StarOff, MoreHorizontal, Pencil, Tags, Trash2 } from "lucide-react";
 import type { Project, User } from "../types";
 import { appPath } from "../basePath";
 
@@ -26,6 +26,8 @@ export interface ProjectActionMenuProps {
   onAssignTags: () => void;
   onRename: () => void;
   onDuplicate: () => void;
+  favorite?: boolean;
+  onFavorite?: () => void;
   onArchive: () => void;
   onTransfer: () => void;
   onDelete: () => void;
@@ -44,7 +46,7 @@ export function ProjectActionMenu({
   onAssignTags,
   onRename,
   onDuplicate,
-  onArchive,
+  favorite, onFavorite, onArchive,
   onTransfer,
   onDelete
 }: ProjectActionMenuProps) {
@@ -71,6 +73,7 @@ export function ProjectActionMenu({
   }, [menuOpen, onCloseMenu]);
 
   const menuItems: ProjectMenuItem[] = [
+    ...(onFavorite ? [{ id: "favorite", label: t(favorite ? "ui.unstar" : "ui.star"), icon: favorite ? <StarOff aria-hidden size={15} /> : <Star aria-hidden size={15} />, section: "main" as const, onSelect: onFavorite }] : []),
     { id: "tags", label: t("tags.assign"), icon: <Tags aria-hidden size={15} />, section: "main", onSelect: onAssignTags },
     ...(canRename ? [{ id: "rename", label: t("projects.rename"), icon: <Pencil aria-hidden size={15} />, section: "main" as const, onSelect: onRename }] : []),
     ...(canDuplicate ? [{ id: "duplicate", label: t("projects.duplicate"), icon: <Copy aria-hidden size={15} />, section: "main" as const, onSelect: onDuplicate }] : []),

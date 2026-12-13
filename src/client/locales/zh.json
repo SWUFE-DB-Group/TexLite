@@ -1,4 +1,24 @@
 {
+  "ui": {
+    "count_one": "共 {{count}} 条",
+    "count_other": "共 {{count}} 条",
+    "raw": "查看原始日志",
+    "noDiagnostic": "未能定位错误，请在日志中查看首条报错。",
+    "help": "排查建议",
+    "command": "检查命令拼写，确认已在导言区引入对应宏包。",
+    "math": "检查数学定界符是否配对，正文中的下划线需要转义。",
+    "braces": "检查本行及前几行的花括号是否配对。",
+    "missing": "检查路径、文件名大小写，以及所需文件或宏包是否存在。",
+    "reference": "检查标签或引用键，更新引用后重新编译。",
+    "filters": "筛选与排序",
+    "allStates": "全部状态",
+    "star": "加入收藏",
+    "unstar": "取消收藏",
+    "favorites": "收藏",
+    "storageError": "无法保存收藏，请检查浏览器存储设置。",
+    "favoriteLimit": "此浏览器最多可收藏 {{count}} 个项目。",
+    "local": "保存在此浏览器"
+  },
   "lazyLoad": {
     "recoveryHint": "此功能未能加载。请尽可能保存修改，然后刷新页面。"
   },
@@ -656,6 +676,7 @@
     "dictionary": "项目词典", "dictionaryDescription": "Harper 会忽略这些单词的拼写问题。项目成员共享此词典。", "dictionaryPlaceholder": "添加自定义词", "addWord": "添加词", "dictionaryEmpty": "暂未添加自定义词。",
     "harperCliStatus": { "checking": "检测中", "available": "可用", "unavailable": "不可用", "error": "状态未知" }, "harperCliRetry": "重新检测 Harper CLI",
     "showTooltips": "显示界面悬停提示",
+    "dimPdfPaper": "深色主题下调暗 PDF 纸张",
     "showPdfOutline": "显示 PDF 大纲",
     "showPdfOutlineHint": "大纲来自 PDF 内嵌书签。如果模板允许，可在 LaTeX 导言区添加 <code>{{latex}}</code>，再重新编译。",
     "lineWrapping": "自动换行", "mathPreviewOnHover": "悬停预览数学公式", "citationHover": "悬停显示引用信息", "spellCheck": "启用拼写检查", "vimMode": "Vim 键位", "vimModeDescription": "在当前编辑器中使用 Vim 的普通、插入和可视模式。", "vimHelp": "查看帮助", "formatOnCompile": "编译前自动格式化 LaTeX", "formatRequiresWrite": "需要项目编辑权限才能使用格式化。", "formatterDescription": "LaTeX 使用 tex-fmt，BibTeX 使用 bibtex-tidy。", "formatterInstall": "查看 tex-fmt", "bibtexTidyInstall": "查看 bibtex-tidy", "texFmtOptions": "tex-fmt 参数（TOML）", "texFmtOptionsPlaceholder": "wrap = false", "openFilesInTabs": "在编辑器标签页中打开文件", "writingIssues_one": "发现 {{count}} 个写作问题（去重后 {{uniqueCount}} 个）", "writingIssues_other": "发现 {{count}} 个写作问题（去重后 {{uniqueCount}} 个）", "spellCheckFirst": "第一个写作问题", "spellCheckPrevious": "上一个写作问题", "spellCheckNext": "下一个写作问题", "spellCheckLast": "最后一个写作问题", "spellCheckPosition": "第 {{current}}/{{total}} 个",

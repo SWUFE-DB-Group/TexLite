@@ -1613,6 +1613,14 @@ fs.writeFileSync(args.find((arg) => arg.startsWith("-outdir=")).slice(8) + "/arc
     });
     expect(secondPage.json().projects).toHaveLength(1);
     expect(secondPage.json().pagination).toMatchObject({ page: 2, pageSize: 32, total: 33, totalPages: 2 });
+    const favoriteId = secondPage.json().projects[0].id;
+    for (const ids of ["", "missing," + favoriteId]) {
+      const filtered = await app.inject({
+        method: "GET", url: `/api/projects?search=${encodeURIComponent(prefix)}&favorites=${ids}&pageSize=1`, headers: { cookie }
+      });
+      expect(filtered.json().projects.map((p: { id: string }) => p.id)).toEqual(ids ? [favoriteId] : []);
+      expect(filtered.json().pagination.total).toBe(ids ? 1 : 0);
+    }
     const smallerPage = await app.inject({
       method: "GET", url: `/api/projects?search=${encodeURIComponent(prefix)}&page=2&pageSize=5`, headers: { cookie }
     });

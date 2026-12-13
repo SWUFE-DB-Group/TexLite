@@ -1,6 +1,6 @@
 import { formatBytes } from "../formatBytes";
 import { useTranslation } from "react-i18next";
-import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, FilePlus2, FolderOpen, Hash, ListTree, LoaderCircle, Move, RefreshCw, Trash2, Upload, X } from "lucide-react";
+import { Star, AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, FilePlus2, FolderOpen, Hash, ListTree, LoaderCircle, Move, RefreshCw, Trash2, Upload, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type AnimationEvent, type ChangeEvent, type DragEvent, type RefObject } from "react";
 import { Panel, type PanelImperativeHandle } from "react-resizable-panels";
 import type { FileEntry, Project } from "../types";
@@ -110,7 +110,7 @@ export function WorkspaceFilePanel({
     setDraggedEntry(null);
     setDropTargetFolder(null);
   };
-  const content = <WorkspaceSidebarLayout phone={Boolean(phoneDrawer)} files={
+  const content = <WorkspaceSidebarLayout fewFiles={visibleEntries.length <= 5} phone={Boolean(phoneDrawer)} files={
       <section className={`files-panel${fileDragActive ? " drop-active" : ""}`} onDragEnter={(event) => { if (isInternalPathDrag(event.dataTransfer)) { event.preventDefault(); return; } if (!event.dataTransfer.types.includes("Files")) return; event.preventDefault(); if (!readOnly && !uploadingFiles) setFileDragActive(true); }} onDragOver={(event) => { if (isInternalPathDrag(event.dataTransfer)) { event.preventDefault(); event.dataTransfer.dropEffect = "move"; return; } if (!event.dataTransfer.types.includes("Files")) return; event.preventDefault(); event.dataTransfer.dropEffect = readOnly || uploadingFiles ? "none" : "copy"; }} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFileDragActive(false); }} onDrop={(event) => { if (isInternalPathDrag(event.dataTransfer)) { event.preventDefault(); event.stopPropagation(); return; } event.preventDefault(); setFileDragActive(false); if (readOnly || uploadingFiles) return; const files = Array.from(event.dataTransfer.files); if (containsDroppedFolder(event.dataTransfer) || files.length === 0) { onError(t("editor.dropFoldersUnsupported")); return; } void uploadFiles(files); }}>
         <div className="panel-title">
           <span className="panel-title-label">{t("common.files")}</span>
@@ -182,9 +182,9 @@ export function WorkspaceFilePanel({
             const prepare = isDrawioFile(entry.path) && entry.textContent !== false && (entry.size ?? 0) <= 5 * 1024 * 1024 ? prepareDiagram : undefined;
             const persisted = persistedSourceSizes?.get(entry.path);
             const size = persisted && persisted.mtimeMs >= (entry.mtimeMs ?? -Infinity) ? persisted.size : entry.size;
-            return <div {...transition} className={`file-entry${selectedFolder === null && selectedFile === entry.path ? " active" : ""}${draggedEntry?.path === entry.path ? " move-drag-source" : ""}`} style={{ paddingLeft: `${depth * 13 + 18}px` }} key={entry.path}>
+            return <div {...transition} className={`file-entry${selectedFolder === null && selectedFile === entry.path ? " active" : ""}${draggedEntry?.path === entry.path ? " move-drag-source" : ""}`} style={{ paddingLeft: `calc(${depth * 13}px + var(--file-indent, 18px))` }} key={entry.path}>
               <button type="button" className="file-entry-main" onPointerEnter={prepare} onFocus={prepare} onPointerDown={prepare}
-                draggable={!readOnly} onDragStart={(event) => { suppressClickUntil.current = Date.now() + 500; startPathDrag(event, entry, setDraggedEntry); }} onDragEnd={clearMoveDrag} onClick={() => { if (suppressClickUntil.current > Date.now()) { suppressClickUntil.current = 0; return; } openFile(entry); }}><FileTypeIcon path={entry.path} /><span>{name}</span>{configuredMainDocument && <small>{t("editor.currentMainShort")}</small>}</button>
+                draggable={!readOnly} onDragStart={(event) => { suppressClickUntil.current = Date.now() + 500; startPathDrag(event, entry, setDraggedEntry); }} onDragEnd={clearMoveDrag} onClick={() => { if (suppressClickUntil.current > Date.now()) { suppressClickUntil.current = 0; return; } openFile(entry); }}><FileTypeIcon path={entry.path} /><FileLabel name={name ?? entry.path} />{configuredMainDocument && <small title={t("editor.currentMainShort")}><Star size={11} aria-hidden="true" /><span>{t("editor.currentMainShort")}</span></small>}</button>
               {showFileSizes && typeof size === "number" && <span className="file-entry-size">{formatBytes(size)}</span>}
               {!readOnly && <button type="button" className="file-entry-action" title={t("editor.move")} aria-label={t("editor.move")} onClick={() => { setMoveEntry(entry); setMoveName(name ?? ""); setMoveDestination(""); }}><Move size={13} /></button>}
               <FileEntryActionsMenu name={name ?? entry.path} downloadUrl={appPath(`/api/projects/${project.id}/file/raw?path=${encodeURIComponent(entry.path)}&download=1`)}
@@ -199,7 +199,7 @@ export function WorkspaceFilePanel({
     } />;
   const panel = phoneDrawer ? <WorkspaceMobileDrawer files open={phoneDrawer.open} title={t("common.files")} onClose={phoneDrawer.onClose}>
     <button className="workspace-mobile-files-close" type="button" aria-label={t("common.close")} onClick={phoneDrawer.onClose}><X size={18} /></button>{content}
-  </WorkspaceMobileDrawer> : <Panel id="files" panelRef={filesPanel} defaultSize="16%" minSize="12%" maxSize="30%" collapsible collapsedSize="0%" onResize={(size) => setFilesCollapsed(size.asPercentage === 0)}>{content}</Panel>;
+  </WorkspaceMobileDrawer> : <Panel id="files" panelRef={filesPanel} defaultSize="16%" minSize="148px" maxSize="30%" collapsible collapsedSize="0%" onResize={(size) => setFilesCollapsed(size.asPercentage === 0)}>{content}</Panel>;
   return <>{panel}{fontFile?.projectId === project.id && <Modal open wide className="pdf-fonts-dialog"
     title={t("editor.pdfFonts.fileTitle", { file: fontFile.path })} onOpenChange={(open) => { if (!open) setFontFile(null); }}>
     <PdfFontsPanel key={`${fontFile.projectId}:${fontFile.path}`} projectId={fontFile.projectId} filePath={fontFile.path} />
@@ -298,4 +298,13 @@ export function WorkspaceOutlinePanel({
       <button className="outline-item" type="button" onClick={() => { jumpToSource(item.path, item.line, 1); void syncSourceToPdf?.(item.path, item.line, 1); }}><small>{showLineNumber ? item.line : item.path.split("/").at(-1)}</small><span className="outline-title">{item.title}</span></button>
     </div>;
   })}{outline.length === 0 && <p className="muted padded">{t("editor.noOutline")}</p>}</div></section>;
+}
+
+/** Keep the extension readable even when only the basename fits partially. */
+function FileLabel({ name }: { name: string }) {
+  const dot = name.lastIndexOf(".");
+  const split = dot > 0 && name.length - dot <= 10 ? dot : name.length;
+  return <span className="file-entry-label" title={name}>
+    <span>{name.slice(0, split)}</span><span>{name.slice(split)}</span>
+  </span>;
 }

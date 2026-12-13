@@ -1,7 +1,7 @@
 import { lazy, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { Panel, Separator } from "react-resizable-panels";
-import { ArrowDown, ArrowUp, AtSign, ChevronLeft, ChevronRight, MessagesSquare, X } from "lucide-react";
+import { ArrowDown, ArrowUp, AtSign, ChevronDown, ChevronLeft, ChevronRight, MessagesSquare, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { Comment, CommentMention, FileEntry, Project, SiteConfig } from "../types";
 import type { EditorPreferences } from "../editorPreferences";
@@ -256,7 +256,7 @@ export function WorkspaceContextPanel({
               </div>
               <div className="comment-review-navigation">
                 <button type="button" disabled={currentPosition <= 1} aria-label={t("editor.commentPrevious")} title={t("editor.commentPrevious")} onClick={() => navigateReview(-1)}><ChevronLeft size={14} /></button>
-                <output aria-live="polite">{t("editor.commentPosition", { current: currentPosition, total: visibleComments.length })}</output>
+                <output aria-live="polite">{currentPosition === 0 ? t("ui.count", { count: visibleComments.length }) : t("editor.commentPosition", { current: currentPosition, total: visibleComments.length })}</output>
                 <button type="button" disabled={visibleComments.length === 0 || (currentPosition > 0 && currentPosition >= visibleComments.length)} aria-label={t("editor.commentNext")} title={t("editor.commentNext")} onClick={() => navigateReview(1)}><ChevronRight size={14} /></button>
               </div>
             </div>
@@ -272,6 +272,10 @@ export function WorkspaceContextPanel({
               </button>
               <label className="comment-review-sort" data-texlite-tooltip-always data-tooltip={commentSortHint}>
                 <span className="sr-only">{t("editor.commentSort")}</span>{commentSort === "source" ? <ArrowDown size={12} aria-hidden /> : <ArrowUp size={12} aria-hidden />}
+                <span className="comment-sort-caption" aria-hidden="true">
+                  {t(commentSort === "source" ? "editor.commentSortSourceShort" : "editor.commentSortTimeShort")}
+                  <ChevronDown size={12} />
+                </span>
                 <select value={commentSort} aria-label={`${t("editor.commentSort")}: ${commentSortHint}`}
                   onChange={(event) => { clearReviewFocus(); setCommentSort(event.target.value as CommentReviewSort); }}>
                   <option value="source">{t("editor.commentSortSourceShort")}</option>

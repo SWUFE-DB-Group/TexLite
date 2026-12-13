@@ -33,7 +33,7 @@ import { HarperLintSupersededError, HarperUnavailableError, type HarperService }
 import { ChktexLintSupersededError, ChktexUnavailableError, type ChktexService } from "../chktex.js";
 import { supportsChktexChecks, supportsWritingChecks } from "../../shared/writingChecks.js";
 import { unreadMentionCountsForProjects } from "../commentMentions.js";
-import { DEFAULT_PROJECT_PAGE_SIZE, type ProjectActivityScope, type ProjectCatalogCounts, type ProjectOwnershipScope, type ProjectSourcePreview } from "../../shared/projectCatalog.js";
+import { projectOrderIds, DEFAULT_PROJECT_PAGE_SIZE, type ProjectActivityScope, type ProjectCatalogCounts, type ProjectOwnershipScope, type ProjectSourcePreview } from "../../shared/projectCatalog.js";
 import {
   commentsSummaryForProject,
   commentsSummaryForProjects,
@@ -208,7 +208,7 @@ export function registerProjectCatalogRoutes(app: FastifyInstance, context: Proj
   app.get("/api/projects", async (request, reply) => {
     const user = requireUser(request, reply, db);
     if (!user) return;
-    const query = request.query as { activity?: string; archived?: string; page?: string; pageSize?: string; search?: string; tag?: string; sort?: string; scope?: string; previews?: string };
+    const query = request.query as { activity?: string; archived?: string; page?: string; pageSize?: string; search?: string; tag?: string; sort?: string; favorites?: string; scope?: string; previews?: string };
     const scope: ProjectOwnershipScope = query.scope === "owned" || query.scope === "shared" ? query.scope : "all";
     const requestedPage = Number.parseInt(query.page ?? "1", 10);
     const page = Number.isFinite(requestedPage) && requestedPage > 0 ? requestedPage : 1;
@@ -251,6 +251,10 @@ export function registerProjectCatalogRoutes(app: FastifyInstance, context: Proj
       )`);
       params.tagId = tagId;
     }
+    if (typeof query.favorites === "string") {
+      conditions.push("p.id IN (SELECT value FROM json_each(:favorites))");
+      params.favorites = JSON.stringify(projectOrderIds(query.favorites.split(",")));
+    }
     const where = `WHERE ${conditions.join(" AND ")}`;
     const ownershipCondition = scope === "all" ? "" : ` AND p.owner_id ${scope === "owned" ? "=" : "<>"} :userId`;
     // Tab badges span both archive states; pagination counts only visible rows.
@@ -270,7 +274,7 @@ export function registerProjectCatalogRoutes(app: FastifyInstance, context: Proj
       modifier.username AS last_modified_username, modifier.display_name AS last_modified_display_name,
       (SELECT COUNT(*) FROM project_members members WHERE members.project_id = p.id AND members.user_id <> p.owner_id) AS shared_member_count`;
     const rows = db.prepare(`${select} ${from} ${scopedWhere}
-      ORDER BY ${sortColumn} DESC, p.name COLLATE NOCASE ASC
+      ORDER BY ${sortColumn} DESC, p.name COLLATE NOCASE ASC, p.id
       LIMIT :limit OFFSET :offset`).all(rowsParams);
     const projects = rows as unknown as Array<ProjectRow & { permission: string; archived: number }>;
     const projectIds = projects.map((project) => project.id);

@@ -1,5 +1,5 @@
 import { scopedStorageKey } from "./basePath";
-import { readStorageJson, writeStorageJson } from "./browserStorage";
+import { readStorage, readStorageJson, writeStorageJson } from "./browserStorage";
 import { DEFAULT_TEX_FMT_CONFIG } from "../shared/texFmt";
 
 export type EditorFont = "jetbrains" | "source-code" | "ibm-plex" | "fira-code" | "iosevka";
@@ -18,6 +18,7 @@ export interface EditorPreferences {
   mathPreviewOnHover: boolean;
   citationHover: boolean;
   showPdfOutline: boolean;
+  dimPdfPaper: boolean;
   vimMode: boolean;
   formatOnCompile: boolean;
   openFilesInTabs: boolean;
@@ -44,6 +45,7 @@ export const defaultEditorPreferences: EditorPreferences = {
   mathPreviewOnHover: false,
   citationHover: true,
   showPdfOutline: true,
+  dimPdfPaper: false,
   vimMode: false,
   formatOnCompile: false,
   openFilesInTabs: false
@@ -78,6 +80,7 @@ export function loadEditorPreferences(userId: string, projectId: string): Editor
       mathPreviewOnHover: typeof stored.mathPreviewOnHover === "boolean" ? stored.mathPreviewOnHover : defaultEditorPreferences.mathPreviewOnHover,
       citationHover: typeof stored.citationHover === "boolean" ? stored.citationHover : defaultEditorPreferences.citationHover,
       showPdfOutline: typeof stored.showPdfOutline === "boolean" ? stored.showPdfOutline : defaultEditorPreferences.showPdfOutline,
+      dimPdfPaper: typeof stored.dimPdfPaper === "boolean" ? stored.dimPdfPaper : readStorage(scopedStorageKey("texlite-dim-paper")) === "1",
       vimMode: typeof stored.vimMode === "boolean" ? stored.vimMode : defaultEditorPreferences.vimMode,
       formatOnCompile: typeof stored.formatOnCompile === "boolean" ? stored.formatOnCompile : defaultEditorPreferences.formatOnCompile,
       openFilesInTabs: typeof stored.openFilesInTabs === "boolean" ? stored.openFilesInTabs : defaultEditorPreferences.openFilesInTabs

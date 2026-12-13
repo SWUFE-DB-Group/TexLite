@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom";
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronDown, ChevronUp, LoaderCircle, Minus, Plus, RefreshCw, Search, X } from "lucide-react";
@@ -27,8 +28,9 @@ function dispose(document: PreviewDocument | null): void {
   document.lease.release();
 }
 
-export function PdfPreview({ url, loadingMode, target, compiling = false, showOutline = true, viewMemory, onViewportLocation, onDoubleClickLocation, onDisplayedUrlChange }: {
+export function PdfPreview({ toolbarHost, url, loadingMode, target, compiling = false, showOutline = true, viewMemory, onViewportLocation, onDoubleClickLocation, onDisplayedUrlChange }: {
   url: string;
+  toolbarHost?: HTMLDivElement | null;
   loadingMode: PdfLoadingMode;
   target: PdfTarget | null;
   compiling?: boolean;
@@ -253,8 +255,7 @@ export function PdfPreview({ url, loadingMode, target, compiling = false, showOu
   const matches = hasFindQuery ? findResult : null;
   const findLabel = t("editor.pdfFind.label");
 
-  return <div className="pdf-viewer" onKeyDown={findKeyDown}>
-    <div className="pdf-toolbar" role="toolbar" aria-label={t("editor.pdfControls")}>
+  const toolbar = <div className="pdf-toolbar" role="toolbar" aria-label={t("editor.pdfControls")}>
       <div className="pdf-page-controls">
         <button type="button" disabled={pagination.page <= 1} title={t("editor.pdfPreviousPage")} aria-label={t("editor.pdfPreviousPage")} onClick={() => changePage(-1)}><ChevronUp size={14} /></button>
         <button type="button" disabled={!pagination.totalPages || pagination.page >= pagination.totalPages} title={t("editor.pdfNextPage")} aria-label={t("editor.pdfNextPage")} onClick={() => changePage(1)}><ChevronDown size={14} /></button>
@@ -278,7 +279,9 @@ export function PdfPreview({ url, loadingMode, target, compiling = false, showOu
         onClick={(event) => findOpen ? closeFind() : openFind(event.currentTarget)}><Search size={15} aria-hidden="true" /></button>
       {showOutline && outline?.entries.length && stage.current ? <PdfOutline key={displayedUrl} stage={stage.current} entries={outline.entries} activeId={outline.activeId}
         onSelect={(id) => { if (displayed.current === outline.owner) void outline.owner.session?.goToOutline(id); }} /> : null}
-    </div>
+    </div>;
+  return <div className="pdf-viewer" onKeyDown={findKeyDown}>
+    {toolbarHost ? createPortal(toolbar, toolbarHost) : toolbar}
     {findOpen && <div className="pdf-find-bar" id={findId} ref={findBar} role="search" aria-label={findLabel}>
       <div className="pdf-find-field" data-no-results={matches?.total === 0 ? "true" : undefined}>
         <input ref={findInput} autoFocus type="text" inputMode="search" enterKeyHint="search" autoComplete="off" spellCheck={false}

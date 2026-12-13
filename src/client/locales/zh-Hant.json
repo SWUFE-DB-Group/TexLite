@@ -1,4 +1,24 @@
 {
+  "ui": {
+    "count_one": "共 {{count}} 則",
+    "count_other": "共 {{count}} 則",
+    "raw": "檢視原始記錄",
+    "noDiagnostic": "無法定位錯誤，請在記錄中查看第一個錯誤。",
+    "help": "排除建議",
+    "command": "檢查指令拼字，確認已在前言區載入對應套件。",
+    "math": "檢查數學定界符是否成對，正文中的底線需要跳脫。",
+    "braces": "檢查這一行和前幾行的大括號是否成對。",
+    "missing": "檢查路徑、檔名大小寫，以及所需檔案或套件是否存在。",
+    "reference": "檢查標籤或引用鍵，更新引用後重新編譯。",
+    "filters": "篩選與排序",
+    "allStates": "所有狀態",
+    "star": "加入收藏",
+    "unstar": "移除收藏",
+    "favorites": "收藏",
+    "storageError": "無法儲存收藏，請檢查瀏覽器儲存空間設定。",
+    "favoriteLimit": "此瀏覽器最多可收藏 {{count}} 個專案。",
+    "local": "儲存在此瀏覽器"
+  },
   "lazyLoad": {
     "recoveryHint": "此功能未能載入。請盡可能儲存變更，然後重新載入頁面。"
   },
@@ -1473,6 +1493,7 @@
     },
     "harperCliRetry": "重新檢查 Harper CLI",
     "showTooltips": "顯示介面工具提示",
+    "dimPdfPaper": "深色主題下降低 PDF 紙張亮度",
     "showPdfOutline": "顯示 PDF 大綱",
     "showPdfOutlineHint": "大綱來自 PDF 內嵌書籤。若範本允許，可在 LaTeX 導言區加入 <code>{{latex}}</code>，再重新編譯。",
     "lineWrapping": "自動換行",
