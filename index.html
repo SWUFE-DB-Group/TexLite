@@ -3,16 +3,16 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#f4f1e9" />
+    <meta name="theme-color" content="#faf9f4" />
     <meta
       name="description"
       content="TexLite — a lightweight, local-first collaborative LaTeX workspace."
     />
     <link rel="icon" type="image/svg+xml" href="./texlite-icon.svg" />
-    <link rel="stylesheet" href="./styles.css?v=10" />
-    <title>TexLite</title>
+    <link rel="stylesheet" href="./styles.css?v=11" />
+    <title>TexLite · A lightweight collaborative LaTeX workspace</title>
   </head>
-  <body>
+  <body id="top">
     <div class="site-shell">
       <header class="site-header">
         <a class="brand" href="#top" aria-label="TexLite home">
@@ -24,8 +24,13 @@
             </g>
           </svg>
           <span>TexLite</span>
-          <small>v0.28.4</small>
+          <small>v0.29.0</small>
         </a>
+        <nav class="site-nav">
+          <a href="#demo" data-i18n="demo.kicker">Demo</a>
+          <a href="#highlights" data-i18n="nav.features">Features</a>
+          <a href="#deploy" data-i18n="nav.deploy">Deploy</a>
+        </nav>
         <div class="header-actions">
           <a
             class="header-github"
@@ -35,26 +40,26 @@
             >GitHub <span aria-hidden="true">↗</span></a
           >
           <div class="language-switcher" role="group" aria-label="Language">
-            <button type="button" data-locale="zh">中文</button>
-            <button type="button" data-locale="en" class="active">English</button>
+            <button type="button" data-locale="zh" aria-pressed="false" lang="zh-CN">中文</button>
+            <button type="button" data-locale="en" lang="en" aria-pressed="true" class="active">English</button>
           </div>
         </div>
       </header>
 
       <main>
-        <section class="hero" id="top">
+        <section class="hero">
           <div class="hero-copy">
             <p class="eyebrow">
               <span class="eyebrow-dot"></span
-              ><span data-i18n="hero.eyebrow">为论文写作而生的轻量工作台</span>
+              ><span data-i18n="hero.eyebrow">Self-hosted research workspace</span>
             </p>
             <div class="hero-title-wrap">
               <h1>
-                <span data-i18n="hero.titlePrefix">把 LaTeX 写作，</span
+                <span data-i18n="hero.titlePrefix">Write LaTeX</span
                 ><br /><span
                   class="hero-title-suffix"
                   data-i18n="hero.titleSuffix"
-                  >变成一件顺手的事。</span
+                  >together.</span
                 >
               </h1>
               <div class="feedback-ribbon-wrap">
@@ -105,25 +110,21 @@
                 </div>
               </div>
             </div>
-            <p class="hero-lead" data-i18n="hero.lead">
-              TexLite
-              将编辑、编译、预览和协作放进一个清爽的浏览器工作区，同时保留你熟悉的本机
-              LaTeX 环境。
-            </p>
+            <p class="hero-lead" data-i18n="hero.lead">Write with coauthors in your browser, leave comments on the source, and check the PDF side by side. TexLite compiles with the TeX tools already on your server.</p>
             <div class="hero-actions">
               <a class="button button-primary" href="#deploy"
-                ><span data-i18n="hero.primary">开始使用</span
+                ><span data-i18n="hero.primary">Install TexLite</span
                 ><span aria-hidden="true">↓</span></a
               >
-              <a class="button button-secondary" href="#highlights"
-                ><span data-i18n="hero.secondary">了解 TexLite</span
+              <a class="button button-secondary" href="#demo"
+                ><span data-i18n="hero.secondary">Watch demo</span
                 ><span aria-hidden="true">↓</span></a
               >
             </div>
             <div class="hero-note">
               <span class="status-pulse"></span
               ><span data-i18n="hero.note"
-                >本地优先 · 自托管 · AGPL-3.0-only</span
+                >Open source · AGPL-3.0-only</span
               >
             </div>
           </div>
@@ -132,45 +133,48 @@
               <span class="margin-label">SOURCE → PAPER</span>
               <div class="source-slip">
                 <span class="source-label">main.tex</span>
-                <code><span>\section</span>{A shared idea}<br /><br />Every good paper begins<br />with a question.<br /><br /><span>\begin</span>{equation}<br />&nbsp; e^{i\pi} + 1 = 0<br /><span>\end</span>{equation}</code>
+                <code><span>\documentclass</span>{article}<br /><span>\usepackage</span>{amsmath}<br /><br /><span>\begin</span>{document}<br /><span>\section</span>{Phase shift}<br /><br /><span>\begin</span>{equation}<br />  y = A \sin(x + \phi)<br /><span>\end</span>{equation}<br /><span>\end</span>{document}</code>
               </div>
               <article class="manuscript">
-                <div class="paper-running-head"><span>NOTES ON A SHARED IDEA</span><span>01</span></div>
-                <p class="paper-title">Room<br />for thought.</p>
-                <div class="paper-authors">A. Researcher · B. Researcher</div>
-                <div class="paper-abstract"><strong>Abstract.</strong> A space to write, revise, and discover together. From the first question to the final page.</div>
-                <div class="paper-equation">e<sup>iπ</sup> + 1 = 0 <small>(1)</small></div>
+                <div class="paper-running-head"><span>RESEARCH NOTES</span><span>01 / 03</span></div>
+                <p class="paper-title">Waves in<br /><em>conversation</em></p>
+                <div class="paper-authors">L. Chen &amp; A. Rivera</div>
+                <div class="paper-abstract"><strong>Abstract.</strong> Two waves share a frequency and an amplitude. A change in phase shifts their peaks along the horizontal axis.</div>
+                <div class="paper-equation">y = A sin(x + φ) <small>(1)</small></div>
                 <svg class="paper-figure" viewBox="0 0 300 116" fill="none">
-                  <path d="M12 94H286M32 104V12" stroke="currentColor" stroke-opacity=".25" />
-                  <path d="M32 85C65 85 65 23 110 23S150 86 192 86S238 27 278 27" stroke="#245c4c" stroke-width="1.7"/>
-                  <path d="M32 36C75 36 80 86 122 86S166 26 210 26S250 78 278 78" stroke="#a65339" stroke-width="1.4" stroke-dasharray="4 4"/>
-                  <circle cx="152" cy="62" r="4" fill="#a65339"/>
-                  <path d="M158 59L195 6" stroke="#a65339" stroke-width=".7"/>
-                  <text x="197" y="10" fill="#a65339" font-family="Georgia, serif" font-size="10" font-style="italic">a connection</text>
+                  <path d="M12 58H288M32 106V10M32 18H288M32 98H288" stroke="currentColor" stroke-opacity=".2" stroke-width=".8"/>
+                  <path d="M32 58C59 5 85 5 112 58S165 111 192 58S245 5 272 58" stroke="#196b4b" stroke-width="2"/>
+                  <path d="M32 18C72 18 72 98 112 98S152 18 192 18S232 98 272 98" stroke="#b45a37" stroke-width="1.6" stroke-dasharray="4 3"/>
+                  <circle cx="52" cy="30" r="4" fill="#b45a37" stroke="white"/>
+                  <text x="279" y="71" fill="currentColor" font-size="11" font-style="italic">x</text>
                 </svg>
-                <div class="paper-columns"><p>Ideas take shape through conversation. A sentence is written, a question is raised, a thought becomes clearer.</p><p>The tools stay close to the work. Your sources, your environment, and room for one more revision.</p></div>
+                <div class="paper-columns"><p>Figure 1. A quarter cycle separates the peaks of the two signals.</p><p>Both curves repeat after the same interval, regardless of phase.</p></div>
                 <div class="paper-foot"><span>TexLite / Working paper</span><span>1</span></div>
               </article>
-              <span class="proof-note">a work in progress.</span>
+              <span class="proof-note"><svg width="48" height="30" viewBox="0 0 48 30" fill="none" stroke="currentColor" aria-hidden="true"><path d="M2 27Q17 0 44 6m-10-5 10 5-9 7"/></svg><span data-i18n="hero.annotation">Check the phase?</span></span>
             </div>
-            <figcaption id="manuscript-caption"><span>Fig. 01</span><span data-i18n="hero.figureCaption">从一个想法，到一篇论文。</span></figcaption>
+            <figcaption id="manuscript-caption"><span>Fig. 01</span><span data-i18n="hero.figureCaption">From LaTeX source to a typeset page.</span></figcaption>
           </figure>
         </section>
 
         <section class="section" id="demo" aria-labelledby="demo-title">
           <div class="section-heading">
             <p class="section-kicker" data-i18n="demo.kicker">Demo</p>
-            <h2 id="demo-title" data-i18n="demo.title">See TexLite in action</h2>
+            <h2 id="demo-title" data-i18n="demo.title">Inside the workspace</h2>
           </div>
           <div class="demo-video">
+            <button type="button" class="demo-cover">
+              <img width="1440" height="810" alt="" loading="lazy" />
+              <span><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M3 1.5v13L14 8z"/></svg><span data-i18n="demo.play">Play demo</span></span>
+            </button>
             <iframe
               title="TexLite demo video"
-              src="https://www.youtube-nocookie.com/embed/uJ0-2N8-dck?playsinline=1"
+              hidden data-src="https://www.youtube-nocookie.com/embed/uJ0-2N8-dck?playsinline=1&amp;autoplay=1"
               width="960"
               height="540"
               loading="lazy"
               referrerpolicy="strict-origin-when-cross-origin"
-              allow="encrypted-media; picture-in-picture; fullscreen"
+              allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
               allowfullscreen
             ></iframe>
             <a href="https://www.youtube.com/watch?v=uJ0-2N8-dck" target="_blank" rel="noreferrer">
@@ -182,30 +186,24 @@
 
         <section class="section highlights-section" id="highlights">
           <div class="section-heading">
-            <p class="section-kicker" data-i18n="highlights.kicker">核心亮点</p>
-            <h2 data-i18n="highlights.title">一个工作区，从源码到成稿</h2>
+            <p class="section-kicker" data-i18n="highlights.kicker">Core highlights</p>
+            <h2 data-i18n="highlights.title">Your tools, your coauthors, one project</h2>
           </div>
           <ul class="highlight-list" id="highlight-list">
             <li class="highlight-item" id="features">
-              <span class="highlight-mark" aria-hidden="true">↗</span>
-              <strong data-i18n="highlights.items.0.title">真实 LaTeX</strong>
-              <p data-i18n="highlights.items.0.body">
-                使用你实际的 TeX 环境、宏包、字体与工具链。
-              </p>
+              <span class="highlight-mark" aria-hidden="true">01</span>
+              <strong data-i18n="highlights.items.0.title">Your TeX installation</strong>
+              <p data-i18n="highlights.items.0.body">Compile with the fonts, packages and document classes installed on your server.</p>
             </li>
             <li class="highlight-item" id="why">
-              <span class="highlight-mark" aria-hidden="true">↗</span>
-              <strong data-i18n="highlights.items.1.title">私有协作</strong>
-              <p data-i18n="highlights.items.1.body">
-                将源码、PDF、批注与历史记录保留在你完全掌控的基础设施上。
-              </p>
+              <span class="highlight-mark" aria-hidden="true">02</span>
+              <strong data-i18n="highlights.items.1.title">Review in context</strong>
+              <p data-i18n="highlights.items.1.body">Attach comments to source text, inspect the history of a selection and compare project snapshots.</p>
             </li>
             <li class="highlight-item" id="workflow">
-              <span class="highlight-mark" aria-hidden="true">↗</span>
-              <strong data-i18n="highlights.items.2.title">你的 Agent，你来掌控</strong>
-              <p data-i18n="highlights.items.2.body">
-                在项目终端中使用 Codex、Claude Code、OpenCode 或 Antigravity（agy）。模型与工作流，由你的团队决定。
-              </p>
+              <span class="highlight-mark" aria-hidden="true">03</span>
+              <strong data-i18n="highlights.items.2.title">Optional coding agents</strong>
+              <p data-i18n="highlights.items.2.body">Administrators can enable Codex, Claude Code, OpenCode or Antigravity in the project terminal.</p>
             </li>
           </ul>
           <details class="comparison-details">
@@ -218,17 +216,17 @@
                 </svg>
               </span>
               <span class="comparison-summary-copy">
-                <span class="comparison-title" data-i18n="highlights.compare">查看写作环境对比</span>
-                <span class="comparison-lead" data-i18n="highlights.compareLead">从工具链到协作方式，看看不同选择。</span>
+                <span class="comparison-title" data-i18n="highlights.compare">Compare writing environments</span>
+                <span class="comparison-lead" data-i18n="highlights.compareLead">Compare compilation, comments, history and agent support.</span>
               </span>
               <span class="details-sign" aria-hidden="true">+</span>
             </summary>
             <div class="comparison-body">
               <div class="comparison-switcher" hidden>
-                <span class="comparison-switcher-label" id="comparison-switcher-label" data-i18n="highlights.compareWith">对比对象</span>
+                <span class="comparison-switcher-label" id="comparison-switcher-label" data-i18n="highlights.compareWith">Compare with</span>
                 <div class="comparison-options" role="group" aria-labelledby="comparison-switcher-label">
-                  <button type="button" data-compare="overleafHosted" aria-pressed="true" data-i18n="highlights.table.headers.overleafHosted">Overleaf 托管版</button>
-                  <button type="button" data-compare="overleafCe" aria-pressed="false" data-i18n="highlights.table.headers.overleafCe">Overleaf 社区版</button>
+                  <button type="button" data-compare="overleafHosted" aria-pressed="true" data-i18n="highlights.table.headers.overleafHosted">Overleaf Hosted</button>
+                  <button type="button" data-compare="overleafCe" aria-pressed="false" data-i18n="highlights.table.headers.overleafCe">Overleaf CE</button>
                   <button type="button" data-compare="texlyre" aria-pressed="false" data-i18n="highlights.table.headers.texlyre">TeXlyre</button>
                   <button type="button" data-compare="texbrain" aria-pressed="false" data-i18n="highlights.table.headers.texbrain">TeXbrain</button>
                   <button type="button" data-compare="prism" aria-pressed="false" data-i18n="highlights.table.headers.prism">Prism</button>
@@ -236,13 +234,13 @@
               </div>
           <div class="comparison-table-wrap" tabindex="0">
             <table class="comparison-table" id="writing-comparison">
-              <caption id="comparison-table-caption" class="visually-hidden" data-i18n="highlights.compare">查看写作环境对比</caption>
+              <caption id="comparison-table-caption" class="visually-hidden" data-i18n="highlights.compare">Compare writing environments</caption>
               <thead>
                 <tr>
-                  <th scope="col" data-i18n="highlights.table.headers.capability">特性</th>
+                  <th scope="col" data-i18n="highlights.table.headers.capability">Capability</th>
                   <th scope="col" class="col-highlight"><strong data-i18n="highlights.table.headers.texlite">TexLite</strong></th>
-                  <th scope="col" data-i18n="highlights.table.headers.overleafHosted">Overleaf 托管版</th>
-                  <th scope="col" data-i18n="highlights.table.headers.overleafCe">Overleaf 社区版</th>
+                  <th scope="col" data-i18n="highlights.table.headers.overleafHosted">Overleaf Hosted</th>
+                  <th scope="col" data-i18n="highlights.table.headers.overleafCe">Overleaf CE</th>
                   <th scope="col" data-i18n="highlights.table.headers.texlyre">TeXlyre</th>
                   <th scope="col" data-i18n="highlights.table.headers.texbrain">TeXbrain</th>
                   <th scope="col" data-i18n="highlights.table.headers.prism">Prism</th>
@@ -250,99 +248,95 @@
               </thead>
               <tbody>
                 <tr>
-                  <th scope="row" data-i18n="highlights.table.rows.texEnvironment.capability">TeX 环境</th>
-                  <td class="col-highlight"><strong data-i18n="highlights.table.rows.texEnvironment.texlite">宿主机真实 TeX Live</strong></td>
-                  <td data-i18n="highlights.table.rows.texEnvironment.overleafHosted">托管环境</td>
-                  <td data-i18n="highlights.table.rows.texEnvironment.overleafCe">服务端 TeX</td>
-                  <td data-i18n="highlights.table.rows.texEnvironment.texlyre">浏览器 WASM TeX</td>
-                  <td data-i18n="highlights.table.rows.texEnvironment.texbrain">浏览器 WASM pdfTeX</td>
-                  <td data-i18n="highlights.table.rows.texEnvironment.prism">托管环境</td>
+                  <th scope="row" data-i18n="highlights.table.rows.texEnvironment.capability">TeX environment</th>
+                  <td class="col-highlight"><strong data-i18n="highlights.table.rows.texEnvironment.texlite">Your actual host TeX Live</strong></td>
+                  <td data-i18n="highlights.table.rows.texEnvironment.overleafHosted">Managed</td>
+                  <td data-i18n="highlights.table.rows.texEnvironment.overleafCe">Server-side TeX</td>
+                  <td data-i18n="highlights.table.rows.texEnvironment.texlyre">Browser WASM TeX</td>
+                  <td data-i18n="highlights.table.rows.texEnvironment.texbrain">Browser WASM pdfTeX</td>
+                  <td data-i18n="highlights.table.rows.texEnvironment.prism">Managed</td>
                 </tr>
                 <tr>
-                  <th scope="row" data-i18n="highlights.table.rows.compileResources.capability">编译资源</th>
-                  <td class="col-highlight"><strong data-i18n="highlights.table.rows.compileResources.texlite">团队私有服务器</strong></td>
-                  <td data-i18n="highlights.table.rows.compileResources.overleafHosted">公共共享托管云</td>
-                  <td data-i18n="highlights.table.rows.compileResources.overleafCe">自建部署环境</td>
-                  <td data-i18n="highlights.table.rows.compileResources.texlyre">用户浏览器端</td>
-                  <td data-i18n="highlights.table.rows.compileResources.texbrain">用户浏览器端</td>
-                  <td data-i18n="highlights.table.rows.compileResources.prism">公共共享托管云</td>
+                  <th scope="row" data-i18n="highlights.table.rows.compileResources.capability">Compile resources</th>
+                  <td class="col-highlight"><strong data-i18n="highlights.table.rows.compileResources.texlite">Your team's server</strong></td>
+                  <td data-i18n="highlights.table.rows.compileResources.overleafHosted">Shared managed cloud</td>
+                  <td data-i18n="highlights.table.rows.compileResources.overleafCe">Your deployment</td>
+                  <td data-i18n="highlights.table.rows.compileResources.texlyre">User's browser</td>
+                  <td data-i18n="highlights.table.rows.compileResources.texbrain">User's browser</td>
+                  <td data-i18n="highlights.table.rows.compileResources.prism">Shared managed cloud</td>
                 </tr>
                 <tr>
-                  <th scope="row" data-i18n="highlights.table.rows.comments.capability">源码级批注</th>
-                  <td class="col-highlight"><strong data-i18n="highlights.table.rows.comments.texlite">内置支持</strong></td>
-                  <td data-i18n="highlights.table.rows.comments.overleafHosted">内置支持</td>
-                  <td><strong data-i18n="highlights.table.rows.comments.overleafCe">不支持</strong></td>
-                  <td data-i18n="highlights.table.rows.comments.texlyre">内置支持</td>
-                  <td data-i18n="highlights.table.rows.comments.texbrain">非核心功能</td>
-                  <td data-i18n="highlights.table.rows.comments.prism">内置支持</td>
+                  <th scope="row" data-i18n="highlights.table.rows.comments.capability">Source-anchored comments</th>
+                  <td class="col-highlight"><strong data-i18n="highlights.table.rows.comments.texlite">Built in</strong></td>
+                  <td data-i18n="highlights.table.rows.comments.overleafHosted">Built in</td>
+                  <td><strong data-i18n="highlights.table.rows.comments.overleafCe">Not available</strong></td>
+                  <td data-i18n="highlights.table.rows.comments.texlyre">Built in</td>
+                  <td data-i18n="highlights.table.rows.comments.texbrain">Not core</td>
+                  <td data-i18n="highlights.table.rows.comments.prism">Built in</td>
                 </tr>
                 <tr>
-                  <th scope="row" data-i18n="highlights.table.rows.history.capability">选区级编辑历史</th>
-                  <td class="col-highlight"><strong data-i18n="highlights.table.rows.history.texlite">✓ 内置支持</strong></td>
-                  <td><strong data-i18n="highlights.table.rows.history.overleafHosted">✗ 无对应功能</strong></td>
+                  <th scope="row" data-i18n="highlights.table.rows.history.capability">Selection-level edit history</th>
+                  <td class="col-highlight"><strong data-i18n="highlights.table.rows.history.texlite">✓ Built in</strong></td>
+                  <td><strong data-i18n="highlights.table.rows.history.overleafHosted">✗ No equivalent</strong></td>
                   <td><strong data-i18n="highlights.table.rows.history.overleafCe">✗</strong></td>
-                  <td><strong data-i18n="highlights.table.rows.history.texlyre">✗ 无相关支持记录</strong></td>
+                  <td><strong data-i18n="highlights.table.rows.history.texlyre">✗ No documented equivalent</strong></td>
                   <td><strong data-i18n="highlights.table.rows.history.texbrain">✗</strong></td>
-                  <td><strong data-i18n="highlights.table.rows.history.prism">✗ 无相关支持记录</strong></td>
+                  <td><strong data-i18n="highlights.table.rows.history.prism">✗ No documented equivalent</strong></td>
                 </tr>
                 <tr>
-                  <th scope="row" data-i18n="highlights.table.rows.snapshots.capability">项目快照与可视化 Diff</th>
-                  <td class="col-highlight"><strong data-i18n="highlights.table.rows.snapshots.texlite">✓ 内置 Diff 风格快照对比</strong></td>
-                  <td data-i18n="highlights.table.rows.snapshots.overleafHosted">△ 完整历史与对比为 Premium 付费功能</td>
-                  <td data-i18n="highlights.table.rows.snapshots.overleafCe">△ 功能受限</td>
-                  <td data-i18n="highlights.table.rows.snapshots.texlyre">✗ 无相关快照记录</td>
-                  <td data-i18n="highlights.table.rows.snapshots.texbrain">△ 功能受限</td>
-                  <td data-i18n="highlights.table.rows.snapshots.prism">△ 功能受限</td>
+                  <th scope="row" data-i18n="highlights.table.rows.snapshots.capability">Project snapshots with visual diff</th>
+                  <td class="col-highlight"><strong data-i18n="highlights.table.rows.snapshots.texlite">✓ Built-in diff-style snapshot comparison</strong></td>
+                  <td data-i18n="highlights.table.rows.snapshots.overleafHosted">△ Full history &amp; comparison is Premium</td>
+                  <td data-i18n="highlights.table.rows.snapshots.overleafCe">△ Limited</td>
+                  <td data-i18n="highlights.table.rows.snapshots.texlyre">✗ No documented snapshots</td>
+                  <td data-i18n="highlights.table.rows.snapshots.texbrain">△ Limited</td>
+                  <td data-i18n="highlights.table.rows.snapshots.prism">△ Limited</td>
                 </tr>
                 <tr>
-                  <th scope="row" data-i18n="highlights.table.rows.ai.capability">AI 使用方式</th>
-                  <td class="col-highlight"><strong data-i18n="highlights.table.rows.ai.texlite">自选 Coding Agent CLI</strong></td>
-                  <td data-i18n="highlights.table.rows.ai.overleafHosted">提供可选 AI</td>
-                  <td data-i18n="highlights.table.rows.ai.overleafCe">非 AI 导向</td>
-                  <td data-i18n="highlights.table.rows.ai.texlyre">非 AI 导向</td>
-                  <td data-i18n="highlights.table.rows.ai.texbrain">非 AI 导向</td>
-                  <td><strong data-i18n="highlights.table.rows.ai.prism">AI 原生</strong></td>
+                  <th scope="row" data-i18n="highlights.table.rows.ai.capability">AI approach</th>
+                  <td class="col-highlight"><strong data-i18n="highlights.table.rows.ai.texlite">Bring your own Coding Agent CLI</strong></td>
+                  <td data-i18n="highlights.table.rows.ai.overleafHosted">AI available</td>
+                  <td data-i18n="highlights.table.rows.ai.overleafCe">Not AI-centered</td>
+                  <td data-i18n="highlights.table.rows.ai.texlyre">Not AI-centered</td>
+                  <td data-i18n="highlights.table.rows.ai.texbrain">Not AI-centered</td>
+                  <td><strong data-i18n="highlights.table.rows.ai.prism">AI-native</strong></td>
                 </tr>
               </tbody>
             </table>
           </div>
-              <p class="comparison-footnote" hidden><span aria-hidden="true">↔</span><span data-i18n="highlights.compareHint">选择一个环境，逐项比较。</span></p>
+              <p class="comparison-footnote" hidden><span aria-hidden="true">↔</span><span data-i18n="highlights.compareHint">Choose an environment to compare, one detail at a time.</span></p>
             </div>
           </details>
-          <p class="highlight-note" data-i18n="highlights.note">
-            TeX 环境、工具和工作流由团队选择，数据始终由自己掌控。
-          </p>
+          <p class="highlight-note" data-i18n="highlights.note">Your team chooses the TeX environment, tools, and workflow — and keeps control of its data.</p>
         </section>
 
         <section class="section deploy-section" id="deploy">
           <div class="deploy-panel">
             <div class="deploy-copy">
-              <p class="section-kicker" data-i18n="deploy.kicker">从本机开始</p>
-              <h2 data-i18n="deploy.title">几条命令，拥有自己的写作空间。</h2>
-              <p data-i18n="deploy.lead">
-                TexLite
-                不开放公众注册。初始化时创建管理员，之后由管理员添加团队成员。
-              </p>
+              <p class="section-kicker" data-i18n="deploy.kicker">Install with npm</p>
+              <h2 data-i18n="deploy.title">Set up your workspace</h2>
+              <p data-i18n="deploy.lead">Start with Node.js 24 or later, latexmk and a TeX engine. Create an administrator during setup, then add your coauthors. Public registration is disabled.</p>
               <div class="deploy-links">
                 <a
                   href="https://www.npmjs.com/package/texlite"
                   target="_blank"
                   rel="noreferrer"
-                  ><span data-i18n="deploy.npm">查看 npm 包</span
+                  ><span data-i18n="deploy.npm">View the npm package</span
                   ><span aria-hidden="true">↗</span></a
                 >
                 <a
                   href="https://github.com/SWUFE-DB-Group/TexLite/blob/main/README.md"
                   target="_blank"
                   rel="noreferrer"
-                  ><span data-i18n="deploy.docs">阅读部署文档</span
+                  ><span data-i18n="deploy.docs">Read deployment docs</span
                   ><span aria-hidden="true">↗</span></a
                 >
               </div>
             </div>
             <div class="terminal" aria-label="TexLite installation commands">
               <div class="terminal-bar">
-                <span></span><span></span><span></span><em>quick-start</em>
+                <span></span><span></span><span></span><em>npm</em>
+                <button type="button" class="copy-command" aria-live="polite" hidden data-i18n="deploy.copy">Copy commands</button>
               </div>
               <pre><code><b>$</b> npm install -g texlite
 <b>$</b> texlite init
@@ -359,35 +353,31 @@
                     <path d="M13.983 11.078h2.119a.186.186 0 00.186-.185V9.006a.186.186 0 00-.186-.186h-2.119a.185.185 0 00-.185.185v1.888c0 .102.083.185.185.185m-2.954-5.43h2.118a.186.186 0 00.186-.186V3.574a.186.186 0 00-.186-.185h-2.118a.185.185 0 00-.185.185v1.888c0 .102.082.185.185.185m0 2.716h2.118a.187.187 0 00.186-.186V6.29a.186.186 0 00-.186-.185h-2.118a.185.185 0 00-.185.185v1.887c0 .102.082.185.185.186m-2.93 0h2.12a.186.186 0 00.184-.186V6.29a.185.185 0 00-.185-.185H8.1a.185.185 0 00-.185.185v1.887c0 .102.083.185.185.186m-2.964 0h2.119a.186.186 0 00.185-.186V6.29a.185.185 0 00-.185-.185H5.136a.186.186 0 00-.186.185v1.887c0 .102.084.185.186.186m5.893 2.715h2.118a.186.186 0 00.186-.185V9.006a.186.186 0 00-.186-.186h-2.118a.185.185 0 00-.185.185v1.888c0 .102.082.185.185.185m-2.93 0h2.12a.185.185 0 00.184-.185V9.006a.185.185 0 00-.184-.186h-2.12a.185.185 0 00-.184.185v1.888c0 .102.083.185.185.185m-2.964 0h2.119a.185.185 0 00.185-.185V9.006a.185.185 0 00-.184-.186h-2.12a.186.186 0 00-.186.186v1.887c0 .102.084.185.186.185m-2.92 0h2.12a.185.185 0 00.184-.185V9.006a.185.185 0 00-.184-.186h-2.12a.185.185 0 00-.184.185v1.888c0 .102.082.185.185.185M23.763 9.89c-.065-.051-.672-.51-1.954-.51-.338.001-.676.03-1.01.087-.248-1.7-1.653-2.53-1.716-2.566l-.344-.199-.226.327c-.284.438-.49.922-.612 1.43-.23.97-.09 1.882.403 2.661-.595.332-1.55.413-1.744.42H.751a.751.751 0 00-.75.748 11.376 11.376 0 00.692 4.062c.545 1.428 1.355 2.48 2.41 3.124 1.18.723 3.1 1.137 5.275 1.137.983.003 1.963-.086 2.93-.266a12.248 12.248 0 003.823-1.389c.98-.567 1.86-1.288 2.61-2.136 1.252-1.418 1.998-2.997 2.553-4.4h.221c1.372 0 2.215-.549 2.68-1.009.309-.293.55-.65.707-1.046l.098-.288Z"/>
                   </svg>
                 </span>
-                <p class="section-kicker" data-i18n="docker.kicker">另一种选择：Docker 部署</p>
+                <p class="section-kicker" data-i18n="docker.kicker">Docker</p>
               </div>
-              <h3 data-i18n="docker.title">不维护本机依赖，也能快速开始。</h3>
-              <p data-i18n="docker.lead">
-                不想维护 Node.js、TeX Live、Git 和 Harper？使用 TexLite-Docker 的已发布镜像；配置和项目数据仍保存在宿主机。
-              </p>
-              <p data-i18n="docker.agentsNote">
-                当前 Docker 镜像未预装 Coding Agent CLI。如需使用此功能，推荐通过 npm 直接部署 TexLite，并在宿主机安装、配置所需 CLI。
-              </p>
+              <h3 data-i18n="docker.title">Run the prebuilt image</h3>
+              <p data-i18n="docker.lead">The TexLite image bundles Node.js, TeX Live, Git and Harper. Mount your configuration and project data on the host.</p>
+              <p data-i18n="docker.agentsNote">The Docker image currently does not include Coding Agent CLIs. For agent integration, we recommend deploying TexLite directly via npm and installing and configuring the CLIs on the host.</p>
               <div class="docker-links">
                 <a
                   href="https://hub.docker.com/r/zhongpu/texlite"
                   target="_blank"
                   rel="noreferrer"
-                  ><span data-i18n="docker.hub">查看 Docker Hub</span
+                  ><span data-i18n="docker.hub">View Docker Hub</span
                   ><span aria-hidden="true">↗</span></a
                 >
                 <a
                   href="https://github.com/SWUFE-DB-Group/TexLite-Docker"
                   target="_blank"
                   rel="noreferrer"
-                  ><span data-i18n="docker.repository">打开 TexLite-Docker</span
+                  ><span data-i18n="docker.repository">Open TexLite-Docker</span
                   ><span aria-hidden="true">↗</span></a
                 >
                 <a
                   href="https://github.com/SWUFE-DB-Group/TexLite-Docker#migrate-from-deploymentjson"
                   target="_blank"
                   rel="noreferrer"
-                  ><span data-i18n="docker.migration">旧部署迁移</span
+                  ><span data-i18n="docker.migration">Migrate an existing deployment</span
                   ><span aria-hidden="true">↗</span></a
                 >
               </div>
@@ -395,6 +385,7 @@
             <div class="terminal docker-terminal" aria-label="TexLite Docker commands">
               <div class="terminal-bar">
                 <span></span><span></span><span></span><em data-i18n="docker.terminalTitle">docker quick-start</em>
+                <button type="button" class="copy-command" aria-live="polite" hidden data-i18n="deploy.copy">Copy commands</button>
               </div>
               <pre><code><b>$</b> git clone https://github.com/SWUFE-DB-Group/TexLite-Docker.git texlite-docker
 <b>$</b> cd texlite-docker
@@ -416,19 +407,15 @@
               </g>
             </svg>
           </div>
-          <p class="section-kicker" data-i18n="closing.kicker">
-            为下一篇论文准备
-          </p>
-          <h2 data-i18n="closing.title">一起写出精彩！</h2>
-          <p data-i18n="closing.lead">
-            由研究者打造，为研究者而设。开源、自托管的团队写作空间。
-          </p>
+          <p class="section-kicker" data-i18n="closing.kicker">Ready for the next paper</p>
+          <h2 data-i18n="closing.title">Where should TexLite go next?</h2>
+          <p data-i18n="closing.lead">Tell us how your team writes, report a bug or contribute a change on GitHub.</p>
           <a
             class="button button-primary"
             href="https://github.com/SWUFE-DB-Group/TexLite"
             target="_blank"
             rel="noreferrer"
-            ><span data-i18n="closing.button">在 GitHub 为 TexLite 加星</span>
+            ><span data-i18n="closing.button">Visit GitHub</span>
             <!-- GitHub icon from Lucide (ISC).
               Copyright (c) for portions of Lucide are held by Cole Bemis
               2013-2022 as part of Feather (MIT). All other copyright (c)
@@ -458,7 +445,7 @@
         <div>
           <strong>TexLite</strong
           ><span data-i18n="footer.tagline"
-            >轻量、自托管、可协作的 LaTeX 工作台</span
+            >A lightweight, self-hosted, collaborative LaTeX workspace</span
           >
         </div>
         <div class="footer-right">
@@ -478,6 +465,6 @@
         JavaScript for language switching.
       </div></noscript
     >
-    <script type="module" src="./main.js?v=editorial-v3"></script>
+    <script type="module" src="./main.js?v=editorial-v4"></script>
   </body>
 </html>
