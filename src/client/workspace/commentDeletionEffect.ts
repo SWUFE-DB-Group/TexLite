@@ -1,4 +1,4 @@
-export const COMMENT_SHRED_DURATION_MS = 1100;
+export const COMMENT_SHRED_DURATION_MS = 320;
 
 /** Capture geometry before a successful delete removes the React-owned element. */
 export function prepareCommentDeletionEffect(element: HTMLElement | null): () => void {
@@ -39,13 +39,13 @@ export function prepareCommentDeletionEffect(element: HTMLElement | null): () =>
       piece.style.top = `${row / rows * 100}%`;
       piece.style.width = `${100 / columns}%`;
       piece.style.height = `${height / rows}px`;
-      piece.style.setProperty("--shred-x", `${spread * 14 + variation % 7 - 3}px`);
-      piece.style.setProperty("--shred-y", `${48 + row * 16 + variation % 31}px`);
+      piece.style.setProperty("--shred-x", `${spread * 7 + variation % 7 - 3}px`);
+      piece.style.setProperty("--shred-y", `${16 + row * 6 + variation % 11}px`);
       piece.style.setProperty("--shred-angle", `${spread * 12 + variation % 13 - 6}deg`);
       piece.style.setProperty("--shred-flip", `${(index % 2 ? 1 : -1) * (18 + variation % 23)}deg`);
       piece.style.setProperty("--shred-line-offset", `${-row * height / rows}px`);
-      piece.style.animationDuration = `${780 + variation % 4 * 25}ms`;
-      piece.style.animationDelay = `${80 + column * 7 + row * 35 + variation % 3 * 9}ms`;
+      piece.style.animationDuration = `${200 + variation % 4 * 10}ms`;
+      piece.style.animationDelay = `${20 + column * 3 + row * 10 + variation % 3 * 6}ms`;
       layer.append(piece);
     }
     const remove = () => {

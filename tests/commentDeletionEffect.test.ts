@@ -39,9 +39,9 @@ describe("comment deletion paper effect", () => {
       expect(Number.parseFloat(piece.style.animationDuration) + Number.parseFloat(piece.style.animationDelay)).toBeLessThan(COMMENT_SHRED_DURATION_MS);
       expect(piece.style.getPropertyValue("--shred-flip")).toMatch(/deg$/);
     }
-    vi.advanceTimersByTime(650);
+    vi.advanceTimersByTime(COMMENT_SHRED_DURATION_MS);
     expect(layer.isConnected).toBe(true);
-    vi.advanceTimersByTime(COMMENT_SHRED_DURATION_MS + 200 - 650);
+    vi.advanceTimersByTime(200);
     expect(document.querySelector(".comment-paper-shred")).toBeNull();
   });
 

@@ -1,3 +1,4 @@
+import { SlidingTabs } from "../SlidingTabs";
 import { useTranslation } from "react-i18next";
 import type { ProjectCatalogCounts, ProjectOwnershipScope } from "../types";
 
@@ -11,7 +12,7 @@ export function ProjectOwnershipTabs({ value, counts, showCounts, onChange }: {
   onChange: (value: ProjectOwnershipScope) => void;
 }) {
   const { t } = useTranslation();
-  return <div className="project-ownership-tabs" role="tablist" aria-label={t("projects.ownership")}>
+  return <SlidingTabs className="project-ownership-tabs" role="tablist" aria-label={t("projects.ownership")}>
     {scopes.map((scope, index) => <button key={scope} id={`project-tab-${scope}`} type="button" role="tab"
       aria-selected={value === scope} aria-controls="project-catalog-panel" tabIndex={value === scope ? 0 : -1}
       onClick={() => onChange(scope)} onKeyDown={(event) => {
@@ -27,5 +28,5 @@ export function ProjectOwnershipTabs({ value, counts, showCounts, onChange }: {
       }}>
       <span>{t(labels[scope])}</span>{showCounts && counts[scope] > 0 && <sup>{counts[scope]}</sup>}
     </button>)}
-  </div>;
+  </SlidingTabs>;
 }

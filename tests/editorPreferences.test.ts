@@ -34,6 +34,15 @@ describe("editor preference scope", () => {
     }
   });
 
+  it("dims PDF paper by default and respects legacy and project choices", () => {
+    expect(loadEditorPreferences("alice", "paper").dimPdfPaper).toBe(true);
+    storage.setItem("texlite-dim-paper", "0");
+    expect(loadEditorPreferences("alice", "paper").dimPdfPaper).toBe(false);
+    saveEditorPreferences("alice", "paper", { ...defaultEditorPreferences, dimPdfPaper: false });
+    storage.setItem("texlite-dim-paper", "1");
+    expect(loadEditorPreferences("alice", "paper").dimPdfPaper).toBe(false);
+  });
+
   it("keeps preferences isolated by user and project", () => {
     const aliceProjectOne = { ...defaultEditorPreferences, fontSize: 20, vimMode: true, formatOnCompile: true, openFilesInTabs: true, showTooltips: true, dimPdfPaper: true, showPdfOutline: false };
     const bobProjectOne = { ...defaultEditorPreferences, fontSize: 12 };

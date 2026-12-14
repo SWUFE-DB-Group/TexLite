@@ -45,7 +45,7 @@ export const defaultEditorPreferences: EditorPreferences = {
   mathPreviewOnHover: false,
   citationHover: true,
   showPdfOutline: true,
-  dimPdfPaper: false,
+  dimPdfPaper: true,
   vimMode: false,
   formatOnCompile: false,
   openFilesInTabs: false
@@ -65,6 +65,11 @@ export function preferredSpellCheckProvider(preference: SpellCheckPreference, ha
   return preference === "auto" ? (harperAvailable ? "harper" : "browser") : preference;
 }
 
+function legacyDimPdfPaper(): boolean {
+  const value = readStorage(scopedStorageKey("texlite-dim-paper"));
+  return value === "0" || value === "1" ? value === "1" : defaultEditorPreferences.dimPdfPaper;
+}
+
 export function loadEditorPreferences(userId: string, projectId: string): EditorPreferences {
   const value = readStorageJson(storageKey(userId, projectId));
   const stored = (value && typeof value === "object" ? value : {}) as Partial<EditorPreferences>;
@@ -80,7 +85,7 @@ export function loadEditorPreferences(userId: string, projectId: string): Editor
       mathPreviewOnHover: typeof stored.mathPreviewOnHover === "boolean" ? stored.mathPreviewOnHover : defaultEditorPreferences.mathPreviewOnHover,
       citationHover: typeof stored.citationHover === "boolean" ? stored.citationHover : defaultEditorPreferences.citationHover,
       showPdfOutline: typeof stored.showPdfOutline === "boolean" ? stored.showPdfOutline : defaultEditorPreferences.showPdfOutline,
-      dimPdfPaper: typeof stored.dimPdfPaper === "boolean" ? stored.dimPdfPaper : readStorage(scopedStorageKey("texlite-dim-paper")) === "1",
+      dimPdfPaper: typeof stored.dimPdfPaper === "boolean" ? stored.dimPdfPaper : legacyDimPdfPaper(),
       vimMode: typeof stored.vimMode === "boolean" ? stored.vimMode : defaultEditorPreferences.vimMode,
       formatOnCompile: typeof stored.formatOnCompile === "boolean" ? stored.formatOnCompile : defaultEditorPreferences.formatOnCompile,
       openFilesInTabs: typeof stored.openFilesInTabs === "boolean" ? stored.openFilesInTabs : defaultEditorPreferences.openFilesInTabs

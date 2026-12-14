@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { LATEX_ENGINE_LABELS, isLatexEngine, type LatexEngine } from "../../shared/latexEngines";
 import { formatShortcutKey } from "../shortcuts";
 
-export function WorkspaceCompileControl({ engine, engines, changingEngine, onEngineChange, busy, compiling, cancelling,
+export function WorkspaceCompileControl({ engine, engines, changingEngine, onEngineChange, succeeded, busy, compiling, cancelling,
   disabled, showShortcut, onCompile, onCancelCompile }: {
   workspacePrimary?: boolean;
   engine: LatexEngine;
@@ -12,6 +12,7 @@ export function WorkspaceCompileControl({ engine, engines, changingEngine, onEng
   changingEngine: boolean;
   onEngineChange?: (engine: LatexEngine) => void;
   busy: boolean;
+  succeeded?: boolean;
   compiling: boolean;
   cancelling: boolean;
   disabled: boolean;
@@ -32,7 +33,7 @@ export function WorkspaceCompileControl({ engine, engines, changingEngine, onEng
       disabled={disabled || (compiling ? cancelling : busy || changingEngine || !engineAvailable)}
       onClick={compiling ? onCancelCompile : onCompile}>
       {cancelling || (!compiling && (busy || changingEngine)) ? <LoaderCircle className="spin" size={15} aria-hidden />
-        : compiling ? <X size={15} aria-hidden /> : <Play size={15} aria-hidden />}
+        : compiling ? <X size={15} aria-hidden /> : succeeded ? <Check className="compile-success" size={15} aria-hidden /> : <Play size={15} aria-hidden />}
       <span className="workspace-action-label workspace-action-label-persistent">{compiling ? cancelLabel : t("editor.compileShort")}</span>
     </button>
     <DropdownMenu.Root modal={false}>

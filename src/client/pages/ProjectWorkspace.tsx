@@ -1259,6 +1259,13 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
     const timer = window.setTimeout(() => setTargetMention((current) => current?.id === targetMention.id ? null : current), 3_000);
     return () => window.clearTimeout(timer);
   }, [activeFile, comments, sidePanel, targetMention]);
+  const [compileSucceeded, setCompileSucceeded] = useState(false);
+  useEffect(() => setCompileSucceeded(false), [projectId, activeMainFile]);
+  useEffect(() => {
+    if (!compileSucceeded) return;
+    const timer = window.setTimeout(() => setCompileSucceeded(false), 1000);
+    return () => window.clearTimeout(timer);
+  }, [compileSucceeded]);
   const saveShortcutMode = workspaceSaveShortcutMode(activeFile, site.allowProjectLatexmkrc === false ? null : project?.latexmkrc, Boolean(drawioPath));
   const {
     pdfUrl, pdfIdentity, pdfCompiledAt, pdfEngine, pdfSizeBytes, pdfLoadingMode, pdfLoading, compileLog, compileDiagnostics, compileOutcome,
@@ -1282,8 +1289,9 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
     loadOutline: (signal, mainFile) => loadProjectOutline({ signal }, mainFile),
     onPreviewTab: selectPreviewTab,
     onError: setError,
-    onCompileStart: () => { setError(""); setNotice(""); },
+    onCompileStart: () => { setCompileSucceeded(false); setError(""); setNotice(""); },
     onCompileSuccess: (pdf) => {
+      setCompileSucceeded(true);
       const path = activeFileRef.current;
       if (path) {
         const cursor = sourceCursorStore.getCursor();
@@ -1722,6 +1730,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
 
   return <div className="workspace" data-dim-pdf={editorPreferences.dimPdfPaper || undefined} data-texlite-tooltips={editorPreferences.showTooltips ? "on" : "off"}>
     <WorkspaceTopbar
+      compileSucceeded={compileSucceeded}
       agentTerminal={showEditor && agentAccess.visible && project.permission !== "read" ? { open: terminalOpen, activeCount: agentAccess.activeCount, toggle: () => setTerminalOpen((value) => !value) } : undefined}
       site={site} project={project} activeFile={drawioPath ?? activeFile} saveStateLabel={drawioPath ? "" : saveStateLabel}
       vimActive={showEditor && !drawioPath && editorPreferences.vimMode && vimActiveFile === activeFile} activeSessions={activeSessions} collaborationStatus={collaborationStatus}

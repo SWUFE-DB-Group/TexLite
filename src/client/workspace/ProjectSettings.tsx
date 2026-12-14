@@ -1,7 +1,8 @@
+import { SlidingTabs } from "../SlidingTabs";
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import type { ReactNode } from "react";
-import { AlertCircle, AlertTriangle, AlignLeft, BookMarked, BookOpen, CheckCircle2, Eye, FileCheck2, FileCog, Keyboard, ListTree, LoaderCircle, Moon, MessageCircleQuestion, Palette, PanelsTopLeft, PencilLine, RefreshCw, Settings, Sigma, SpellCheck, SpellCheck2, Terminal, Type, WrapText, X } from "lucide-react";
+import { AlertCircle, AlertTriangle, AlignLeft, BookMarked, BookOpen, CheckCircle2, ChevronDown, Eye, FileCheck2, FileCog, Keyboard, ListTree, LoaderCircle, Moon, MessageCircleQuestion, Palette, PanelsTopLeft, PencilLine, RefreshCw, Settings, Sigma, SpellCheck, SpellCheck2, Terminal, Type, WrapText, X } from "lucide-react";
 import { api, isAbortError } from "../api";
 import { texFmtToolStatus, type ClientToolRuntimeState } from "../clientToolStatus";
 import { editorFonts, preferredSpellCheckProvider, type EditorPreferences } from "../editorPreferences";
@@ -237,7 +238,7 @@ export function ProjectSettings({ onClose, project, projectId, site, files, dict
   </div>
     <div className="settings project-settings padded">
     {error && <p className="error">{error}</p>}
-    <div className="settings-tabs" role="tablist" aria-label={t("common.settings")}>
+    <SlidingTabs className="settings-tabs" role="tablist" aria-label={t("common.settings")}>
       <button id="settings-tab-appearance" type="button" role="tab" aria-label={t("projectSettings.editorTab")} title={t("projectSettings.editorTab")} aria-selected={settingsTab === "appearance"} aria-controls="settings-panel-appearance" className={`settings-tab${settingsTab === "appearance" ? " active" : ""}`} onClick={() => setSettingsTab("appearance")}>
         <Type size={15} aria-hidden /><span className="settings-tab-label">{t("projectSettings.editorTab")}</span>
       </button>
@@ -247,7 +248,7 @@ export function ProjectSettings({ onClose, project, projectId, site, files, dict
       <button id="settings-tab-compiler" type="button" role="tab" aria-label={t("projectSettings.compilerTab")} title={t("projectSettings.compilerTab")} aria-selected={settingsTab === "compiler"} aria-controls="settings-panel-compiler" className={`settings-tab${settingsTab === "compiler" ? " active" : ""}`} onClick={() => setSettingsTab("compiler")}>
         <Settings size={15} aria-hidden /><span className="settings-tab-label">{t("projectSettings.compilerTab")}</span>
       </button>
-    </div>
+    </SlidingTabs>
     {settingsTab === "appearance" ? <section id="settings-panel-appearance" role="tabpanel" aria-labelledby="settings-tab-appearance">
       <div className="settings-section-title"><Type size={15} /><strong>{t("projectSettings.editorTab")}</strong></div>
       <p className="settings-description appearance-description">{t("projectSettings.editorAppearanceDescription")}</p>
@@ -334,8 +335,15 @@ export function ProjectSettings({ onClose, project, projectId, site, files, dict
       <div className="settings-section-title"><Settings size={15} /><strong>{t("projectSettings.compilerTab")}</strong></div>
       <p className="settings-description compiler-description">{t("projectSettings.compilerDescription")}</p>
       <dl className="settings-project-name"><dt>{t("projects.name")}</dt><dd>{project.name}</dd></dl>
-      <label>{t("projectSettings.mainFile")}<select disabled={!canManage || savingCompiler || mainFileOptions === null || mainFileOptions.length === 0} value={mainFile} onChange={(event) => setMainFile(event.target.value)}>{invalidCurrentMainFile && <option value={mainFile} disabled>{t("projectSettings.invalidMainFileOption", { path: mainFile })}</option>}{displayedMainFileOptions.map((filePath) => <option value={filePath} key={filePath}>{filePath}</option>)}</select></label>
-      <label>{t(rcEnabled && rcFiles.length > 0 && site.allowProjectLatexmkrc !== false ? "projectSettings.defaultEngine" : "projectSettings.engine")}
+      <label className="compiler-picker">{t("projectSettings.mainFile")}
+        <span aria-hidden="true"><span>{invalidCurrentMainFile ? t("projectSettings.invalidMainFileOption", { path: mainFile }) : mainFile}</span><ChevronDown size={14} /></span>
+        <select disabled={!canManage || savingCompiler || mainFileOptions === null || mainFileOptions.length === 0} value={mainFile} onChange={(event) => setMainFile(event.target.value)}>
+          {invalidCurrentMainFile && <option value={mainFile} disabled>{t("projectSettings.invalidMainFileOption", { path: mainFile })}</option>}
+          {displayedMainFileOptions.map((filePath) => <option value={filePath} key={filePath}>{filePath}</option>)}
+        </select>
+      </label>
+      <label className="compiler-picker">{t(rcEnabled && rcFiles.length > 0 && site.allowProjectLatexmkrc !== false ? "projectSettings.defaultEngine" : "projectSettings.engine")}
+        <span aria-hidden="true"><span>{engineAvailable ? LATEX_ENGINE_LABELS[engine] : LATEX_ENGINE_LABELS[engine] + " · " + t("projectSettings.toolStatus.unavailable")}</span><ChevronDown size={14} /></span>
         <select disabled={!canManage || savingCompiler} value={engineAvailable ? engine : ""} onChange={(event) => setEngine(event.target.value as Project["engine"])}>
           {!engineAvailable && <option value="" disabled>{LATEX_ENGINE_LABELS[engine]} · {t("projectSettings.toolStatus.unavailable")}</option>}
           {engineOptions.map((item) => <option key={item} value={item}>{LATEX_ENGINE_LABELS[item]}</option>)}

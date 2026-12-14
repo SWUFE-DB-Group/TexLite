@@ -1,3 +1,4 @@
+import { SlidingTabs } from "../SlidingTabs";
 import { lazy, Suspense, useRef, useState } from "react";
 import { AlertTriangle, CaseSensitive, Eraser, LoaderCircle, Logs, PackageOpen, XCircle } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -137,14 +138,14 @@ export function WorkspacePreviewPanel({
             </>} />
           <div className="preview-controls" ref={setToolbarHost} />
         </div>
-        {previewTab === "diagnostics" && <div className="preview-subtabs" role="tablist" aria-label={t("editor.outputTabs")}>
+        {previewTab === "diagnostics" && <SlidingTabs className="preview-subtabs" role="tablist" aria-label={t("editor.outputTabs")}>
           <button role="tab" aria-selected={diagnosticTab === "log"} className={diagnosticTab === "log" ? "active" : ""} onClick={() => selectPreviewTab("log")}><Logs size={13} />{t("editor.log")}</button>
           <button role="tab" aria-selected={diagnosticTab === "warnings"} className={diagnosticTab === "warnings" ? "active" : ""} onClick={() => selectPreviewTab("warnings")}><AlertTriangle size={13} />{t("editor.warnings")}<span>{warnings.length}</span></button>
           <button role="tab" aria-selected={diagnosticTab === "errors"} className={diagnosticTab === "errors" ? "active" : ""} onClick={() => selectPreviewTab("errors")}><XCircle size={13} />{t("editor.errors")}<span>{errors.length}</span></button>
           <button role="tab" aria-selected={diagnosticTab === "artifacts"} className={diagnosticTab === "artifacts" ? "active" : ""} onClick={() => selectPreviewTab("artifacts")}><PackageOpen size={13} />{t("editor.artifacts")}<span>{artifacts.length}</span></button>
           <button role="tab" aria-selected={diagnosticTab === "fonts"} className={diagnosticTab === "fonts" ? "active" : ""} onClick={() => selectPreviewTab("fonts")}><CaseSensitive size={13} />{t("editor.pdfFonts.tab")}</button>
           <button role="tab" aria-selected={diagnosticTab === "clean"} className={diagnosticTab === "clean" ? "active" : ""} onClick={() => selectPreviewTab("clean")}><Eraser size={13} />{t("editor.clean")}</button>
-        </div>}
+        </SlidingTabs>}
         <div className={`preview-content preview-${previewTab} ${previewTab === "diagnostics" ? `preview-${diagnosticTab}` : ""}`}>
           {previewTab === "pdf" && (pdfUrl ? <Suspense fallback={<div className="pdf-loading-state" role="status" aria-live="polite"><LoaderCircle className="spin" size={24} /><span>{t("editor.loadingPdf")}</span></div>}><PdfPreview toolbarHost={toolbarHost} key={pdfViewMemory?.key} viewMemory={pdfViewMemory} url={pdfUrl} loadingMode={pdfLoadingMode} target={pdfTarget} compiling={compileBusy} showOutline={showPdfOutline} onDisplayedUrlChange={updateDisplayedPdfUrl} onViewportLocation={(page, x, y) => { if (displayedPdfUrlRef.current === pdfUrl) onSetPdfViewport({ page, x, y }); }} onDoubleClickLocation={(page, x, y) => { if (displayedPdfUrlRef.current !== pdfUrl || !canSyncWithDisplayedPdf) return; onSetPdfViewport({ page, x, y }); void syncPdfToSource(page, x, y); }} /></Suspense>
             : pdfLoading ? <div className="pdf-loading-state" role="status" aria-live="polite"><LoaderCircle className="spin" size={24} /><span>{t("editor.loadingPdf")}</span></div>

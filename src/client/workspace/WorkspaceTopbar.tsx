@@ -15,6 +15,7 @@ export interface WorkspaceTopbarProps {
   site: SiteConfig;
   project: Project;
   activeFile: string;
+  compileSucceeded?: boolean;
   saveStateLabel: string;
   vimActive: boolean;
   activeSessions: ActiveSession[];
@@ -54,7 +55,7 @@ export interface WorkspaceTopbarProps {
 }
 
 export function WorkspaceTopbar({
-  site, project, activeFile, saveStateLabel, vimActive, activeSessions, collaborationStatus,
+  site, project, activeFile, saveStateLabel, compileSucceeded, vimActive, activeSessions, collaborationStatus,
   reconnectCollaboration, protocolUpgradeRequired, showEditor, filesCollapsed, toggleFilesPanel, workspaceLayout,
   changeWorkspaceLayout, onBack, onShare, showCitationLibrary, citationLibraryOpen,
   onCitationLibrary, onHistory, onGit, canManageGit, formatting, readOnly, collaborationSynced,
@@ -72,7 +73,7 @@ export function WorkspaceTopbar({
         {saveStateLabel}
       </span>
     </span>
-    : <>{activeFile}{saveStateLabel && <> · {saveStateLabel}</>}</>;
+    : <>{activeFile}{saveStateLabel && <> · <span key={saveStateLabel} className="save-state-label">{saveStateLabel}</span></>}</>;
   return <WorkspaceTopbarFrame siteName={site.siteName} projectName={project.name} subtitle={subtitle} onBack={onBack}
     titleAccessory={project.permission === "read" && <span className="workspace-readonly-badge" title={`${t("common.permission")}: ${t("common.readOnly")}`}><Eye size={12} aria-hidden="true" /><span>{t("common.readOnly")}</span></span>}
     leading={showEditor && <button className={`files-action${!filesCollapsed ? " active" : ""}`} aria-label={t("common.files")} title={t("common.files")} aria-expanded={!filesCollapsed} onClick={toggleFilesPanel}>{filesCollapsed ? <PanelLeftOpen size={15} /> : <PanelLeftClose size={15} />}<span className="workspace-action-label">{t("common.files")}</span></button>}
@@ -86,7 +87,7 @@ export function WorkspaceTopbar({
       {showCitationLibrary && <button className={`citation-action${citationLibraryOpen ? " active" : ""}`} aria-label={t("citationProject.button")} title={t("citationProject.button")} onClick={onCitationLibrary}><BookMarked size={15} /><span className="workspace-action-label">{t("citationProject.button")}</span></button>}
       <button type="button" className="snapshots-action" aria-label={t("history.projectSnapshots")} title={t("history.projectSnapshots")} onClick={onHistory}><FileClock size={15} /><span className="workspace-action-label">{t("history.projectSnapshotsButton")}</span></button>
       <button className="git-action" aria-label={t("git.title")} title={canManageGit ? t("git.title") : t("git.ownerOnly")} disabled={!canManageGit} onClick={onGit}><GitBranch size={15} /><span className="workspace-action-label">Git</span></button>
-      {agentTerminal && <button type="button" className={agentTerminal.open ? "active" : ""} aria-expanded={agentTerminal.open}
+      {agentTerminal && <button type="button" className={agentTerminal.open ? "agent-action active" : "agent-action"} aria-expanded={agentTerminal.open}
         aria-label={showExecutionReminder && agentTerminal.activeCount > 0 ? `${t("agents.terminal")}: ${t("agents.activeCount", { count: agentTerminal.activeCount })}` : t("agents.terminal")}
         title={t("agents.terminal")} onClick={agentTerminal.toggle}><TerminalSquare size={15} /><span className="workspace-action-label">{t("agents.terminal")}</span>
         {showExecutionReminder && agentTerminal.activeCount > 0 && <sup className="agent-active-count" aria-label={t("agents.activeCount", { count: agentTerminal.activeCount })}>{agentTerminal.activeCount}</sup>}
@@ -109,7 +110,7 @@ export function WorkspaceTopbar({
       </button>
       <button className={settingsOpen ? "active" : ""} aria-label={t("common.settings")} title={t("common.settings")} onClick={onToggleSettings}><Settings size={15} /><span className="workspace-action-label workspace-action-label-persistent">{t("common.settings")}</span></button>
       <span className="topbar-divider" aria-hidden="true" />
-      <WorkspaceCompileControl workspacePrimary engine={project.engine} engines={site.allowedEngines ?? LATEX_ENGINES} showShortcut={showCompileShortcut}
+      <WorkspaceCompileControl succeeded={compileSucceeded} workspacePrimary engine={project.engine} engines={site.allowedEngines ?? LATEX_ENGINES} showShortcut={showCompileShortcut}
         changingEngine={changingCompileEngine} onEngineChange={project.permission === "owner" ? onCompileEngineChange : undefined}
         busy={compileBusy} compiling={sharedCompiling || localCompiling} cancelling={cancelling} disabled={formatting || readOnly || !collaborationSynced}
         onCompile={onCompile} onCancelCompile={onCancelCompile} />

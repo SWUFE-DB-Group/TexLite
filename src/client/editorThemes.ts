@@ -42,7 +42,7 @@ export type EditorPalette = { readonly [Key in keyof typeof light]: string };
 // Harmonized pine-charcoal dark surfaces with clear prose/comments and
 // TexLite's semantic color families (not inverted light colors).
 const dark: EditorPalette = {
-  ink: "#DDE2DF", "editor-bg": "#222827", cmd: "#9CC6F4",
+  ink: "#DDE2DF", "editor-bg": "#222625", cmd: "#9CC6F4",
   structure: "#90D5B2", env: "#90D5B2", math: "#D5B5F7", key: "#5BC5CC",
   "key-highlight": "#8EE2E8",
   task: "#E8C27D", special: "#EDB1D1", comment: "#8D9A95", bracket: "#BCC7C2", "comment-selected": "#C4CFCA", "literal-bg": "#2A3130",
@@ -64,7 +64,7 @@ const dark: EditorPalette = {
   focus: "#82C7AF", "focus-ring": "#82C7AF30", accent: "#90D5B2",
   "muted-fg": "#ABB7B1", "close-hover-bg": "#36413F", "secondary-fg": "#B8C4BE",
   "vim-bg": "#1F2826", "vim-fg": "#A9D6C1", "vim-border": "#3F4B49",
-  "spell-active-bg": "#E8C27D", "spell-active-border": "#F2D9A0", "spell-active-fg": "#222827", "spell-active-line": "#6A4512",
+  "spell-active-bg": "#E8C27D", "spell-active-border": "#F2D9A0", "spell-active-fg": "#222625", "spell-active-line": "#6A4512",
   "tooltip-bg": "#2A3130", "tooltip-fg": "#E4EAE7", "tooltip-border": "#52615E",
   "tooltip-muted": "#ABB7B1", "tooltip-detail": "#BAC6C0", "tooltip-separator": "#434F4D",
   "tooltip-example-bg": "#202625", "tooltip-shadow": "#00000048",
@@ -73,7 +73,7 @@ const dark: EditorPalette = {
   "comment-bg": "#E8C27D1F", "comment-border": "#E8C27D", "comment-hover-bg": "#55472B", "comment-hover-fg": "#FFE2A3",
   "selection-action-bg": "#29463C", "selection-action-fg": "#BDEED8", "selection-action-hover-bg": "#33584A", "selection-action-hover-fg": "#E2FFF0",
   "history-action-bg": "#2B3E56", "history-action-fg": "#B6D3FA", "history-action-hover-bg": "#38506E", "history-action-hover-fg": "#E0EDFF",
-  "reference-bg": "#222827"
+  "reference-bg": "#222625"
 };
 
 export const editorPalettes: Readonly<Record<EditorTheme, EditorPalette>> = { light, dark };

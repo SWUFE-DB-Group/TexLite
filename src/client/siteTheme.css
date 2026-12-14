@@ -10,34 +10,34 @@
   --ui-touch-target: 44px;
 
   /* Surfaces */
-  --ui-page: #f6f7f8;
+  --ui-page: #f7f8f7;
   --ui-surface: #ffffff;
   --ui-raised: #ffffff;
-  --ui-subtle: #f5f6f7;
+  --ui-subtle: #f2f4f3;
   --ui-hover: #e5ece7;
 
   /* Borders */
-  --ui-border-subtle: #e5eae6;
-  --ui-border: #e1e4e8;
+  --ui-border-subtle: #ebedeb;
+  --ui-border: #e2e6e3;
   --ui-border-strong: #b6c4ba;
 
   /* Ink */
-  --ui-text: #202824;
+  --ui-text: #222b27;
   --ui-muted: #55635a;
   --muted: var(--ui-muted);
 
   /* Header chrome */
-  --ui-header-bg: #243831;
+  --ui-header-bg: #20362f;
   --ui-header-text: #f2f5f1;
   --ui-header-muted: #b9c6be;
   --ui-header-focus: #c2d7c9;
 
   /* Brand & primary actions */
-  --ui-accent: #176b44;
-  --ui-accent-bg: #e7f3ec;
+  --ui-accent: #196b4b;
+  --ui-accent-bg: #e8f2ed;
   --ui-accent-border: #8eb89e;
-  --ui-primary-bg: #176b44;
-  --ui-primary-hover: #125837;
+  --ui-primary-bg: #196b4b;
+  --ui-primary-hover: #14563d;
   --ui-primary-fg: #ffffff;
   --ui-compile-bg: #eef6f1;
   --ui-compile-hover: #ffffff;
@@ -45,8 +45,8 @@
   --ui-compile-border: #cbe0d2;
 
   /* Project cards */
-  --ui-project-icon-border: #e1e4e8;
-  --ui-project-paper: #ffffff;
+  --ui-project-icon-border: #e2e6e3;
+  --ui-project-paper: #fffefb;
 
   /* Semantic feedback */
   --ui-danger: #a62c24;
@@ -57,21 +57,21 @@
   --ui-warning: #7d520c;
   --ui-warning-bg: #fdf5df;
   --ui-warning-border: #e2c67c;
-  --ui-info: #1f5a99;
-  --ui-info-bg: #edf4fd;
+  --ui-info: #355e80;
+  --ui-info-bg: #eef4f9;
   --ui-info-border: #b6cee8;
   --ui-markdown-important: #7844ad;
   --ui-purple: #6b43a0;
   --ui-pink: #9b376e;
 
   /* Controls */
-  --ui-focus-ring: #176b4438;
+  --ui-focus-ring: #196b4b38;
   --ui-tag-base: #ffffff;
   --ui-switch-thumb: #ffffff;
   --ui-switch-on-bg: #1f734b;
 
   /* PDF stage & code/log/diff surfaces */
-  --ui-pdf-stage: #e5e7eb;
+  --ui-pdf-stage: #e6e9e7;
   --ui-pdf-stage-text: #34443b;
   --ui-pdf-stage-muted: #58675e;
   --ui-pdf-scrollbar-track: #d7dcd7;
@@ -116,6 +116,10 @@
   /* Motion */
   --motion-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --motion-ease-standard: cubic-bezier(0.22, 1, 0.36, 1);
+  --motion-press: 70ms;
+  --motion-hover: 100ms;
+  --motion-menu: 150ms;
+  --motion-dialog: 180ms;
   --motion-fast: 120ms;
   --motion-base: 160ms;
   --motion-slow: 220ms;
@@ -125,37 +129,37 @@
   color-scheme: dark;
 
   /* Surfaces: harmonized pine-charcoal neutral ramp */
-  --ui-page: #1a1f1e;
-  --ui-header-bg: #16241f;
+  --ui-page: #171a19;
+  --ui-header-bg: #172820;
   --ui-header-text: #eef2ee;
   --ui-header-muted: #b4c1b9;
   --ui-header-focus: #bed4c6;
-  --ui-surface: #222827;
-  --ui-raised: #303836;
-  --ui-subtle: #1e2423;
-  --ui-hover: #313b39;
+  --ui-surface: #222625;
+  --ui-raised: #303533;
+  --ui-subtle: #1c201f;
+  --ui-hover: #343a38;
 
   /* Borders */
-  --ui-border-subtle: #323c3a;
-  --ui-border: #434f4d;
+  --ui-border-subtle: #303634;
+  --ui-border: #3b4240;
   --ui-border-strong: #586764;
 
   /* Ink */
-  --ui-text: #dde2df;
-  --ui-muted: #aeb9b3;
+  --ui-text: #e0e5e2;
+  --ui-muted: #a1aca6;
   --muted: var(--ui-muted);
 
   /* Brand & primary actions */
-  --ui-accent: #90d5b2;
+  --ui-accent: #83c9a5;
   --ui-accent-bg: #253c32;
   --ui-accent-border: #56856e;
   --ui-primary-bg: #257a51;
   --ui-primary-hover: #2d8e5f;
   --ui-primary-fg: #f4faf6;
-  --ui-compile-bg: #90d5b2;
+  --ui-compile-bg: #83c9a5;
   --ui-compile-hover: #a5e0c2;
   --ui-compile-fg: #12271e;
-  --ui-compile-border: #90d5b2;
+  --ui-compile-border: #83c9a5;
 
   /* Project cards */
   --ui-project-icon-border: #56856e;
@@ -170,7 +174,7 @@
   --ui-warning: #e8c27d;
   --ui-warning-bg: #423826;
   --ui-warning-border: #8f7743;
-  --ui-info: #a8caf5;
+  --ui-info: #afcbea;
   --ui-info-bg: #263a52;
   --ui-info-border: #5a7aa4;
   --ui-markdown-important: #c8a5f3;
@@ -179,15 +183,15 @@
 
   /* Controls */
   --ui-focus-ring: #82c7af60;
-  --ui-tag-base: #222827;
+  --ui-tag-base: #222625;
   --ui-switch-thumb: #e5ece8;
   --ui-switch-on-bg: #2a7c54;
 
   /* PDF stage & code/log/diff surfaces */
-  --ui-pdf-stage: #2f3635;
+  --ui-pdf-stage: #2c3230;
   --ui-pdf-stage-text: #d7dfda;
   --ui-pdf-stage-muted: #a4b0a9;
-  --ui-pdf-scrollbar-track: #222827;
+  --ui-pdf-scrollbar-track: #222625;
   --ui-pdf-scrollbar-thumb: #6f7c78;
   --ui-pdf-scrollbar-thumb-hover: #8d9b96;
   --ui-code-bg: #1c2120;
@@ -250,6 +254,6 @@
   transition: background-color var(--motion-fast) ease, color var(--motion-fast) ease, box-shadow var(--motion-fast) ease;
 }
 .theme-switcher button > svg { flex: none; }
-.theme-switcher button:hover { background: var(--ui-hover, #eaf2ec); color: var(--ui-accent, #176b44); }
-.theme-switcher button[aria-pressed="true"] { background: var(--ui-accent-bg, #e0efe5); color: var(--ui-accent, #176b44); font-weight: 650; box-shadow: inset 0 0 0 1px var(--ui-accent-border, #bed7c7); }
-.theme-switcher button:focus-visible { outline: 2px solid var(--ui-accent, #176b44); outline-offset: 2px; }
+.theme-switcher button:hover { background: var(--ui-hover, #eaf2ec); color: var(--ui-accent, #196b4b); }
+.theme-switcher button[aria-pressed="true"] { background: var(--ui-accent-bg, #e0efe5); color: var(--ui-accent, #196b4b); font-weight: 650; box-shadow: inset 0 0 0 1px var(--ui-accent-border, #bed7c7); }
+.theme-switcher button:focus-visible { outline: 2px solid var(--ui-accent, #196b4b); outline-offset: 2px; }
