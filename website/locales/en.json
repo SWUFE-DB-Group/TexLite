@@ -2,36 +2,38 @@
   "meta": { "title": "TexLite · A lightweight collaborative LaTeX workspace" },
   "nav": { "features": "Features", "why": "Positioning", "workflow": "Workflow", "deploy": "Deploy" },
   "hero": {
-    "eyebrow": "A lightweight workspace for research writing",
-    "title": "Make LaTeX feel effortless.",
-    "titlePrefix": "Make LaTeX",
-    "titleSuffix": "feel effortless.",
-    "lead": "TexLite brings editing, compilation, preview, and collaboration into a calm browser workspace while keeping the LaTeX environment and coding agents you already trust.",
-    "primary": "Get started",
-    "secondary": "Explore TexLite",
-    "note": "Local-first · self-hosted · AGPL-3.0-only",
+    "annotation": "Check the phase?",
+    "eyebrow": "Self-hosted research workspace",
+    "title": "Write LaTeX together.",
+    "titlePrefix": "Write LaTeX",
+    "titleSuffix": "together.",
+    "lead": "Write with coauthors in your browser, leave comments on the source, and check the PDF side by side. TexLite compiles with the TeX tools already on your server.",
+    "primary": "Install TexLite",
+    "secondary": "Watch demo",
+    "note": "Open source · AGPL-3.0-only",
     "previewLabel": "PDF PREVIEW",
-    "figureCaption": "An idea, taking the shape of a paper.",
+    "figureCaption": "From LaTeX source to a typeset page.",
     "chipCompile": "compiled in 2.4s",
     "chipCollab": "3 collaborators"
   },
   "demo": {
+    "play": "Play demo",
     "kicker": "Demo",
-    "title": "See TexLite in action",
+    "title": "Inside the workspace",
     "playerTitle": "TexLite demo video",
     "watch": "Watch on YouTube"
   },
   "highlights": {
     "kicker": "Core highlights",
     "compare": "Compare writing environments",
-    "compareLead": "The toolchain, the collaboration, the choices.",
+    "compareLead": "Compare compilation, comments, history and agent support.",
     "compareWith": "Compare with",
     "compareHint": "Choose an environment to compare, one detail at a time.",
-    "title": "One workspace, from source to paper",
+    "title": "Your tools, your coauthors, one project",
     "items": [
-      { "anchor": "features", "title": "Real LaTeX", "body": "Use your actual TeX environment, packages, fonts, and toolchain." },
-      { "anchor": "why", "title": "Private collaboration", "body": "Keep sources, PDFs, comments, and history on infrastructure you control." },
-      { "anchor": "workflow", "title": "Your agent. Your rules.", "body": "Use Codex, Claude Code, OpenCode, or Antigravity (agy) in the project terminal. Your team chooses the models and workflow." }
+      { "anchor": "features", "title": "Your TeX installation", "body": "Compile with the fonts, packages and document classes installed on your server." },
+      { "anchor": "why", "title": "Review in context", "body": "Attach comments to source text, inspect the history of a selection and compare project snapshots." },
+      { "anchor": "workflow", "title": "Optional coding agents", "body": "Administrators can enable Codex, Claude Code, OpenCode or Antigravity in the project terminal." }
     ],
     "table": {
       "headers": {
@@ -112,16 +114,19 @@
     "feishu": "Feishu questionnaire"
   },
   "deploy": {
-    "kicker": "Start on your server",
-    "title": "A few commands to own your writing space.",
-    "lead": "TexLite does not expose public registration. Create the administrator during initialization, then let the administrator add the team.",
+    "failed": "Select and copy manually",
+    "copied": "Copied",
+    "copy": "Copy commands",
+    "kicker": "Install with npm",
+    "title": "Set up your workspace",
+    "lead": "Start with Node.js 24 or later, latexmk and a TeX engine. Create an administrator during setup, then add your coauthors. Public registration is disabled.",
     "npm": "View the npm package",
     "docs": "Read deployment docs"
   },
   "docker": {
-    "kicker": "Alternative Docker deployment",
-    "title": "Start without maintaining host dependencies.",
-    "lead": "Do not want to maintain Node.js, TeX Live, Git, and Harper on the host? Use the released TexLite-Docker image while keeping configuration and project data mounted on your server.",
+    "kicker": "Docker",
+    "title": "Run the prebuilt image",
+    "lead": "The TexLite image bundles Node.js, TeX Live, Git and Harper. Mount your configuration and project data on the host.",
     "agentsNote": "The Docker image currently does not include Coding Agent CLIs. For agent integration, we recommend deploying TexLite directly via npm and installing and configuring the CLIs on the host.",
     "hub": "View Docker Hub",
     "repository": "Open TexLite-Docker",
@@ -131,9 +136,9 @@
   },
   "closing": {
     "kicker": "Ready for the next paper",
-    "title": "Let’s write something great!",
-    "lead": "Built by researchers, for researchers. A self-hosted, open-source writing space for your team.",
-    "button": "Star TexLite on GitHub"
+    "title": "Where should TexLite go next?",
+    "lead": "Tell us how your team writes, report a bug or contribute a change on GitHub.",
+    "button": "Visit GitHub"
   },
   "footer": { "tagline": "A lightweight, self-hosted, collaborative LaTeX workspace", "license": "AGPL-3.0-only" }
 }

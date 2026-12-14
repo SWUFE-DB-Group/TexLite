@@ -2,36 +2,38 @@
   "meta": { "title": "TexLite · 轻量、私有、可协作的 LaTeX 工作台" },
   "nav": { "features": "功能", "why": "定位", "workflow": "工作流", "deploy": "部署" },
   "hero": {
-    "eyebrow": "为论文写作而生的轻量工作台",
-    "title": "把 LaTeX 写作，变成一件顺手的事。",
-    "titlePrefix": "把 LaTeX 写作，",
-    "titleSuffix": "变成一件顺手的事。",
-    "lead": "TexLite 将编辑、编译、预览和协作放进一个清爽的浏览器工作区，同时保留你熟悉的本机 LaTeX 环境和 Coding Agent。",
-    "primary": "开始使用",
-    "secondary": "了解 TexLite",
-    "note": "本地优先 · 自托管 · AGPL-3.0-only",
+    "annotation": "相位再核对一下？",
+    "eyebrow": "自托管的科研写作工作台",
+    "title": "一起写 LaTeX，用自己的服务器。",
+    "titlePrefix": "一起写 LaTeX，",
+    "titleSuffix": "用自己的服务器。",
+    "lead": "在浏览器里与合作者实时编辑论文、批注源码，对照 PDF 修改。TexLite 直接调用服务器上的 TeX 环境，沿用熟悉的宏包和字体。",
+    "primary": "部署 TexLite",
+    "secondary": "观看演示",
+    "note": "开源 · AGPL-3.0-only",
     "previewLabel": "PDF 预览",
-    "figureCaption": "从一个想法，到一篇论文。",
+    "figureCaption": "从 LaTeX 源码到排版成稿。",
     "chipCompile": "编译耗时 2.4 秒",
     "chipCollab": "3 位协作者"
   },
   "demo": {
+    "play": "播放演示",
     "kicker": "演示",
-    "title": "看看 TexLite 如何工作",
+    "title": "走进 TexLite 工作区",
     "playerTitle": "TexLite 演示视频",
     "watch": "在 YouTube 上观看"
   },
   "highlights": {
     "kicker": "核心亮点",
     "compare": "查看写作环境对比",
-    "compareLead": "从工具链到协作方式，看看不同选择。",
+    "compareLead": "逐项对比编译环境、批注、历史记录和智能体支持。",
     "compareWith": "对比对象",
     "compareHint": "选择一个环境，逐项比较。",
-    "title": "一个工作区，从源码到成稿",
+    "title": "让熟悉的工具跟着项目走",
     "items": [
-      { "anchor": "features", "title": "真实 LaTeX", "body": "使用你实际的 TeX 环境、宏包、字体与工具链。" },
-      { "anchor": "why", "title": "私有协作", "body": "将源码、PDF、批注与历史记录保留在你完全掌控的基础设施上。" },
-      { "anchor": "workflow", "title": "你的 Agent，你来掌控", "body": "在项目终端中使用 Codex、Claude Code、OpenCode 或 Antigravity（agy）。模型与工作流，由你的团队决定。" }
+      { "anchor": "features", "title": "沿用现有 TeX 环境", "body": "用服务器上安装的字体、宏包和文档类编译论文，继续使用课题组的模板。" },
+      { "anchor": "why", "title": "在原文中审阅", "body": "直接在源码上批注，选中一段文字查看修改历史，或比较两次项目快照。" },
+      { "anchor": "workflow", "title": "按需启用编程智能体", "body": "管理员可在项目终端中启用 Codex、Claude Code、OpenCode 或 Antigravity。" }
     ],
     "table": {
       "headers": {
@@ -112,16 +114,19 @@
     "feishu": "飞书问卷"
   },
   "deploy": {
-    "kicker": "从本机开始",
-    "title": "几条命令，拥有自己的写作空间。",
-    "lead": "TexLite 不开放公众注册。初始化时创建管理员，之后由管理员添加团队成员。",
+    "failed": "请手动复制",
+    "copied": "已复制",
+    "copy": "复制命令",
+    "kicker": "使用 npm 安装",
+    "title": "搭建团队工作区",
+    "lead": "准备好 Node.js 24 或更高版本、latexmk 和 TeX 引擎。初始化时创建管理员账号，再由管理员添加合作者。TexLite 不开放公众注册。",
     "npm": "查看 npm 包",
     "docs": "阅读部署文档"
   },
   "docker": {
-    "kicker": "另一种选择：Docker 部署",
-    "title": "不维护本机依赖，也能快速开始。",
-    "lead": "不想维护 Node.js、TeX Live、Git 和 Harper？使用 TexLite-Docker 的已发布镜像；配置和项目数据仍保存在宿主机。",
+    "kicker": "Docker",
+    "title": "使用预构建镜像",
+    "lead": "镜像已包含 Node.js、TeX Live、Git 和 Harper。配置和项目数据通过挂载保存在宿主机上。",
     "agentsNote": "当前 Docker 镜像未预装 Coding Agent CLI。如需使用此功能，推荐通过 npm 直接部署 TexLite，并在宿主机安装、配置所需 CLI。",
     "hub": "查看 Docker Hub",
     "repository": "打开 TexLite-Docker",
@@ -131,9 +136,9 @@
   },
   "closing": {
     "kicker": "为下一篇论文准备",
-    "title": "一起写出精彩！",
-    "lead": "由研究者打造，为研究者而设。开源、自托管的团队写作空间。",
-    "button": "在 GitHub 为 TexLite 加星"
+    "title": "下一步，你希望 TexLite 有什么变化？",
+    "lead": "欢迎在 GitHub 分享团队的写作需求、报告问题，或提交改进。",
+    "button": "前往 GitHub"
   },
   "footer": { "tagline": "轻量、自托管、可协作的 LaTeX 工作台", "license": "AGPL-3.0-only" }
 }
