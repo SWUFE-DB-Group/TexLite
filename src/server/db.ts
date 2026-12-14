@@ -344,6 +344,15 @@ const databaseMigrations: readonly DatabaseMigration[] = [
       UPDATE comments SET anchor_normalized = 0;
       UPDATE comment_suggestions SET original_text = replace(replace(original_text, char(13,10), char(10)), char(13), char(10))
         WHERE instr(original_text, char(13)) > 0;`);
+  } },
+  { version: 38, name: "add_project_favorites", apply: (db) => {
+    db.exec(`CREATE TABLE IF NOT EXISTS project_favorites (
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (user_id, project_id)
+    );
+    CREATE INDEX IF NOT EXISTS project_favorites_project_id ON project_favorites(project_id);`);
   } }
 ];
 

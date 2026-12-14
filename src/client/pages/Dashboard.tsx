@@ -1,4 +1,3 @@
-import { readProjectOrder, saveProjectOrder } from "../projectPreferences";
 import type { ProjectCatalogFilters } from "../types";
 import { formatBytes } from "../formatBytes";
 import { lazy, useEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -23,7 +22,7 @@ import { formatRelativeTime, useRelativeTimeNow } from "../relativeTime";
 import { formatDateTime } from "../dateTime";
 import { PROJECT_DELETION_DURATION_MS, useDeletionTransitions } from "../useDeletionTransitions";
 import { useAgentAccess } from "../agents/useAgentAccess";
-import { PROJECT_ORDER_LIMIT, DEFAULT_PROJECT_PAGE_SIZE, type ProjectActivityScope } from "../../shared/projectCatalog";
+import { DEFAULT_PROJECT_PAGE_SIZE, type ProjectActivityScope } from "../../shared/projectCatalog";
 import type { ProjectIconUpdate } from "../../shared/projectIcons";
 import { readStorage, writeStorage } from "../browserStorage";
 
@@ -126,21 +125,11 @@ export function Dashboard({ site, user, initialData, onDataChange, onUser, onPro
   const [transferError, setTransferError] = useState("");
   const [view, setView] = useState<"grid" | "list">(initialProjectView);
   const [filtersOpen, setFiltersOpen] = useState(false);
-  const [favorites, setFavorites] = useState(() => readProjectOrder(user.id));
+  const pendingFavorites = useRef(new Set<string>());
   const [sort, setSort] = useState<ProjectSort>(() => {
     const value = initialData?.filters.sort ?? readStorage(scopedStorageKey("texlite-project-sort"));
     return value === "created" ? value : "updated";
   });
-  const toggleFavorite = (id: string) => {
-    const current = favorites.includes(id);
-    if (!current && favorites.length >= PROJECT_ORDER_LIMIT) {
-      setError(t("ui.favoriteLimit", { count: PROJECT_ORDER_LIMIT }));
-      return;
-    }
-    const next = current ? favorites.filter(item => item !== id) : [id, ...favorites];
-    if (!saveProjectOrder(user.id, next)) { setError(t("ui.storageError")); return; }
-    setFavorites(next);
-  };
   const [browseActivity, setBrowseActivity] = useState<ProjectActivityScope>(() => initialData?.filters.browseActivity ?? "active");
   const [searchActivity, setSearchActivity] = useState<ProjectActivityScope>(() => initialData?.filters.search.trim() ? initialData.filters.activity : "all");
   const search = query.trim();
@@ -178,7 +167,7 @@ export function Dashboard({ site, user, initialData, onDataChange, onUser, onPro
     const params = new URLSearchParams({ page: String(pageNumber), pageSize: String(DEFAULT_PROJECT_PAGE_SIZE), sort: order, scope, activity });
     if (view === "grid") params.set("previews", "1");
     if (search) params.set("search", search);
-    if (tag === FAVORITES) params.set("favorites", favorites.join(","));
+    if (tag === FAVORITES) params.set("favorites", "1");
     else if (tag) params.set("tag", tag);
     setError("");
     const sequence = ++requestSequence.current;
@@ -201,7 +190,7 @@ export function Dashboard({ site, user, initialData, onDataChange, onUser, onPro
   useEffect(() => {
     void load(ownership, activity, page, search, tagFilter, sort);
     return () => loadController.current?.abort();
-  }, [ownership, activity, page, search, tagFilter, sort, refreshVersion, view, tagFilter === FAVORITES ? favorites : null]);
+  }, [ownership, activity, page, search, tagFilter, sort, refreshVersion, view]);
   const visibleProjectIds = resultsCurrent ? projects.map(({ id }) => id).join(",") : "";
   useEffect(() => {
     if (!visibleProjectIds || agentsOpen || adminOpen || citationLibraryOpen) return;
@@ -325,7 +314,7 @@ export function Dashboard({ site, user, initialData, onDataChange, onUser, onPro
       );
       const updated = result.project;
       setTagProject(updated);
-      setProjects((current) => current.map((project) => project.id === updated.id ? updated : project));
+      setProjects((current) => current.map((project) => project.id === updated.id ? { ...project, ...updated } : project));
       refresh();
     } catch (e) { setTagAssignmentError(errorMessage(e)); }
   };
@@ -357,7 +346,7 @@ export function Dashboard({ site, user, initialData, onDataChange, onUser, onPro
       body: JSON.stringify(changes)
     });
     setProjects((current) => {
-      const updated = current.map((project) => project.id === result.project.id ? result.project : project);
+      const updated = current.map((project) => project.id === result.project.id ? { ...project, ...result.project } : project);
       return sort === "updated"
         ? updated.sort((left, right) => right.updatedAt.localeCompare(left.updatedAt) || left.name.localeCompare(right.name))
         : updated;
@@ -373,7 +362,7 @@ export function Dashboard({ site, user, initialData, onDataChange, onUser, onPro
       const result = await api<{ project: Project }>(`/api/projects/${renameProject.id}`, {
         method: "PATCH", body: JSON.stringify({ name: renameValue })
       });
-      setProjects((current) => current.map((project) => project.id === result.project.id ? result.project : project));
+      setProjects((current) => current.map((project) => project.id === result.project.id ? { ...project, ...result.project } : project));
       setRenameProject(null); setRenameValue("");
       refresh();
     } catch (e) { setRenameError(errorMessage(e)); }
@@ -448,7 +437,6 @@ export function Dashboard({ site, user, initialData, onDataChange, onUser, onPro
   const removeFromCatalog = (project: Project, action: "delete" | "archive") => {
     setProjects((current) => current.filter((item) => item.id !== project.id));
     if (action === "delete") {
-      if (favorites.includes(project.id)) toggleFavorite(project.id);
       const scope = project.ownerId === user.id ? "owned" : "shared";
       changeActivityCount(project, Boolean(project.archived), -1);
       setCounts((current) => ({ ...current, all: Math.max(0, current.all - 1), [scope]: Math.max(0, current[scope] - 1) }));
@@ -458,6 +446,21 @@ export function Dashboard({ site, user, initialData, onDataChange, onUser, onPro
     const nextPage = totalPages === 0 ? 1 : Math.min(page, totalPages);
     setPagination({ ...pagination, page: nextPage, total: nextTotal, totalPages });
     setPage(nextPage);
+  };
+
+  const toggleFavorite = async (project: Project) => {
+    const { id } = project;
+    if (pendingFavorites.current.has(id)) return;
+    pendingFavorites.current.add(id);
+    setError("");
+    try {
+      const { favorite } = await api<{ favorite: boolean }>(`/api/projects/${id}/favorite`, {
+        method: project.favorite ? "DELETE" : "PUT"
+      });
+      setProjects((current) => current.map((item) => item.id === id ? { ...item, favorite } : item));
+      refresh();
+    } catch (e) { setError(errorMessage(e)); }
+    finally { pendingFavorites.current.delete(id); }
   };
 
   const toggleArchive = async (project: Project) => {
@@ -557,7 +560,7 @@ export function Dashboard({ site, user, initialData, onDataChange, onUser, onPro
                 {tagFiltersOpen && <div id="dashboard-tag-filters" className="project-tag-filters" role="group" aria-label={tagFilterLabel}>
                   <button type="button" className={!tagFilter ? "active" : ""} aria-pressed={!tagFilter} onClick={() => selectTagFilter("")}>{t("projects.allTags")}</button>
                   <button type="button" className={favoriteFilter ? "active" : ""} aria-pressed={favoriteFilter}
-                    title={t("ui.local")} onClick={() => selectTagFilter(favoriteFilter ? "" : FAVORITES)}>
+                    onClick={() => selectTagFilter(favoriteFilter ? "" : FAVORITES)}>
                     <span className="project-star" aria-hidden>★</span><span>{t("ui.favorites")}</span>
                   </button>
                   {tags.length > 0
@@ -637,7 +640,7 @@ export function Dashboard({ site, user, initialData, onDataChange, onUser, onPro
             onAssignTags={() => { setTagAssignmentError(""); setTagProject(project); }}
             onRename={() => { setRenameError(""); setRenameProject(project); setRenameValue(project.name); }}
             onDuplicate={() => { setDuplicateError(""); setDuplicateProject(project); setDuplicateValue(`${project.name} (1)`); }}
-            favorite={favorites.includes(project.id)} onFavorite={() => toggleFavorite(project.id)}
+            favorite={project.favorite} onFavorite={() => void toggleFavorite(project)}
             onArchive={() => void toggleArchive(project)}
             onTransfer={() => void openTransfer(project)}
             onDelete={() => { setDeleteProject(project); setDeleteError(""); }}
@@ -661,7 +664,7 @@ export function Dashboard({ site, user, initialData, onDataChange, onUser, onPro
             onAssignTags={() => { setTagAssignmentError(""); setTagProject(project); }}
             onRename={() => { setRenameError(""); setRenameProject(project); setRenameValue(project.name); }}
             onDuplicate={() => { setDuplicateError(""); setDuplicateProject(project); setDuplicateValue(`${project.name} (1)`); }}
-            favorite={favorites.includes(project.id)} onFavorite={() => toggleFavorite(project.id)}
+            favorite={project.favorite} onFavorite={() => void toggleFavorite(project)}
             onArchive={() => void toggleArchive(project)}
             onTransfer={() => void openTransfer(project)}
             onDelete={() => { setDeleteProject(project); setDeleteError(""); }}

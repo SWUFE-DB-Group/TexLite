@@ -14,10 +14,7 @@
     "allStates": "All",
     "star": "Add to favorites",
     "unstar": "Remove from favorites",
-    "favorites": "Favorites",
-    "storageError": "Could not save favorites. Check browser storage settings.",
-    "favoriteLimit": "You can save up to {{count}} favorites in this browser.",
-    "local": "Saved in this browser"
+    "favorites": "Favorites"
   },
   "lazyLoad": {
     "recoveryHint": "This part of TexLite couldn’t load. Save any changes you can, then reload the page."

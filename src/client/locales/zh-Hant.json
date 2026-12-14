@@ -14,10 +14,7 @@
     "allStates": "所有狀態",
     "star": "加入收藏",
     "unstar": "移除收藏",
-    "favorites": "收藏",
-    "storageError": "無法儲存收藏，請檢查瀏覽器儲存空間設定。",
-    "favoriteLimit": "此瀏覽器最多可收藏 {{count}} 個專案。",
-    "local": "儲存在此瀏覽器"
+    "favorites": "收藏"
   },
   "lazyLoad": {
     "recoveryHint": "此功能未能載入。請盡可能儲存變更，然後重新載入頁面。"

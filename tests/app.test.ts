@@ -1554,6 +1554,47 @@ fs.writeFileSync(args.find((arg) => arg.startsWith("-outdir=")).slice(8) + "/arc
     expect(comments.json().comments[0]).toMatchObject({ selectedText: selected, startOffset: replacement.indexOf(selected), orphaned: false });
   });
 
+  it("keeps favorites private across sessions and checks current membership", async () => {
+    const username = `favorite-reader-${randomUUID().slice(0, 8)}`;
+    const credentials = { username, password: "reader-password" };
+    const reader = await app.inject({
+      method: "POST", url: "/api/admin/users", headers: { cookie }, payload: { ...credentials, displayName: "Reader" }
+    });
+    const readerId = reader.json().user.id;
+    const login = async () => sessionCookie((await loginEstablishedUser(app, {
+      method: "POST", url: "/api/auth/login", payload: credentials
+    })).headers);
+    const first = await login();
+    const created = await app.inject({ method: "POST", url: "/api/projects", headers: { cookie }, payload: { name: username } });
+    const { id } = created.json().project;
+    const url = `/api/projects/${id}/favorite`;
+    const member = `/api/projects/${id}/members/${readerId}`;
+    const change = (session: string, method: "PUT" | "DELETE") => app.inject({ method, url, headers: { cookie: session } });
+    const list = async (session: string) => (await app.inject({
+      method: "GET", url: `/api/projects?favorites=1&search=${username}`, headers: { cookie: session }
+    })).json().projects;
+    expect((await app.inject({ method: "PUT", url })).statusCode).toBe(401);
+    expect((await change(first, "PUT")).statusCode).toBe(404);
+    await app.inject({ method: "PUT", url: member, headers: { cookie }, payload: { permission: "read" } });
+    // Sharing modifies the project. Personal favorites must not change its sort position.
+    const before = await app.inject({ method: "GET", url: `/api/projects?search=${username}`, headers: { cookie: first } });
+    const { updatedAt } = before.json().projects[0];
+    expect(before.json().projects[0]).toMatchObject({ id, favorite: false });
+    expect((await change(first, "PUT")).json()).toMatchObject({ favorite: true });
+    expect((await change(first, "PUT")).json()).toMatchObject({ favorite: true });
+    const second = await login();
+    expect(await list(second)).toEqual([expect.objectContaining({ id, updatedAt, favorite: true, permission: "read" })]);
+    expect(await list(cookie)).toEqual([]);
+    await change(cookie, "PUT");
+    expect((await change(second, "DELETE")).json()).toMatchObject({ favorite: false });
+    expect(await list(first)).toEqual([]);
+    expect(await list(cookie)).toEqual([expect.objectContaining({ id, favorite: true })]);
+    await change(first, "PUT");
+    await app.inject({ method: "DELETE", url: member, headers: { cookie } });
+    expect(await list(first)).toEqual([]);
+    expect((await change(first, "DELETE")).statusCode).toBe(404);
+  });
+
   it("keeps project archives private to each user", async () => {
     const username = `archive-reader-${randomUUID().slice(0, 8)}`;
     const createdUser = await app.inject({
@@ -1614,13 +1655,14 @@ fs.writeFileSync(args.find((arg) => arg.startsWith("-outdir=")).slice(8) + "/arc
     expect(secondPage.json().projects).toHaveLength(1);
     expect(secondPage.json().pagination).toMatchObject({ page: 2, pageSize: 32, total: 33, totalPages: 2 });
     const favoriteId = secondPage.json().projects[0].id;
-    for (const ids of ["", "missing," + favoriteId]) {
-      const filtered = await app.inject({
-        method: "GET", url: `/api/projects?search=${encodeURIComponent(prefix)}&favorites=${ids}&pageSize=1`, headers: { cookie }
-      });
-      expect(filtered.json().projects.map((p: { id: string }) => p.id)).toEqual(ids ? [favoriteId] : []);
-      expect(filtered.json().pagination.total).toBe(ids ? 1 : 0);
-    }
+    const favorites = () => app.inject({
+      method: "GET", url: `/api/projects?search=${encodeURIComponent(prefix)}&favorites=1&pageSize=1`, headers: { cookie }
+    });
+    expect((await favorites()).json()).toMatchObject({ projects: [], pagination: { total: 0 } });
+    expect((await app.inject({ method: "PUT", url: `/api/projects/${favoriteId}/favorite`, headers: { cookie } })).statusCode).toBe(200);
+    expect((await favorites()).json()).toMatchObject({
+      projects: [{ id: favoriteId, favorite: true }], pagination: { total: 1 }, counts: { all: 1, owned: 1, shared: 0 }
+    });
     const smallerPage = await app.inject({
       method: "GET", url: `/api/projects?search=${encodeURIComponent(prefix)}&page=2&pageSize=5`, headers: { cookie }
     });

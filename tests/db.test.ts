@@ -14,6 +14,30 @@ function migrationConfig(root: string, databasePath: string): Config {
 }
 
 describe("database migrations", () => {
+  it("adds empty favorites on upgrade, persists them on reopen and cascades both foreign keys", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "texlite-favorites-"));
+    const config = migrationConfig(root, path.join(root, "texlite.db"));
+    let database = openDatabase(config);
+    try {
+      database.exec(`DROP TABLE project_favorites;
+        DELETE FROM texlite_schema_migrations WHERE version = 38;
+        INSERT INTO users (id, username, display_name, password_hash, role, created_at) VALUES
+          ('owner', 'owner', 'Owner', 'hash', 'user', '2026-10-01'), ('reader', 'reader', 'Reader', 'hash', 'user', '2026-10-01');
+        INSERT INTO projects (id, owner_id, name, created_at, updated_at) VALUES ('old', 'owner', 'Old', '2026-10-01', '2026-10-01');`);
+      database.close(); database = openDatabase(config);
+      const favorites = () => database.prepare("SELECT user_id FROM project_favorites ORDER BY user_id").all();
+      expect(favorites()).toEqual([]);
+      database.exec(`INSERT INTO project_favorites (user_id, project_id, created_at) VALUES
+        ('owner', 'old', '2026-12-14'), ('reader', 'old', '2026-12-14')`);
+      database.close(); database = openDatabase(config);
+      expect(favorites()).toEqual([{ user_id: "owner" }, { user_id: "reader" }]);
+      database.exec("DELETE FROM users WHERE id = 'reader'");
+      expect(favorites()).toEqual([{ user_id: "owner" }]);
+      database.exec("DELETE FROM projects WHERE id = 'old'");
+      expect(favorites()).toEqual([]);
+    } finally { database.close(); fs.rmSync(root, { recursive: true, force: true }); }
+  });
+
   it("preserves the existing project icon, defaults its color, and retains custom color after reopening", () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "texlite-project-icon-color-"));
     const config = migrationConfig(root, path.join(root, "texlite.db"));
@@ -791,7 +815,8 @@ describe("database migrations", () => {
           { version: 34, name: "remove_stale_unread_comment_mentions" },
           { version: 35, name: "remove_redundant_history_snapshots" },
           { version: 36, name: "add_project_icon_color" },
-          { version: 37, name: "track_comment_anchor_coordinates" }
+          { version: 37, name: "track_comment_anchor_coordinates" },
+          { version: 38, name: "add_project_favorites" }
         ]);
 
       // The old untracked migration copied this tag at every startup. Once
@@ -844,7 +869,8 @@ describe("database migrations", () => {
           { version: 34, name: "remove_stale_unread_comment_mentions" },
           { version: 35, name: "remove_redundant_history_snapshots" },
           { version: 36, name: "add_project_icon_color" },
-          { version: 37, name: "track_comment_anchor_coordinates" }
+          { version: 37, name: "track_comment_anchor_coordinates" },
+          { version: 38, name: "add_project_favorites" }
         ]);
 
       migrated.prepare("INSERT INTO sessions (id, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)")
@@ -884,7 +910,7 @@ describe("database migrations", () => {
 
       database = openDatabase(config);
       expect(database.prepare("SELECT COUNT(*) AS count FROM user_tags").get()).toEqual({ count: 0 });
-      expect(database.prepare("SELECT version FROM texlite_schema_migrations").all()).toEqual(Array.from({ length: 37 }, (_, i) => ({ version: i + 1 })));
+      expect(database.prepare("SELECT version FROM texlite_schema_migrations").all()).toEqual(Array.from({ length: 38 }, (_, i) => ({ version: i + 1 })));
       expect(database.prepare("SELECT last_modified_by FROM projects WHERE id = 'project-1'").get())
         .toEqual({ last_modified_by: null });
       expect(database.prepare("SELECT main_file FROM compile_runs WHERE id = 'run-1'").get())
@@ -1013,7 +1039,7 @@ describe("database migrations", () => {
 
       const migrated = openDatabase(config);
       try {
-        expect(migrated.prepare("SELECT version FROM texlite_schema_migrations").all()).toEqual(Array.from({ length: 37 }, (_, i) => ({ version: i + 1 })));
+        expect(migrated.prepare("SELECT version FROM texlite_schema_migrations").all()).toEqual(Array.from({ length: 38 }, (_, i) => ({ version: i + 1 })));
       } finally {
         migrated.close();
       }

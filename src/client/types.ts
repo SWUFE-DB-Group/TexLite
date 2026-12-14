@@ -73,6 +73,7 @@ export interface Project {
   /** Unread @mentions addressed to the currently signed-in user only. */
   unreadMentionCount?: number;
   archived?: boolean;
+  favorite?: boolean;
   createdAt: string;
   updatedAt: string;
 }

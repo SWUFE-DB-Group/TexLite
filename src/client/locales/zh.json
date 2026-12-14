@@ -14,10 +14,7 @@
     "allStates": "全部状态",
     "star": "加入收藏",
     "unstar": "取消收藏",
-    "favorites": "收藏",
-    "storageError": "无法保存收藏，请检查浏览器存储设置。",
-    "favoriteLimit": "此浏览器最多可收藏 {{count}} 个项目。",
-    "local": "保存在此浏览器"
+    "favorites": "收藏"
   },
   "lazyLoad": {
     "recoveryHint": "此功能未能加载。请尽可能保存修改，然后刷新页面。"
