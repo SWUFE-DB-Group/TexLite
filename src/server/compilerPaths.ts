@@ -5,13 +5,38 @@ import { promisify } from "node:util";
 const run = promisify(execFile);
 let hostEncodings: Promise<string[]> | undefined;
 
+// Registry ACP values are Windows code-page numbers, not TextDecoder labels.
+const windowsAnsiLabels = new Map([
+  ["874", "windows-874"],
+  ["932", "shift_jis"],
+  ["936", "gbk"],
+  ["949", "euc-kr"],
+  ["950", "big5"],
+  ["1250", "windows-1250"],
+  ["1251", "windows-1251"],
+  ["1252", "windows-1252"],
+  ["1253", "windows-1253"],
+  ["1254", "windows-1254"],
+  ["1255", "windows-1255"],
+  ["1256", "windows-1256"],
+  ["1257", "windows-1257"],
+  ["1258", "windows-1258"],
+  ["65001", "utf-8"]
+]);
+
+export function windowsAnsiEncoding(registryOutput: string): string | undefined {
+  const codePage = /^[ \t]*ACP[ \t]+REG_SZ[ \t]+(\d+)[ \t]*\r?$/im.exec(registryOutput)?.[1];
+  return codePage ? windowsAnsiLabels.get(codePage) : undefined;
+}
+
 async function systemEncodings(): Promise<string[]> {
   if (process.platform !== "win32" || !process.env.SystemRoot) return [];
   try {
     const { stdout } = await run(path.join(process.env.SystemRoot, "System32", "reg.exe"),
-      ["query", "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Nls\\CodePage"],
+      ["query", "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Nls\\CodePage", "/v", "ACP"],
       { windowsHide: true, timeout: 2000, maxBuffer: 256 * 1024 });
-    return Array.from(stdout.matchAll(/^\s*(?:ACP|OEMCP)\s+REG_SZ\s+(\d+)/gmi), m => "windows-" + m[1]);
+    const encoding = windowsAnsiEncoding(stdout);
+    return encoding ? [encoding] : [];
   } catch { return []; }
 }
 

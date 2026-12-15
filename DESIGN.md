@@ -1463,6 +1463,9 @@ Compilation follows this sequence:
    Windows preserves the original SyncTeX bytes and builds a private per-run
    query copy with ASCII input aliases and a relative PDF name. Only paths
    uniquely matched to snapshot files across candidate encodings are mapped.
+   Candidates include UTF-8, the system ANSI code page when supported, and
+   common CJK encodings. The Windows code-page number is mapped to an
+   explicit decoder label; the OEM code page is not used.
    Missing or ambiguous sources never fall back to a basename lookup.
 
 The previous successful PDF remains visible during a new compile. The latest

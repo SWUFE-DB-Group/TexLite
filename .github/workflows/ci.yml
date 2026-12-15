@@ -96,6 +96,7 @@ jobs:
           tests/agyAdapter.test.ts
           tests/projectPaths.test.ts
           tests/compileDiagnostics.test.ts
+          tests/compilerPaths.test.ts
           tests/synctex.test.ts
           tests/submissionInputs.test.ts
           tests/zip.test.ts
