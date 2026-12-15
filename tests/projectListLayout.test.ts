@@ -64,9 +64,19 @@ describe("project list title layout", () => {
     expect(tags.querySelector(".tag-yellow")?.textContent).toBe("2027");
     expect(tags.querySelector('.tag-yellow > .tag-dot[aria-hidden="true"]')).not.toBeNull();
     expect(tags.querySelector(".tag-blue .tag-label")?.textContent).toBe("Research");
-    await act(async () => mention.click());
+    await act(async () => {
+      host.querySelector<HTMLElement>(".project-list-avatar")!.click();
+      host.querySelector<HTMLElement>(".project-action-menu-trigger")!.click();
+      mention.click();
+    });
     expect(openMention).toHaveBeenCalledOnce(); expect(open).not.toHaveBeenCalled();
-    await act(async () => { tags.click(); badge.click(); }); expect(open).toHaveBeenCalledTimes(2);
+    // The unused width after the title and the gap above the tags belong to
+    // the layout spans, not the open button or the row itself.
+    for (const target of [heading, heading.parentElement!, name, tags, badge, owner, created]) {
+      open.mockClear();
+      await act(async () => target.click());
+      expect(open).toHaveBeenCalledOnce();
+    }
 
     await act(async () => root.render(createElement("div", { className: "project-grid list-view" }, createElement(ProjectListRow, {
       project: { ...project, permission: "edit" }, currentUser: user, archiveBusy: false, menuOpen: false, t: i18n.t.bind(i18n),

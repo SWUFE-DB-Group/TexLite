@@ -71,7 +71,10 @@ export function ProjectListRow({
     aria-hidden={removing ? true : undefined}
     className={`project-card project-list-row${project.ownerId === currentUser.id ? " owned-project" : ""}${menuOpen ? " project-list-menu-open" : ""}${removing ? " deletion-exit" : ""}`}
     onAnimationEnd={(event) => { if (event.target === event.currentTarget && removing) onRemovalEnd?.(); }}
-    onClick={(event) => { if (event.target === event.currentTarget) onOpenProject(); }}
+    onClick={(event) => {
+      // Buttons and links handle their own clicks. Layout gaps belong to the row.
+      if (event.target instanceof Element && !event.target.closest("button, a")) onOpenProject();
+    }}
   >
     <ProjectIconAvatar
       icon={project.icon}
