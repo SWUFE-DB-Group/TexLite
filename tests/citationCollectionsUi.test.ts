@@ -197,6 +197,29 @@ describe("citation folder workflows", () => {
     expect(item.querySelector(".citation-entry-notes")).toBeNull();
   });
 
+  it("toggles inline notes on card double-click without intercepting controls or the notes text", async () => {
+    saved = { ...saved, notes: "Reading notes" };
+    await render();
+    const doubleClick = (selector: string) => act(async () => {
+      host.querySelector(selector)!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    });
+    const notes = () => host.querySelector(".citation-entry-notes");
+    await click(host.querySelector<HTMLElement>(".citation-entry-main > strong")!);
+    await doubleClick(".citation-entry-menu-trigger");
+    await doubleClick(".citation-entry-actions button svg");
+    expect(notes()).toBeNull();
+    await doubleClick(".citation-entry-main > strong");
+    await act(async () => { await import("../src/client/CitationNotesPreview"); });
+    expect(notes()?.textContent).toContain("Reading notes");
+    await doubleClick(".citation-entry-notes-content");
+    expect(notes()).not.toBeNull();
+    await doubleClick(".citation-entry-card");
+    expect(notes()).toBeNull();
+    await doubleClick(".citation-entry-heading code");
+    await menu(host.querySelector<HTMLElement>(".citation-entry-menu-trigger")!, "Hide notes");
+    expect(notes()).toBeNull();
+  });
+
   it("expands notes independently below each entry, uses fresh entry data after a list reload and closes without a modal", async () => {
     saved = { ...saved, notes: "## First notes\n\n$E=mc^2$" };
     const other = { ...saved, id: "other", citationKey: "second", notes: "" };

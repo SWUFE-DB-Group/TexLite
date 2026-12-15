@@ -45,7 +45,13 @@ export function CitationCard({ entry, selected, alreadyInFile, saved, saving, sa
   const saveLabel = t("citationLibrary.save");
   const saveTooltip = saving ? t("citationLibrary.saving") : saveFeedback || (saveHint ? `${saveLabel} · ${saveHint}` : saveLabel);
   const importTooltip = alreadyInFile ? t("citationErrors.alreadyInFile", { key: entry.citationKey }) : importHint || t("citationLibrary.importToFile");
-  return <article className={`citation-entry-card${selected ? " selected" : ""}${alreadyInFile ? " already-in-file" : ""}`} title={alreadyInFile ? t("citationErrors.alreadyInFile", { key: entry.citationKey }) : undefined}>
+  return <article className={`citation-entry-card${selected ? " selected" : ""}${alreadyInFile ? " already-in-file" : ""}`}
+    title={alreadyInFile ? t("citationErrors.alreadyInFile", { key: entry.citationKey }) : undefined}
+    onDoubleClick={manage && libraryEntry && onNotes ? (event) => {
+      const target = event.target;
+      if (!(target instanceof Element) || !event.currentTarget.contains(target) || target.closest(".citation-entry-actions")) return;
+      onNotes();
+    } : undefined}>
     <div className="citation-entry-main">
       <div className="citation-entry-heading"><code>{entry.citationKey}</code><span>@{entry.entryType}</span>{venue && <span className="citation-entry-venue" title={venue}>{venue}</span>}{saved && <em><Check size={11} />{t("citationLibrary.savedLabel")}</em>}</div>
       <strong title={title}>{title}</strong>
