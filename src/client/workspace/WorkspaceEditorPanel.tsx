@@ -37,7 +37,7 @@ export interface WorkspaceFigurePdf {
 export interface WorkspaceFormatControls {
   busy: boolean;
   disabled: boolean;
-  hasSelection: boolean;
+  hasSelection: () => boolean;
   onFormatFile: () => void;
   onFormatSelection: () => void;
 }
@@ -122,15 +122,22 @@ export function WorkspaceEditorPanel({
       <Search size={15} aria-hidden="true" />
     </button>
   ) : null;
+  const hasFormatSelection = formatControls?.hasSelection() ?? false;
+  const formatLabel = t(hasFormatSelection ? "editor.formatSelection" : "editor.formatFileHint");
   const formatAction = !alternativeEditor && formatControls ? (
-    <button type="button" className={`editor-context-action${formatControls.hasSelection ? " is-selection" : ""}`}
-      data-tooltip={t(formatControls.hasSelection ? "editor.formatSelection" : "editor.formatFileHint")}
+    <button type="button" className={`editor-context-action${hasFormatSelection ? " is-selection" : ""}`}
+      data-tooltip={formatLabel}
       data-tooltip-prefer-above=""
       data-texlite-tooltip-always
-      aria-label={t(formatControls.hasSelection ? "editor.formatSelection" : "editor.formatFileHint")}
+      aria-label={formatLabel}
       aria-busy={formatControls.busy}
       onMouseDown={(event) => event.preventDefault()}
-      onClick={formatControls.hasSelection ? formatControls.onFormatSelection : formatControls.onFormatFile}
+      onClick={() => {
+        // Read the live editor selection, even if React has not yet rendered
+        // the tooltip for the latest range.
+        if (formatControls.hasSelection()) formatControls.onFormatSelection();
+        else formatControls.onFormatFile();
+      }}
       disabled={formatControls.disabled}>
       {formatControls.busy ? <LoaderCircle className="spin" size={15} aria-hidden="true" /> : <AlignLeft size={15} aria-hidden="true" />}
     </button>

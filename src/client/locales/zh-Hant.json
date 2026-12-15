@@ -1017,6 +1017,8 @@
     "compilingBy": "{{name}} 正在編譯",
     "format": "格式化",
     "formatDocument": "格式化文件",
+    "formatFileConfirmTitle": "要格式化整份檔案嗎？",
+    "formatFileConfirmDescription": "將格式化 <file>{{path}}</file>。",
     "formatFile": "檔案",
     "formatFileHint": "格式化目前檔案",
     "formatFileComplete": "目前檔案已格式化。",

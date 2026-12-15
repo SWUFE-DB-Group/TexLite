@@ -67,6 +67,7 @@ import { formatShortcutKey } from "../shortcuts";
 import { listenForWorkspaceNavigation } from "../workspace/workspaceNavigationShortcuts";
 import { workspaceSaveShortcutMode } from "../workspace/workspaceSaveShortcut";
 import { captureFormattingSelection, matchesFormattingTarget, resolveFormattingSelection, resolveFormattingSelectionEdits, resumeFormatting, type FormattingTarget } from "../workspace/formattingTarget";
+import { FileFormatConfirmation, useFileFormatConfirmation } from "../workspace/FileFormatConfirmation";
 import { setTheme, useTheme } from "../theme";
 import { DEFAULT_TEX_FMT_CONFIG } from "../../shared/texFmt";
 
@@ -861,11 +862,9 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
     }
   };
   const sameFormattingFile = (filePath: string) => !formattingContext.current.drawioPath && activeFileRef.current === filePath;
-  const formatCurrentFile = async (texFmtConfig?: string, retryTarget?: FormattingTarget): Promise<void> => {
+  const formatCurrentFile = async (filePath: string, texFmtConfig?: string, retryTarget?: FormattingTarget): Promise<void> => {
     if (!project || project.permission === "read" || !collaborationSynced || formattingRef.current
-      || !isFormattableLatexFile(activeFileRef.current)) return;
-    const filePath = retryTarget?.path ?? activeFileRef.current;
-    if (!sameFormattingFile(filePath)) return;
+      || !isFormattableLatexFile(filePath) || !sameFormattingFile(filePath)) return;
     const sharedText = retryTarget?.text ?? collaboration.getText(filePath);
     formattingRef.current = true;
     setFormatting(true);
@@ -1324,7 +1323,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
         setFormatterRecovery(null);
         setError("");
         if (target.selection) void formatSelectedSource(config, target);
-        else void formatCurrentFile(config, target);
+        else void formatCurrentFile(target.path, config, target);
       }, resetOptions ? async () => {
         formattingRef.current = true;
         setFormatting(true);
@@ -1369,6 +1368,16 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
   };
   const outline = useMemo(() => workspaceOutlineForMainFile(projectOutline, activeMainFile, analysisSource), [projectOutline, activeMainFile, analysisSource]);
   const showEditor = workspaceLayout !== "pdf-only";
+  const activeFormatLease = formatLeaseStates.find((lease) => lease.path === activeFile);
+  const availableFormatPath = project?.id === projectId && project.permission !== "read"
+    && collaborationPermission !== "read" && collaborationSynced && !formatting && !activeFormatLease
+    && !drawioPath && loadedFile === activeFile && isFormattableLatexFile(activeFile) ? activeFile : null;
+  const fileFormat = useFileFormatConfirmation(projectId, availableFormatPath);
+  const requestFileFormat = () => fileFormat.request((path) => void formatCurrentFile(path));
+  const requestFormatterRetry = (resetOptions = false) => {
+    if (formatterRecovery?.target.selection) void retryFormatter(resetOptions);
+    else if (formatterRecovery) fileFormat.request(() => void retryFormatter(resetOptions));
+  };
   const { available: showCitationLibrary, insert: insertCitationAtCursor } = useWorkspaceCitationImport({
     activeFile, loadedFile, drawioPath, showEditor, collaboration, maxBytes: site.maxCitationBibtexBytes,
     canWrite: project?.id === projectId && project.permission !== "read" && collaborationPermission !== "read" && collaborationSynced,
@@ -1464,7 +1473,6 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
   if (!project) return <div className="center-card"><p>{error || t("common.loading")}</p>{error && <button className="primary" onClick={onBack}>{t("editor.backToProjects")}</button>}</div>;
   const readOnly = project.permission === "read" || !collaborationSynced;
   const canTrackUndo = project.permission !== "read" && collaborationPermission !== "read";
-  const activeFormatLease = formatLeaseStates.find((lease) => lease.path === activeFile);
   // The lease state deliberately has no durable user/session identity. Show
   // it whenever this browser is not the formatter currently holding it; this
   // also explains a second tab belonging to the same account.
@@ -1615,13 +1623,13 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
       onSelect: () => void compile()
     });
   }
-  if (!readOnly && !drawioPath && isFormattableLatexFile(activeFile) && !formatting && !activeFormatLease && collaborationSynced) {
+  if (availableFormatPath) {
     quickOpenCommands.push({
       id: "format-document",
       label: t("editor.formatDocument"),
       keywords: "format tex-fmt bibtex indent 格式化",
       icon: <AlignLeft size={14} />,
-      onSelect: () => void formatCurrentFile()
+      onSelect: requestFileFormat
     });
   }
   quickOpenCommands.push({
@@ -1766,7 +1774,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
     </div>
     {(chktex.error || formatterRecovery || remoteFormatLease) && <div className="client-tool-recoveries">
       {chktex.error && <div className="client-tool-recovery" role="alert" title={chktex.error}><AlertTriangle size={15} /><span><strong>{t("chktex.recoveryTitle")}</strong>{t("chktex.recoveryHint")}</span><div className="client-tool-recovery-actions"><button type="button" onClick={chktex.retry}>{t("common.retry")}</button></div><button type="button" className="formatter-diagnostics-dismiss" title={t("common.close")} aria-label={t("common.close")} onClick={chktex.dismissError}><X size={13} /></button></div>}
-      {showFormatterRecovery && <div className="client-tool-recovery" role="alert" title={formatterRecovery.detail}><AlertTriangle size={15} /><span><strong>{t(formatterRecovery.kind === "format" ? "editor.texFmtOptionsRecoveryTitle" : formatterRecovery.kind === "load" ? "editor.texFmtRecoveryTitle" : "editor.texFmtRuntimeRecoveryTitle")}</strong>{t("editor.clientToolRecoveryHint")}</span><div className="client-tool-recovery-actions"><button type="button" disabled={formatting || readOnly} onClick={() => void retryFormatter()}>{t("common.retry")}</button>{project.permission === "owner" && formatterRecovery.kind === "format" && projectTexFmtConfig.trim() && <button type="button" disabled={formatting || readOnly} onClick={() => void retryFormatter(true)}>{t("editor.resetFormatterOptions")}</button>}<button type="button" onClick={() => window.location.reload()}>{t("common.reload")}</button></div><button type="button" className="formatter-diagnostics-dismiss" title={t("common.close")} aria-label={t("common.close")} onClick={() => setFormatterRecovery(null)}><X size={13} /></button></div>}
+      {showFormatterRecovery && <div className="client-tool-recovery" role="alert" title={formatterRecovery.detail}><AlertTriangle size={15} /><span><strong>{t(formatterRecovery.kind === "format" ? "editor.texFmtOptionsRecoveryTitle" : formatterRecovery.kind === "load" ? "editor.texFmtRecoveryTitle" : "editor.texFmtRuntimeRecoveryTitle")}</strong>{t("editor.clientToolRecoveryHint")}</span><div className="client-tool-recovery-actions"><button type="button" disabled={formatterRecovery.target.selection ? formatting || readOnly : !availableFormatPath} onClick={() => requestFormatterRetry()}>{t("common.retry")}</button>{project.permission === "owner" && formatterRecovery.kind === "format" && projectTexFmtConfig.trim() && <button type="button" disabled={formatterRecovery.target.selection ? formatting || readOnly : !availableFormatPath} onClick={() => requestFormatterRetry(true)}>{t("editor.resetFormatterOptions")}</button>}<button type="button" onClick={() => window.location.reload()}>{t("common.reload")}</button></div><button type="button" className="formatter-diagnostics-dismiss" title={t("common.close")} aria-label={t("common.close")} onClick={() => setFormatterRecovery(null)}><X size={13} /></button></div>}
       {remoteFormatLease && <div className="client-tool-recovery format-lease-status" role="status"><LoaderCircle className="spin" size={15} /><span>{t("editor.formattingBy", { name: remoteFormatLease.holderName })}</span></div>}
     </div>}
     {historyWarning && <div className="client-tool-recovery" role="status"><AlertTriangle size={15} /><span>{t("history.saveWarning")}</span></div>}
@@ -1801,9 +1809,9 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
       {showEditor && <WorkspaceEditorPanel figurePdf={figurePdf}
         formatControls={!readOnly && !drawioPath && isFormattableLatexFile(activeFile) ? {
           busy: formatting,
-          disabled: formatting || Boolean(activeFormatLease) || !collaborationSynced,
-          hasSelection: Boolean(selection.selectedText.trim()),
-          onFormatFile: () => void formatCurrentFile(),
+          disabled: !availableFormatPath,
+          hasSelection: () => selectionRef.current.startOffset < selectionRef.current.endOffset,
+          onFormatFile: requestFileFormat,
           onFormatSelection: () => void formatSelectedSource()
         } : null}
         alternativeEditor={drawioPath ? <Suspense fallback={<div className="preview-empty"><LoaderCircle className="spin" size={22} /></div>}><DrawioEditor ref={drawioEditor} key={`${projectId}:${drawioPath}`} projectId={projectId} path={drawioPath} editorUrl={site.drawioEditorUrl} readOnly={project.permission === "read"}
@@ -1885,6 +1893,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
     </Group>
     {wordCountOpen && <LazyModal title={t("editor.wordCountTitle")} onClose={() => setWordCountOpen(false)}><WordCountDialog open mode={wordCountMode} path={wordCountPath} busy={wordCountBusy}
       error={wordCountError} result={wordCountResult} plainResult={wordCountPlainResult} onOpenChange={setWordCountOpen} /></LazyModal>}
+    <FileFormatConfirmation {...fileFormat.dialog} />
     <WorkspaceDialogs
       projectSearchOpen={projectSearchOpen} setProjectSearchOpen={setProjectSearchOpen}
       onSearchNavigate={(path, line, column, matchText) => {

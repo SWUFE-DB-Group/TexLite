@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, createElement, type ReactNode } from "react";
+import { act, createElement, Fragment, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { EditorView } from "@codemirror/view";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -7,6 +7,7 @@ import * as Y from "yjs";
 import { Awareness } from "y-protocols/awareness";
 import { defaultEditorPreferences } from "../src/client/editorPreferences";
 import { WorkspaceEditorPanel, type WorkspaceEditorPanelProps } from "../src/client/workspace/WorkspaceEditorPanel";
+import { FileFormatConfirmation, useFileFormatConfirmation } from "../src/client/workspace/FileFormatConfirmation";
 import { createSourceCursorMemory } from "../src/client/workspace/sourceCursorMemory";
 import i18n from "../src/client/i18n";
 
@@ -48,7 +49,18 @@ afterEach(async () => {
 
 const view = () => EditorView.findFromDOM(host.querySelector(".cm-editor")!)!;
 const noop = () => {};
-const render = (readOnly: boolean, overrides: Partial<WorkspaceEditorPanelProps> = {}) => act(async () => {
+function ConfirmingEditor({ panel, formatFile }: { panel: WorkspaceEditorPanelProps; formatFile: (path: string) => void }) {
+  const availablePath = !panel.readOnly && panel.loadedFile === panel.activeFile ? panel.activeFile : null;
+  const confirmation = useFileFormatConfirmation(panel.projectId, availablePath);
+  return createElement(Fragment, null,
+    createElement(WorkspaceEditorPanel, {
+      ...panel,
+      formatControls: panel.formatControls && { ...panel.formatControls, onFormatFile: () => confirmation.request(formatFile) }
+    }),
+    createElement(FileFormatConfirmation, confirmation.dialog));
+}
+
+const render = (readOnly: boolean, overrides: Partial<WorkspaceEditorPanelProps> = {}, formatFile?: (path: string) => void) => act(async () => {
   const props: WorkspaceEditorPanelProps = {
     project: { mainFile: "main.tex" } as WorkspaceEditorPanelProps["project"],
     projectId: "paper", activeFile: "main.tex", mainFile: "main.tex", loadedFile: "main.tex", openTabs: [], content: initial,
@@ -59,7 +71,7 @@ const render = (readOnly: boolean, overrides: Partial<WorkspaceEditorPanelProps>
     setSelection: noop, onAddComment: noop, onSelectionHistory: noop, onCommentClick: noop, onSpellCheckReplace: noop,
     onReferenceNavigate: noop, onCursor: noop, onSourceJumpHandled: noop, ...overrides
   };
-  root.render(createElement(WorkspaceEditorPanel, props));
+  root.render(formatFile ? createElement(ConfirmingEditor, { panel: props, formatFile }) : createElement(WorkspaceEditorPanel, props));
 });
 
 const pressUndoKey = (redo = false) => act(async () => {
@@ -67,6 +79,69 @@ const pressUndoKey = (redo = false) => act(async () => {
   view().contentDOM.dispatchEvent(new KeyboardEvent("keydown", {
     key: redo ? "Z" : "z", code: "KeyZ", keyCode: 90, ctrlKey: !mac, metaKey: mac, shiftKey: redo, bubbles: true, cancelable: true
   }));
+});
+
+describe("workspace formatting confirmation", () => {
+  const controls = { busy: false, disabled: false, hasSelection: () => false, onFormatFile: noop, onFormatSelection: noop };
+  const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]');
+  const clickFormat = () => act(async () => host.querySelector<HTMLButtonElement>("button[data-texlite-tooltip-always]")!.click());
+  const clickDialog = (label: string) => act(async () => {
+    [...dialog()!.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === label)!.click();
+  });
+
+  it("names the file and only formats it after the user confirms", async () => {
+    const formatFile = vi.fn();
+    const path = "chapters/章 & references.bib";
+    await render(false, { activeFile: path, loadedFile: path, formatControls: controls }, formatFile);
+    await act(async () => vi.dynamicImportSettled());
+    await clickFormat();
+    expect(dialog()?.querySelector("strong")?.textContent).toBe(path);
+    expect(formatFile).not.toHaveBeenCalled();
+    await clickDialog(i18n.t("common.cancel"));
+    expect(dialog()).toBeNull();
+    expect(formatFile).not.toHaveBeenCalled();
+    await clickFormat();
+    await clickDialog(i18n.t("editor.format"));
+    expect(formatFile).toHaveBeenCalledExactlyOnceWith(path);
+    expect(dialog()).toBeNull();
+  });
+
+  it("does not retarget a pending confirmation when the active file changes", async () => {
+    const formatFile = vi.fn();
+    await render(false, { formatControls: controls }, formatFile);
+    await act(async () => vi.dynamicImportSettled());
+    await clickFormat();
+    expect(dialog()).not.toBeNull();
+    await render(false, { activeFile: "other.tex", loadedFile: "other.tex", formatControls: controls }, formatFile);
+    expect(dialog()).toBeNull();
+    await render(false, { formatControls: controls }, formatFile);
+    expect(dialog()).toBeNull();
+    expect(formatFile).not.toHaveBeenCalled();
+  });
+
+  it.each([[0, 8, "Original"], [8, 9, " "]])("routes the live selection %i–%i to selection formatting, never to whole-file formatting", async (anchor, head, selected) => {
+    const formatFile = vi.fn();
+    const onFormatSelection = vi.fn();
+    let current = { text: "", from: 0, to: 0 };
+    await render(false, {
+      setSelection: (text, from, to) => { current = { text, from, to }; },
+      formatControls: { ...controls, hasSelection: () => current.from < current.to, onFormatSelection }
+    }, formatFile);
+    await act(async () => vi.dynamicImportSettled());
+    await act(async () => {
+      const button = host.querySelector<HTMLButtonElement>("button[data-texlite-tooltip-always]")!;
+      expect(button.getAttribute("aria-label")).toBe(i18n.t("editor.formatFileHint"));
+      view().dispatch({ selection: { anchor, head } });
+      const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+      button.dispatchEvent(down);
+      expect(down.defaultPrevented).toBe(true);
+      expect(current).toEqual({ text: selected, from: anchor, to: head });
+      button.click();
+    });
+    expect(onFormatSelection).toHaveBeenCalledOnce();
+    expect(formatFile).not.toHaveBeenCalled();
+    expect(dialog()).toBeNull();
+  });
 });
 
 describe("workspace writing diagnostics", () => {
