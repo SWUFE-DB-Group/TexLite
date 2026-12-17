@@ -17,6 +17,7 @@ describe("workspace formatter target", () => {
       Y.applyUpdate(local, Y.encodeStateAsUpdate(peer, Y.encodeStateVector(local)));
 
       expect(text.toString().slice(selection.startOffset, selection.endOffset)).toBe(selectedText);
+      expect(resolveFormattingSelectionEdits(text, captured, [], "prefix\n")).toBeNull();
       const edits = resolveFormattingSelectionEdits(text, captured, [{ from: 0, to: selectedText.length, replacement: "section text" }])!;
       expect(edits).toEqual([{ from: 21, to: 34, replacement: "section text" }]);
       for (const edit of edits) { text.delete(edit.from, edit.to - edit.from); text.insert(edit.from, edit.replacement); }

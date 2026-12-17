@@ -837,7 +837,8 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
     }
   };
   const projectTexFmtConfig = project?.texFmtConfig ?? DEFAULT_TEX_FMT_CONFIG;
-  const formatSource = async (filePath: string, source: string, texFmtConfig = projectTexFmtConfig): Promise<FormattedSource> => {
+  const joinParagraphLines = (path: string) => editorPreferences.joinParagraphLines && /\.tex$/i.test(path);
+  const formatSource = async (filePath: string, source: string, texFmtConfig = projectTexFmtConfig, prefix = ""): Promise<FormattedSource> => {
     if (/\.bib$/i.test(filePath)) {
       try {
         return { formatted: await formatBibtexInWorker(source, site.maxCitationBibtexBytes) };
@@ -850,7 +851,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
         throw new Error(t(formatError.kind === "timeout" ? "editor.bibtexFormatterTimeout" : "editor.bibtexFormatterUnavailable"));
       }
     }
-    const result = await formatWithTexFmt(source, texFmtConfig);
+    const result = await formatWithTexFmt(source, texFmtConfig, joinParagraphLines(filePath) ? prefix : undefined);
     return { formatted: result.output };
   };
   const createSourceTextEdits = async (filePath: string, source: string, formatted: string) => {
@@ -982,16 +983,18 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
     let lease: FormatLease | null = null;
     try {
       lease = await collaboration.acquireFormatLease(filePath);
-      if (!sameFormattingFile(filePath) || !resolveFormattingSelection(sharedText, trackedSelection)) {
+      const range = resolveFormattingSelection(sharedText, trackedSelection);
+      if (!sameFormattingFile(filePath) || !range) {
         setError(t("editor.formatSelectionChanged"));
         return;
       }
-      const result = await formatSource(filePath, selectedText, texFmtConfig);
+      const prefix = joinParagraphLines(filePath) ? sharedText.toString().slice(0, range.startOffset) : undefined;
+      const result = await formatSource(filePath, selectedText, texFmtConfig, prefix);
       const formatted = reindentLatexSelection(selectedText, result.formatted);
       await lease.confirm();
       const edits = await createSourceTextEdits(filePath, selectedText, formatted);
       await lease.confirm();
-      const resolved = sameFormattingFile(filePath) && resolveFormattingSelectionEdits(sharedText, trackedSelection, edits);
+      const resolved = sameFormattingFile(filePath) && resolveFormattingSelectionEdits(sharedText, trackedSelection, edits, prefix);
       if (!resolved) {
         setError(t("editor.formatSelectionChanged"));
         return;

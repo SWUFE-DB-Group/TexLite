@@ -44,7 +44,7 @@ describe("editor preference scope", () => {
   });
 
   it("keeps preferences isolated by user and project", () => {
-    const aliceProjectOne = { ...defaultEditorPreferences, fontSize: 20, vimMode: true, formatOnCompile: true, openFilesInTabs: true, showTooltips: true, dimPdfPaper: true, showPdfOutline: false };
+    const aliceProjectOne = { ...defaultEditorPreferences, fontSize: 20, vimMode: true, formatOnCompile: true, joinParagraphLines: false, openFilesInTabs: true, showTooltips: true, dimPdfPaper: true, showPdfOutline: false };
     const bobProjectOne = { ...defaultEditorPreferences, fontSize: 12 };
     saveEditorPreferences("alice", "project-one", aliceProjectOne);
     saveEditorPreferences("bob", "project-one", bobProjectOne);
@@ -95,6 +95,7 @@ describe("editor preference scope", () => {
     }));
     const preferences = loadEditorPreferences("alice", "paper");
     expect(preferences.formatOnCompile).toBe(true);
+    expect(preferences.joinParagraphLines).toBe(true);
     expect(preferences).not.toHaveProperty("texFmtConfig");
   });
 });

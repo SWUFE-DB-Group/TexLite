@@ -1384,6 +1384,13 @@ Missing, non-string or oversized stored TOML values use `wrap = false`; an expli
 saved empty string uses tex-fmt's own defaults. The browser no longer guesses
 whether an empty value came from an older default or requires a migration marker.
 
+For `.tex` files, the editor preference “Join paragraph lines when formatting”
+defaults to on. The worker joins consecutive prose lines after tex-fmt, including
+lines introduced by its wrapping options. Turn this off to retain hard wrapping.
+Blank lines, comments, explicit breaks, display math and literal or unknown
+environments separate runs of prose. A selection supplies its preceding source
+as read-only context. Changes to that context invalidate the pending result.
+
 Before a formatter computes a replacement it acquires a short-lived, per-file
 lease from the live Yjs room. The lease is held only for the format/snapshot,
 final Yjs apply, and a durability flush; ordinary typing and compilation are

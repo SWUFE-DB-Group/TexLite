@@ -167,8 +167,8 @@ function requestFormatterWorker<T>(request: LatexFormatterWorkerPayload): Promis
  * `config` is the TOML options string accepted by tex-fmt and is deliberately
  * supplied by the caller so editor preferences can remain user/project local.
  */
-export function formatWithTexFmt(source: string, config = ""): Promise<TexFmtResult> {
-  return requestFormatterWorker<TexFmtResult>({ action: "format", source, config });
+export function formatWithTexFmt(source: string, config = "", paragraphPrefix?: string): Promise<TexFmtResult> {
+  return requestFormatterWorker<TexFmtResult>({ action: "format", source, config, paragraphPrefix });
 }
 
 /** Load the formatter Worker and verify that its WASM runtime is callable. */

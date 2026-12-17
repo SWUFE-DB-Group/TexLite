@@ -273,6 +273,16 @@ export function ProjectSettings({ onClose, project, projectId, site, files, dict
           <label className="editor-checkbox"><input type="checkbox" disabled={!canEdit} checked={appearancePreferences.formatOnCompile} onChange={(event) => applyAppearancePreferences({ ...appearancePreferences, formatOnCompile: event.target.checked })} /><AlignLeft size={15} /><span>{t("projectSettings.formatOnCompile")}</span></label>
           {!canEdit && <p className="field-hint">{t("projectSettings.formatRequiresWrite")}</p>}
         </div>
+        <div className="editor-preference">
+          <label className="editor-checkbox"><input type="checkbox" disabled={!canEdit} checked={appearancePreferences.joinParagraphLines}
+            onChange={(event) => applyAppearancePreferences({ ...appearancePreferences, joinParagraphLines: event.target.checked })} />
+            <WrapText size={15} aria-hidden /><span>{t("projectSettings.joinParagraphLines")}</span>
+          </label>
+          <p className="field-hint"><Trans i18nKey="projectSettings.joinParagraphLinesHint" components={{
+            pkg: <a href="https://www.npmjs.com/package/tex-fmt" target="_blank" rel="noreferrer" />,
+            upstream: <a href="https://github.com/WGUNDERWOOD/tex-fmt" target="_blank" rel="noreferrer" />
+          }} /></p>
+        </div>
       </SettingsGroup>
       <SettingsGroup id="settings-group-previews" icon={<Eye size={15} aria-hidden />} title={t("projectSettings.groupPreviews")}>
         <div className="editor-preference">

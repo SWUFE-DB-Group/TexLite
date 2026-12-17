@@ -13,7 +13,11 @@ export interface LatexTextEdit {
 
 export type LatexFormatterWorkerRequest =
   | { id: number; action: "probe" }
-  | { id: number; action: "format"; source: string; config: string }
+  | {
+    id: number; action: "format"; source: string; config: string;
+    /** Omit to disable joining. Use an empty prefix for the entire document. */
+    paragraphPrefix?: string;
+  }
   | { id: number; action: "diff"; source: string; formatted: string; baseOffset: number };
 
 export type LatexFormatterWorkerResponse =

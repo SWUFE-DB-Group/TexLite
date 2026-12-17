@@ -686,6 +686,8 @@
     "dictionary": "Project dictionary", "dictionaryDescription": "Ignore Harper spelling issues for these words. Shared with project members.", "dictionaryPlaceholder": "Add a custom word", "addWord": "Add word", "dictionaryEmpty": "No custom words yet.",
     "harperCliStatus": { "checking": "Checking", "available": "Available", "unavailable": "Unavailable", "error": "Status unknown" }, "harperCliRetry": "Recheck Harper CLI",
     "showTooltips": "Show interface tooltips",
+    "joinParagraphLines": "Join paragraph lines when formatting",
+    "joinParagraphLinesHint": "<pkg>tex-fmt</pkg> is the WebAssembly build of <upstream>WGUNDERWOOD/tex-fmt</upstream>, a fast LaTeX formatter written in Rust.",
     "dimPdfPaper": "Dim PDF paper in dark mode",
     "showPdfOutline": "Show PDF outline",
     "showPdfOutlineHint": "Shows embedded PDF bookmarks. If your template allows it, add <code>{{latex}}</code> to the LaTeX preamble and recompile.",

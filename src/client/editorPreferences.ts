@@ -21,6 +21,7 @@ export interface EditorPreferences {
   dimPdfPaper: boolean;
   vimMode: boolean;
   formatOnCompile: boolean;
+  joinParagraphLines: boolean;
   openFilesInTabs: boolean;
 }
 
@@ -48,6 +49,7 @@ export const defaultEditorPreferences: EditorPreferences = {
   dimPdfPaper: true,
   vimMode: false,
   formatOnCompile: false,
+  joinParagraphLines: true,
   openFilesInTabs: false
 };
 
@@ -87,6 +89,7 @@ export function loadEditorPreferences(userId: string, projectId: string): Editor
       showPdfOutline: typeof stored.showPdfOutline === "boolean" ? stored.showPdfOutline : defaultEditorPreferences.showPdfOutline,
       dimPdfPaper: typeof stored.dimPdfPaper === "boolean" ? stored.dimPdfPaper : legacyDimPdfPaper(),
       vimMode: typeof stored.vimMode === "boolean" ? stored.vimMode : defaultEditorPreferences.vimMode,
+      joinParagraphLines: typeof stored.joinParagraphLines === "boolean" ? stored.joinParagraphLines : defaultEditorPreferences.joinParagraphLines,
       formatOnCompile: typeof stored.formatOnCompile === "boolean" ? stored.formatOnCompile : defaultEditorPreferences.formatOnCompile,
       openFilesInTabs: typeof stored.openFilesInTabs === "boolean" ? stored.openFilesInTabs : defaultEditorPreferences.openFilesInTabs
   };

@@ -135,6 +135,7 @@ describe("settings save feedback", () => {
     expect(groupOf("projectSettings.fontSize")).toBe(0);
     expect(groupOf("projectSettings.vimMode")).toBe(1);
     expect(groupOf("projectSettings.formatOnCompile")).toBe(1);
+    expect(groupOf("projectSettings.joinParagraphLines")).toBe(1);
     expect(groupOf("projectSettings.citationHover")).toBe(2);
     expect(groupOf("projectSettings.dictionary")).toBe(3);
     expect(host.querySelector("#settings-panel-appearance .tex-fmt-options-editor")).toBeNull();

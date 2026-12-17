@@ -1492,6 +1492,8 @@
     },
     "harperCliRetry": "重新檢查 Harper CLI",
     "showTooltips": "顯示介面工具提示",
+    "joinParagraphLines": "格式化時合併段內換行",
+    "joinParagraphLinesHint": "<pkg>tex-fmt</pkg> 是 <upstream>WGUNDERWOOD/tex-fmt</upstream> 的 WebAssembly 版本，後者是以 Rust 撰寫的快速 LaTeX 格式化工具。",
     "dimPdfPaper": "深色主題下降低 PDF 紙張亮度",
     "showPdfOutline": "顯示 PDF 大綱",
     "showPdfOutlineHint": "大綱來自 PDF 內嵌書籤。若範本允許，可在 LaTeX 導言區加入 <code>{{latex}}</code>，再重新編譯。",

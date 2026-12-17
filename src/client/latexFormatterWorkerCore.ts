@@ -1,3 +1,4 @@
+import { joinLatexParagraphs } from "./latexParagraphs";
 import { main } from "tex-fmt";
 import type { TexFmtFailureKind, TexFmtResult } from "./latexFormatterProtocol";
 
@@ -8,7 +9,7 @@ export class LatexFormatterWorkerError extends Error {
   }
 }
 
-export function formatTexSource(source: string, config: string): TexFmtResult {
+export function formatTexSource(source: string, config: string, paragraphPrefix?: string): TexFmtResult {
   let result: unknown;
   try {
     result = main(source, config);
@@ -19,5 +20,6 @@ export function formatTexSource(source: string, config: string): TexFmtResult {
     throw new LatexFormatterWorkerError("result", "tex-fmt returned an invalid formatting result.");
   }
   const logs = "logs" in result && typeof result.logs === "string" ? result.logs : "";
-  return { output: result.output, logs };
+  const output = paragraphPrefix === undefined ? result.output : joinLatexParagraphs(result.output, paragraphPrefix);
+  return { output, logs };
 }

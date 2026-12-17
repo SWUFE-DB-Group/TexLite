@@ -675,6 +675,8 @@
     "dictionary": "项目词典", "dictionaryDescription": "Harper 会忽略这些单词的拼写问题。项目成员共享此词典。", "dictionaryPlaceholder": "添加自定义词", "addWord": "添加词", "dictionaryEmpty": "暂未添加自定义词。",
     "harperCliStatus": { "checking": "检测中", "available": "可用", "unavailable": "不可用", "error": "状态未知" }, "harperCliRetry": "重新检测 Harper CLI",
     "showTooltips": "显示界面悬停提示",
+    "joinParagraphLines": "格式化时合并段内换行",
+    "joinParagraphLinesHint": "<pkg>tex-fmt</pkg> 是 <upstream>WGUNDERWOOD/tex-fmt</upstream> 的 WebAssembly 版本，后者是用 Rust 编写的快速 LaTeX 格式化工具。",
     "dimPdfPaper": "深色主题下调暗 PDF 纸张",
     "showPdfOutline": "显示 PDF 大纲",
     "showPdfOutlineHint": "大纲来自 PDF 内嵌书签。如果模板允许，可在 LaTeX 导言区添加 <code>{{latex}}</code>，再重新编译。",

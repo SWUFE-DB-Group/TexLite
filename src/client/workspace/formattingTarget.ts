@@ -40,9 +40,12 @@ export function matchesFormattingTarget(target: FormattingTarget, path: string, 
     && resolved.selectedText === selection.selectedText;
 }
 
-export function resolveFormattingSelectionEdits(text: Y.Text, selection: FormattingSelection, edits: readonly { from: number; to: number; replacement: string }[]) {
+export function resolveFormattingSelectionEdits(text: Y.Text, selection: FormattingSelection, edits: readonly { from: number; to: number; replacement: string }[], paragraphPrefix?: string) {
   const resolved = resolveFormattingSelection(text, selection);
   if (!resolved) return null;
+  // Earlier edits can move prose into a literal or math environment.
+  if (paragraphPrefix !== undefined && (resolved.startOffset !== paragraphPrefix.length
+    || !text.toString().startsWith(paragraphPrefix))) return null;
   return edits.map(({ from, to, replacement }) => ({ from: resolved.startOffset + from, to: resolved.startOffset + to, replacement }));
 }
 

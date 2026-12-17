@@ -19,7 +19,7 @@ workerScope.onmessage = (event) => {
       formatTexSource("", "");
       response = { id: request.id, ok: true, action: "probe", result: true };
     } else if (request.action === "format") {
-      response = { id: request.id, ok: true, action: "format", result: formatTexSource(request.source, request.config) };
+      response = { id: request.id, ok: true, action: "format", result: formatTexSource(request.source, request.config, request.paragraphPrefix) };
     } else {
       response = { id: request.id, ok: true, action: "diff", result: calculateLatexTextEdits(request.source, request.formatted, request.baseOffset) };
     }
