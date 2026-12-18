@@ -70,4 +70,69 @@ describe("LaTeX reference viewport cache", () => {
 
     expect(cache.referencesIn(state.doc, windows).map((reference) => reference.key)).toEqual(["visible"]);
   });
+
+  it("extends default viewport scans incrementally without reslicing committed prefixes", () => {
+    const source = [
+      "\\cite{first}",
+      "\\cites[see]{a}\n  [p. 2]{b}",
+      "\\cite{unclosed",
+      "\\begin{verbatim}",
+      "\\cite{hidden}",
+      ...Array.from({ length: 400 }, (_, i) => `Literal line ${i} with padding text.`),
+      "\\end{verbatim}",
+      ...Array.from({ length: 400 }, (_, i) => `Ordinary paragraph ${i} with \\cite{ref${i}}.`),
+      "\\verb|\\cite{inVerb}| \\ref{afterVerb}",
+      "\\crefrange{fig:one}\n{fig:two}",
+      "\\cite{last}"
+    ].join("\n");
+    const expected = findLatexReferences(source);
+    const state = EditorState.create({ doc: source });
+    const sliceSpy = vi.spyOn(state.doc, "sliceString");
+    const cache = new LatexReferenceViewportCache();
+
+    const steps = 20;
+    let last: readonly ReturnType<typeof findLatexReferences>[number][] = [];
+    for (let step = 1; step <= steps; step += 1) {
+      const to = Math.floor((source.length * step) / steps);
+      last = cache.referencesThrough(state.doc, to);
+    }
+    expect(last).toEqual(expected);
+
+    // O(N^2) prefix rescanning over 20 equal steps would slice ~10.5x source.length.
+    // Incremental scanning stays well below 2x even with an unclosed citation and verbatim block.
+    const totalSliced = sliceSpy.mock.calls.reduce(
+      (sum, [from = 0, to = state.doc.length]) => sum + Math.max(0, to - from),
+      0
+    );
+    expect(totalSliced).toBeLessThan(source.length * 2);
+    sliceSpy.mockRestore();
+  });
+
+  it("preserves references in a >4KB multiline citation spanning multiple scroll chunks", () => {
+    const keys = Array.from({ length: 521 }, (_, i) => `paper_key_${String(i).padStart(4, "0")}`);
+    const source = `\\cite{\n  ${keys.join(",\n  ")}\n}\n\\ref{after_long}`;
+    const expected = findLatexReferences(source);
+    const state = EditorState.create({ doc: source });
+    const cache = new LatexReferenceViewportCache();
+
+    let last: readonly ReturnType<typeof findLatexReferences>[number][] = [];
+    for (let step = 1; step <= 10; step += 1) {
+      last = cache.referencesThrough(state.doc, Math.floor((source.length * step) / 10));
+    }
+    expect(last).toHaveLength(522);
+    expect(last).toEqual(expected);
+  });
+
+  it("matches full and incremental scans after brace-protected brackets before a >8KB optional argument", () => {
+    const source = `\\cite[{[}]{short}\n\\cite[see % ${"x".repeat(9_000)}\n p. 5]{long}`;
+    const expected = findLatexReferences(source);
+    expect(expected.map((reference) => reference.key)).toEqual(["short", "long"]);
+
+    const state = EditorState.create({ doc: source });
+    const cache = new LatexReferenceViewportCache();
+    for (const stop of [25, 2_000, 5_000, source.length]) {
+      cache.referencesThrough(state.doc, stop);
+    }
+    expect(cache.referencesFor(state.doc)).toEqual(expected);
+  });
 });

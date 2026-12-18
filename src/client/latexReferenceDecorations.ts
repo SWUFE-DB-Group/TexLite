@@ -1,5 +1,10 @@
 import type { Text } from "@codemirror/state";
-import { findLatexReferences, type LatexReference } from "../shared/latexReferences";
+import {
+  findLatexReferences,
+  scanLatexReferencesChunk,
+  type LatexReference,
+  type LatexReferenceScanState
+} from "../shared/latexReferences";
 
 export interface ReferenceScanWindow {
   from: number;
@@ -18,6 +23,9 @@ export type LatexReferenceScanner = (source: string) => LatexReference[];
 export class LatexReferenceViewportCache {
   private document: Text | null = null;
   private references: readonly LatexReference[] = [];
+  private committedReferences: LatexReference[] = [];
+  private safeOffset = 0;
+  private scanState: LatexReferenceScanState = { openLiteralEnvironment: null };
   private scannedTo = -1;
 
   constructor(private readonly scan: LatexReferenceScanner = findLatexReferences) {}
@@ -26,18 +34,50 @@ export class LatexReferenceViewportCache {
     return this.referencesThrough(document, document.length);
   }
 
-  /** Scan only the prefix needed for a viewport, extending coverage as needed. */
+  /** Scan only the prefix needed for a viewport, extending coverage incrementally. */
   referencesThrough(document: Text, to: number): readonly LatexReference[] {
     to = Math.max(0, Math.min(to, document.length));
     if (document !== this.document) {
       this.document = document;
       this.references = [];
+      this.committedReferences = [];
+      this.safeOffset = 0;
+      this.scanState = { openLiteralEnvironment: null };
       this.scannedTo = -1;
     }
     if (to > this.scannedTo) {
-      const references = this.scan(document.sliceString(0, to));
-      this.references = references;
-      this.scannedTo = to;
+      if (this.scan === findLatexReferences) {
+        const chunkOffset = this.safeOffset;
+        const chunk = document.sliceString(chunkOffset, to);
+        const result = scanLatexReferencesChunk(chunk, chunkOffset, this.scanState, to >= document.length);
+        if (result.exceededRollbackLimit) {
+          // A >4KB incomplete construct straddled a chunk boundary: fall back once
+          // to a linear full-document scan and cache the complete immutable doc.
+          const full = findLatexReferences(document.sliceString(0, document.length));
+          this.committedReferences = full;
+          this.references = full;
+          this.safeOffset = document.length;
+          this.scanState = { openLiteralEnvironment: null };
+          this.scannedTo = document.length;
+        } else {
+          const tail: LatexReference[] = [];
+          for (const reference of result.references) {
+            if (reference.from < result.nextSafeOffset) {
+              this.committedReferences.push(reference);
+            } else {
+              tail.push(reference);
+            }
+          }
+          this.safeOffset = result.nextSafeOffset;
+          this.scanState = result.state;
+          this.references = tail.length > 0 ? [...this.committedReferences, ...tail] : this.committedReferences;
+          this.scannedTo = to;
+        }
+      } else {
+        const references = this.scan(document.sliceString(0, to));
+        this.references = references;
+        this.scannedTo = to;
+      }
     }
     return this.references;
   }
@@ -53,6 +93,9 @@ export class LatexReferenceViewportCache {
   clear(): void {
     this.document = null;
     this.references = [];
+    this.committedReferences = [];
+    this.safeOffset = 0;
+    this.scanState = { openLiteralEnvironment: null };
     this.scannedTo = -1;
   }
 }

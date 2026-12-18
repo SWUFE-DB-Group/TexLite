@@ -1,5 +1,5 @@
 import { HighlightStyle, syntaxTree } from "@codemirror/language";
-import type { EditorState, Range } from "@codemirror/state";
+import type { EditorState, Extension, Range } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate } from "@codemirror/view";
 import type { SyntaxNode, Tree } from "@lezer/common";
 import { Tag, tags } from "@lezer/highlight";
@@ -104,20 +104,24 @@ function environmentPair(state: EditorState, tree: Tree): Array<{ from: number; 
     : [];
 }
 
-/** Visible tree ranges only; no independent TeX regex parser or forced parsing. */
-export function latexSemanticDecorations(
+function sameRanges(
+  left: readonly { from: number; to: number }[],
+  right: readonly { from: number; to: number }[]
+): boolean {
+  if (left.length !== right.length) return false;
+  for (let index = 0; index < left.length; index += 1) {
+    if (left[index].from !== right[index].from || left[index].to !== right[index].to) return false;
+  }
+  return true;
+}
+
+function collectViewportSemanticMarks(
   state: EditorState,
   visibleRanges: readonly { from: number; to: number }[],
-  tree: Tree = syntaxTree(state)
-): DecorationSet {
-  const marks: Range<Decoration>[] = [];
-  const pair = environmentPair(state, tree);
+  tree: Tree,
+  marks: Range<Decoration>[]
+): void {
   for (const visible of visibleRanges) {
-    for (const marker of pair) {
-      const from = Math.max(marker.from, visible.from);
-      const to = Math.min(marker.to, visible.to);
-      if (from < to) marks.push(Decoration.mark({ class: "cm-tl-environment-match" }).range(from, to));
-    }
     tree.iterate({ from: visible.from, to: visible.to, enter(ref) {
       if (ref.from === ref.to) return;
       const node = ref.node;
@@ -144,17 +148,77 @@ export function latexSemanticDecorations(
       }
     } });
   }
+}
+
+function environmentMatchDecorations(
+  pair: readonly { from: number; to: number }[],
+  visibleRanges: readonly { from: number; to: number }[]
+): DecorationSet {
+  if (pair.length === 0) return Decoration.none;
+  const marks: Range<Decoration>[] = [];
+  for (const visible of visibleRanges) {
+    for (const marker of pair) {
+      const from = Math.max(marker.from, visible.from);
+      const to = Math.min(marker.to, visible.to);
+      if (from < to) marks.push(Decoration.mark({ class: "cm-tl-environment-match" }).range(from, to));
+    }
+  }
+  return marks.length ? Decoration.set(marks, true) : Decoration.none;
+}
+
+/** Visible tree ranges only; no independent TeX regex parser or forced parsing. */
+export function latexSemanticDecorations(
+  state: EditorState,
+  visibleRanges: readonly { from: number; to: number }[],
+  tree: Tree = syntaxTree(state)
+): DecorationSet {
+  const marks: Range<Decoration>[] = [];
+  const pair = environmentPair(state, tree);
+  for (const visible of visibleRanges) {
+    for (const marker of pair) {
+      const from = Math.max(marker.from, visible.from);
+      const to = Math.min(marker.to, visible.to);
+      if (from < to) marks.push(Decoration.mark({ class: "cm-tl-environment-match" }).range(from, to));
+    }
+  }
+  collectViewportSemanticMarks(state, visibleRanges, tree, marks);
   return Decoration.set(marks, true);
 }
 
-export const latexSemanticHighlighting = ViewPlugin.fromClass(class {
+const viewportSemanticHighlighting = ViewPlugin.fromClass(class {
   decorations: DecorationSet;
   constructor(view: EditorView) {
-    this.decorations = latexSemanticDecorations(view.state, view.visibleRanges);
+    const marks: Range<Decoration>[] = [];
+    collectViewportSemanticMarks(view.state, view.visibleRanges, syntaxTree(view.state), marks);
+    this.decorations = marks.length ? Decoration.set(marks, true) : Decoration.none;
   }
   update(update: ViewUpdate) {
-    if (update.docChanged || update.selectionSet || update.viewportChanged || syntaxTree(update.startState) !== syntaxTree(update.state)) {
-      this.decorations = latexSemanticDecorations(update.state, update.view.visibleRanges);
+    if (update.docChanged || update.viewportChanged || syntaxTree(update.startState) !== syntaxTree(update.state)) {
+      const marks: Range<Decoration>[] = [];
+      collectViewportSemanticMarks(update.state, update.view.visibleRanges, syntaxTree(update.state), marks);
+      this.decorations = marks.length ? Decoration.set(marks, true) : Decoration.none;
     }
   }
 }, { decorations: (plugin) => plugin.decorations });
+
+const environmentMatchHighlighting = ViewPlugin.fromClass(class {
+  private pair: Array<{ from: number; to: number }>;
+  decorations: DecorationSet;
+  constructor(view: EditorView) {
+    this.pair = environmentPair(view.state, syntaxTree(view.state));
+    this.decorations = environmentMatchDecorations(this.pair, view.visibleRanges);
+  }
+  update(update: ViewUpdate) {
+    const treeChanged = syntaxTree(update.startState) !== syntaxTree(update.state);
+    if (!update.docChanged && !update.selectionSet && !update.viewportChanged && !treeChanged) return;
+    const nextPair = environmentPair(update.state, syntaxTree(update.state));
+    if (!update.docChanged && !update.viewportChanged && sameRanges(this.pair, nextPair)) return;
+    this.pair = nextPair;
+    this.decorations = environmentMatchDecorations(this.pair, update.view.visibleRanges);
+  }
+}, { decorations: (plugin) => plugin.decorations });
+
+export const latexSemanticHighlighting: Extension = [
+  viewportSemanticHighlighting,
+  environmentMatchHighlighting
+];

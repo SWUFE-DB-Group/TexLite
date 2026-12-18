@@ -4,7 +4,7 @@ import { Diagnostic } from '@codemirror/lint';
 import { EditorView } from '@codemirror/view';
 import { Text } from '@codemirror/state';
 import { syntaxTree, ensureSyntaxTree } from '@codemirror/language';
-import { SyntaxNode, Tree } from '@lezer/common';
+import { TreeCursor } from '@lezer/common';
 import { splitAuthors, unwrapValueAtom } from './documentValues';
 import { defaultBibtexMessages, type BibtexMessages } from './messages';
 
@@ -33,7 +33,9 @@ const DEFAULTS: Required<Omit<BibtexLinterOptions, "messages">> = {
   checkEntryTypes: true
 };
 
-const PARSE_BUDGET_MS = 500;
+// Keep synchronous catch-up parsing within a couple of frames; larger .bib
+// files finish in CodeMirror's background parser and refresh via needsRefresh.
+const PARSE_BUDGET_MS = 35;
 
 interface KeyOccurrence {
   from: number;
@@ -41,34 +43,63 @@ interface KeyOccurrence {
   flagged: boolean;
 }
 
-function reportSyntaxErrors(tree: Tree, docLength: number, diagnostics: Diagnostic[], messages: BibtexMessages): void {
-  const reported = new Set<number>();
-  tree.cursor().iterate(node => {
-    if (!node.type.isError) return;
-    if (reported.has(node.from)) return;
-    reported.add(node.from);
-    const to = Math.min(docLength, node.to > node.from ? node.to : node.from + 1);
-    diagnostics.push({
-      from: node.from,
-      to,
-      severity: 'error',
-      message: messages.syntaxError(),
-      source: 'BibTeX'
-    });
+function recordSyntaxError(
+  from: number,
+  to: number,
+  docLength: number,
+  reported: Set<number>,
+  syntaxErrors: Diagnostic[],
+  messages: BibtexMessages
+): void {
+  if (reported.has(from)) return;
+  reported.add(from);
+  syntaxErrors.push({
+    from,
+    to: Math.min(docLength, to > from ? to : from + 1),
+    severity: 'error',
+    message: messages.syntaxError(),
+    source: 'BibTeX'
   });
 }
 
-function reportDuplicatePersons(field: CollectedField, doc: Text, diagnostics: Diagnostic[], messages: BibtexMessages): void {
-  const value = unwrapValueAtom(doc.sliceString(field.valueFrom, field.valueTo));
+function scanSubtreeErrors(
+  cursor: TreeCursor,
+  docLength: number,
+  collectErrors: boolean,
+  reported: Set<number>,
+  syntaxErrors: Diagnostic[],
+  messages: BibtexMessages
+): boolean {
+  let found = false;
+  if (cursor.type.isError) {
+    found = true;
+    if (collectErrors) recordSyntaxError(cursor.from, cursor.to, docLength, reported, syntaxErrors, messages);
+  }
+  if (!cursor.firstChild()) return found;
+  do {
+    if (scanSubtreeErrors(cursor, docLength, collectErrors, reported, syntaxErrors, messages)) found = true;
+  } while (cursor.nextSibling());
+  cursor.parent();
+  return found;
+}
+
+function reportDuplicatePersons(
+  fieldName: string,
+  valueFrom: number,
+  valueTo: number,
+  unwrappedValue: string,
+  diagnostics: Diagnostic[],
+  messages: BibtexMessages
+): void {
   const seen = new Set<string>();
-  for (const person of splitAuthors(value)) {
+  for (const person of splitAuthors(unwrappedValue)) {
     const key = person.toLowerCase();
     if (seen.has(key)) {
       diagnostics.push({
-        from: field.valueFrom,
-        to: field.valueTo,
+        from: valueFrom,
+        to: valueTo,
         severity: 'warning',
-        message: messages.duplicatePerson(field.name, person),
+        message: messages.duplicatePerson(fieldName, person),
         source: 'BibTeX'
       });
     } else {
@@ -86,58 +117,154 @@ export function bibtexLinter(options: BibtexLinterOptions = {}) {
     const doc = view.state.doc;
     const tree = ensureSyntaxTree(view.state, doc.length, PARSE_BUDGET_MS) ?? syntaxTree(view.state);
     const treeComplete = tree.length >= doc.length;
+    const collectErrors = opts.checkFieldSyntax && treeComplete;
     const seenKeys = new Map<string, KeyOccurrence>();
+    const reportedErrors = new Set<number>();
+    const syntaxErrors: Diagnostic[] = [];
 
-    tree.cursor().iterate(node => {
-      if (node.name === 'Entry') {
-        checkEntry(node.node, doc, diagnostics, seenKeys, opts, treeComplete, messages);
-        return false;
+    const cursor = tree.cursor();
+    const visit = () => {
+      if (cursor.name === 'Entry') {
+        checkEntryCursor(cursor, doc, diagnostics, seenKeys, opts, treeComplete, collectErrors, reportedErrors, syntaxErrors, messages);
+        return;
       }
-    });
+      if (collectErrors && cursor.type.isError) {
+        recordSyntaxError(cursor.from, cursor.to, doc.length, reportedErrors, syntaxErrors, messages);
+      }
+      if (cursor.firstChild()) {
+        do {
+          visit();
+        } while (cursor.nextSibling());
+        cursor.parent();
+      }
+    };
+    visit();
 
-    if (opts.checkFieldSyntax && treeComplete) {
-      reportSyntaxErrors(tree, doc.length, diagnostics, messages);
+    if (syntaxErrors.length > 0) {
+      diagnostics.push(...syntaxErrors);
     }
 
     return diagnostics;
   };
 }
 
-function checkEntry(
-  entry: SyntaxNode,
+interface CollectedField {
+  name: string;
+  lower: string;
+  nameFrom: number;
+  nameTo: number;
+  valueFrom: number;
+  valueTo: number;
+  unwrappedValue: string;
+  isEmpty: boolean;
+  hasError: boolean;
+}
+
+function checkEntryCursor(
+  cursor: TreeCursor,
   doc: Text,
   diagnostics: Diagnostic[],
   seenKeys: Map<string, KeyOccurrence>,
   opts: Required<Omit<BibtexLinterOptions, "messages">>,
   treeComplete: boolean,
+  collectErrors: boolean,
+  reportedErrors: Set<number>,
+  syntaxErrors: Diagnostic[],
   messages: BibtexMessages
 ): void {
-  const typeNode = entry.getChild('EntryType');
-  const keyNode = entry.getChild('EntryKey');
+  const entryFrom = cursor.from;
+  const entryTo = cursor.to;
+  let typeFrom = -1;
+  let typeTo = -1;
+  let keyFrom = -1;
+  let keyTo = -1;
+  const fields: CollectedField[] = [];
+  const presentNames = new Set<string>();
 
-  if (!typeNode) return;
+  if (cursor.firstChild()) {
+    do {
+      const name = cursor.name;
+      if (name === 'EntryType' && typeFrom === -1) {
+        typeFrom = cursor.from;
+        typeTo = cursor.to;
+      } else if (name === 'EntryKey' && keyFrom === -1) {
+        keyFrom = cursor.from;
+        keyTo = cursor.to;
+      } else if (name === 'Field') {
+        let fieldNameFrom = -1;
+        let fieldNameTo = -1;
+        let valueFrom = -1;
+        let valueTo = -1;
+        let hasError = false;
+        if (cursor.firstChild()) {
+          do {
+            const childName = cursor.name;
+            if (childName === 'FieldName' && fieldNameFrom === -1) {
+              fieldNameFrom = cursor.from;
+              fieldNameTo = cursor.to;
+            } else if (childName === 'Value' && valueFrom === -1) {
+              valueFrom = cursor.from;
+              valueTo = cursor.to;
+              if (opts.checkFieldSyntax || collectErrors) {
+                hasError = scanSubtreeErrors(cursor, doc.length, collectErrors, reportedErrors, syntaxErrors, messages);
+              }
+            } else if (collectErrors) {
+              scanSubtreeErrors(cursor, doc.length, true, reportedErrors, syntaxErrors, messages);
+            }
+          } while (cursor.nextSibling());
+          cursor.parent();
+        }
+        if (fieldNameFrom !== -1) {
+          const fieldName = doc.sliceString(fieldNameFrom, fieldNameTo);
+          const lower = fieldName.toLowerCase();
+          presentNames.add(lower);
+          const hasValue = valueFrom !== -1;
+          const resolvedFrom = hasValue ? valueFrom : fieldNameTo;
+          const resolvedTo = hasValue ? valueTo : fieldNameTo;
+          const needsValueText = hasValue && (opts.checkFieldSyntax || (opts.checkDuplicateKeys && (lower === 'author' || lower === 'editor')));
+          const unwrappedValue = needsValueText ? unwrapValueAtom(doc.sliceString(resolvedFrom, resolvedTo)) : '';
+          fields.push({
+            name: fieldName,
+            lower,
+            nameFrom: fieldNameFrom,
+            nameTo: fieldNameTo,
+            valueFrom: resolvedFrom,
+            valueTo: resolvedTo,
+            unwrappedValue,
+            isEmpty: !hasValue || unwrappedValue === '',
+            hasError
+          });
+        }
+      } else if (collectErrors) {
+        scanSubtreeErrors(cursor, doc.length, true, reportedErrors, syntaxErrors, messages);
+      }
+    } while (cursor.nextSibling());
+    cursor.parent();
+  }
 
-  const rawType = doc.sliceString(typeNode.from, typeNode.to);
+  if (typeFrom === -1) return;
+
+  const rawType = doc.sliceString(typeFrom, typeTo);
   const entryType = rawType.replace(/^@/, '').toLowerCase();
 
   if (opts.checkEntryTypes && !validEntryTypes.has(entryType)) {
     diagnostics.push({
-      from: typeNode.from,
-      to: typeNode.to,
+      from: typeFrom,
+      to: typeTo,
       severity: 'warning',
       message: messages.unknownEntryType(entryType),
       source: 'BibTeX'
     });
   }
 
-  if (opts.checkDuplicateKeys && keyNode) {
-    const key = doc.sliceString(keyNode.from, keyNode.to).trim();
+  if (opts.checkDuplicateKeys && keyFrom !== -1) {
+    const key = doc.sliceString(keyFrom, keyTo).trim();
     if (key) {
       const existing = seenKeys.get(key);
       if (existing) {
         diagnostics.push({
-          from: keyNode.from,
-          to: keyNode.to,
+          from: keyFrom,
+          to: keyTo,
           severity: 'error',
           message: messages.duplicateEntryKey(key),
           source: 'BibTeX'
@@ -153,27 +280,24 @@ function checkEntry(
           existing.flagged = true;
         }
       } else {
-        seenKeys.set(key, { from: keyNode.from, to: keyNode.to, flagged: false });
+        seenKeys.set(key, { from: keyFrom, to: keyTo, flagged: false });
       }
     }
   }
-
-  const fields = collectFields(entry, doc);
-  const presentNames = new Set(fields.map(f => f.name.toLowerCase()));
 
   if (opts.checkRequiredFields && treeComplete) {
     const requirements = fieldRequirements[entryType];
     if (requirements) {
       const crossRefField = ['crossref', 'xref', 'xdata', 'related']
         .find(name => presentNames.has(name));
-      reportMissingRequired(entry, presentNames, requirements, diagnostics, crossRefField, messages);
+      reportMissingRequired(entryFrom, entryTo, presentNames, requirements, diagnostics, crossRefField, messages);
     }
   }
 
   if (opts.checkUnknownFields || opts.checkFieldSyntax || opts.checkDuplicateKeys) {
-    const seenFieldNames = new Map<string, number>();
+    const seenFieldNames = new Set<string>();
     for (const field of fields) {
-      const lower = field.name.toLowerCase();
+      const lower = field.lower;
 
       if (ignoredFields.has(lower)) continue;
 
@@ -187,11 +311,11 @@ function checkEntry(
             source: 'BibTeX'
           });
         } else {
-          seenFieldNames.set(lower, field.nameFrom);
+          seenFieldNames.add(lower);
         }
 
         if (lower === 'author' || lower === 'editor') {
-          reportDuplicatePersons(field, doc, diagnostics, messages);
+          reportDuplicatePersons(field.name, field.valueFrom, field.valueTo, field.unwrappedValue, diagnostics, messages);
         }
       }
 
@@ -228,44 +352,9 @@ function checkEntry(
   }
 }
 
-interface CollectedField {
-  name: string;
-  nameFrom: number;
-  nameTo: number;
-  valueFrom: number;
-  valueTo: number;
-  isEmpty: boolean;
-  hasError: boolean;
-}
-
-function collectFields(entry: SyntaxNode, doc: Text): CollectedField[] {
-  const fields: CollectedField[] = [];
-
-  for (const fieldNode of entry.getChildren('Field')) {
-    const nameNode = fieldNode.getChild('FieldName');
-    const valueNode = fieldNode.getChild('Value');
-    if (!nameNode) continue;
-
-    const valueFrom = valueNode ? valueNode.from : nameNode.to;
-    const valueTo = valueNode ? valueNode.to : nameNode.to;
-    const valueText = valueNode ? doc.sliceString(valueNode.from, valueNode.to) : '';
-
-    fields.push({
-      name: doc.sliceString(nameNode.from, nameNode.to),
-      nameFrom: nameNode.from,
-      nameTo: nameNode.to,
-      valueFrom,
-      valueTo,
-      isEmpty: !valueNode || unwrapValueAtom(valueText) === '',
-      hasError: valueNode ? hasErrorNode(valueNode) : false
-    });
-  }
-
-  return fields;
-}
-
 function reportMissingRequired(
-  entry: SyntaxNode,
+  entryFrom: number,
+  entryTo: number,
   present: Set<string>,
   requirements: FieldRequirement,
   diagnostics: Diagnostic[],
@@ -298,8 +387,8 @@ function reportMissingRequired(
     if (missingErrors.length > 0 || missingWarnings.length > 0) {
       const all = [...missingErrors, ...missingWarnings];
       diagnostics.push({
-        from: entry.from,
-        to: entry.to,
+        from: entryFrom,
+        to: entryTo,
         severity: 'info',
         message: messages.verifyInheritedFields(crossRefField, all.join(', ')),
         source: 'BibTeX'
@@ -310,8 +399,8 @@ function reportMissingRequired(
 
   if (missingErrors.length > 0) {
     diagnostics.push({
-      from: entry.from,
-      to: entry.to,
+      from: entryFrom,
+      to: entryTo,
       severity: 'error',
       message: messages.missingRequiredFields(missingErrors.join(', ')),
       source: 'BibTeX'
@@ -320,23 +409,11 @@ function reportMissingRequired(
 
   if (missingWarnings.length > 0) {
     diagnostics.push({
-      from: entry.from,
-      to: entry.to,
+      from: entryFrom,
+      to: entryTo,
       severity: 'warning',
       message: messages.missingRecommendedFields(missingWarnings.join(', ')),
       source: 'BibTeX'
     });
   }
-}
-
-function hasErrorNode(node: SyntaxNode): boolean {
-  let found = false;
-  node.cursor().iterate(child => {
-    if (found) return false;
-    if (child.type.isError) {
-      found = true;
-      return false;
-    }
-  });
-  return found;
 }

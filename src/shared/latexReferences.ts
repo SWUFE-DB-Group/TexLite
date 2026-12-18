@@ -8,16 +8,23 @@
 import { findBibtexEntryKeys } from "./bibtexReferences.js";
 import { maskLatexComments } from "./latexLiterals.js";
 import {
+  createLatexArgumentCache,
   forEachLatexCommand,
   isLatexCommentStart,
   isLatexEscaped,
   readLatexBalancedArgument,
+  readLatexCommandAt,
   readLatexMandatoryArguments,
   readLatexOptionalArguments,
   skipLatexComment,
   skipLatexTrivia,
   type LatexArgumentSpan
 } from "./latexScanner.js";
+import {
+  inlineLatexLiteralEnd,
+  isLatexLiteralEnvironment,
+  literalEnvironmentEnd
+} from "./latexLiterals.js";
 import {
   classifyLatexReferenceCommand,
   type LatexReferenceCommandSpec,
@@ -137,24 +144,182 @@ export function findLatexReferenceCompletion(
   return result;
 }
 
+export interface LatexReferenceScanState {
+  openLiteralEnvironment: string | null;
+}
+
+export interface LatexReferenceChunkResult {
+  references: LatexReference[];
+  /** Next document offset where the following chunk can safely resume. */
+  nextSafeOffset: number;
+  /** True when an incomplete construct exceeded the chunk rollback window. */
+  exceededRollbackLimit: boolean;
+  state: LatexReferenceScanState;
+}
+
+const MAX_INCOMPLETE_ROLLBACK = 4_096;
+const INLINE_LITERAL_PREFIX = /\\(?:verb\*?|Verb\*?|lstinline\*?|mintinline\*?)(?![A-Za-z@])/y;
+
+/**
+ * Scan one chunk of a LaTeX document while preserving literal-environment and
+ * boundary state so progressive viewport scans avoid O(N^2) prefix rescans.
+ */
+export function scanLatexReferencesChunk(
+  chunk: string,
+  chunkOffset: number,
+  state: LatexReferenceScanState,
+  isEndOfDocument: boolean
+): LatexReferenceChunkResult {
+  let index = 0;
+  let openLiteralEnvironment = state.openLiteralEnvironment;
+  const references: LatexReference[] = [];
+
+  if (openLiteralEnvironment !== null) {
+    const close = literalEnvironmentEnd(chunk, 0, openLiteralEnvironment);
+    if (!close) {
+      const safeEnd = isEndOfDocument
+        ? chunk.length
+        : Math.max(0, chunk.length - (openLiteralEnvironment.length + 64));
+      return {
+        references,
+        nextSafeOffset: chunkOffset + safeEnd,
+        exceededRollbackLimit: false,
+        state: { openLiteralEnvironment }
+      };
+    }
+    index = close.to;
+    openLiteralEnvironment = null;
+  }
+
+  const cache = createLatexArgumentCache(chunk);
+  let safeEnd = chunk.length;
+  let exceededRollbackLimit = false;
+  const rollbackIfNearEnd = (position: number) => {
+    if (isEndOfDocument) return;
+    if (chunk.length - position <= MAX_INCOMPLETE_ROLLBACK) {
+      safeEnd = Math.min(safeEnd, position);
+    } else {
+      exceededRollbackLimit = true;
+    }
+  };
+
+  while (index < chunk.length) {
+    const code = chunk.charCodeAt(index);
+    if (code === 37 /* % */ && !isLatexEscaped(chunk, index)) {
+      const commentEnd = skipLatexComment(chunk, index);
+      if (!isEndOfDocument && commentEnd >= chunk.length) rollbackIfNearEnd(index);
+      index = commentEnd;
+      continue;
+    }
+    if (code !== 92 /* \ */) {
+      index += 1;
+      continue;
+    }
+    if (!isEndOfDocument && index === chunk.length - 1) {
+      rollbackIfNearEnd(index);
+      break;
+    }
+    const nextCode = chunk.charCodeAt(index + 1);
+    if (nextCode === 118 /* v */ || nextCode === 86 /* V */ || nextCode === 108 /* l */ || nextCode === 109 /* m */) {
+      const literalEnd = inlineLatexLiteralEnd(chunk, index);
+      if (literalEnd !== null) {
+        if (!isEndOfDocument && literalEnd >= chunk.length) rollbackIfNearEnd(index);
+        index = literalEnd;
+        continue;
+      }
+      if (!isEndOfDocument) {
+        INLINE_LITERAL_PREFIX.lastIndex = index;
+        if (INLINE_LITERAL_PREFIX.test(chunk)) rollbackIfNearEnd(index);
+      }
+    }
+    const command = readLatexCommandAt(chunk, index);
+    if (!command) {
+      index += 1;
+      continue;
+    }
+    if (!isEndOfDocument && command.to >= chunk.length) {
+      rollbackIfNearEnd(command.from);
+      break;
+    }
+    if (command.name === "begin") {
+      const environment = readLatexMandatoryArguments(chunk, command.to, 1, cache)[0];
+      if (!environment) {
+        rollbackIfNearEnd(command.from);
+      } else {
+        const name = chunk.slice(environment.contentFrom, environment.contentTo).trim();
+        if (isLatexLiteralEnvironment(name)) {
+          const close = literalEnvironmentEnd(chunk, environment.to, name);
+          if (close) {
+            index = close.to;
+            continue;
+          }
+          if (safeEnd >= environment.to) {
+            openLiteralEnvironment = name;
+            if (!isEndOfDocument) {
+              safeEnd = Math.min(safeEnd, Math.max(environment.to, chunk.length - (name.length + 64)));
+            }
+          }
+          break;
+        }
+      }
+    }
+    const spec = classifyLatexReferenceCommand(command.name);
+    if (spec) {
+      const argumentsFound = spec.argumentKind === "optional"
+        ? readLatexOptionalArguments(chunk, command.to, spec.maximumArguments, cache)
+        : readLatexMandatoryArguments(chunk, command.to, spec.maximumArguments, cache);
+      for (const argument of argumentsFound) {
+        for (const range of keyRanges(chunk, argument, spec.keyList)) {
+          references.push({
+            kind: spec.kind,
+            command: command.name,
+            key: range.key,
+            from: chunkOffset + range.from,
+            to: chunkOffset + range.to
+          });
+        }
+      }
+      if (!isEndOfDocument) {
+        const lastEnd = argumentsFound.at(-1)?.to ?? command.to;
+        if (argumentsFound.length < spec.maximumArguments) {
+          const nextToken = skipLatexTrivia(chunk, lastEnd);
+          if (nextToken >= chunk.length || chunk[nextToken] === "{" || chunk[nextToken] === "[") {
+            rollbackIfNearEnd(command.from);
+          }
+        }
+      }
+    }
+    index = command.to;
+  }
+
+  references.sort((left, right) => left.from - right.from || left.to - right.to);
+  return {
+    references,
+    nextSafeOffset: chunkOffset + safeEnd,
+    exceededRollbackLimit,
+    state: { openLiteralEnvironment }
+  };
+}
+
 /**
  * Return individual keys inside visible citation and cross-reference commands.
  * Nested commands remain visible, for example a citation in a caption option.
  */
 export function findLatexReferences(source: string): LatexReference[] {
+  const cache = createLatexArgumentCache(source);
   const references: LatexReference[] = [];
   forEachLatexCommand(source, (command) => {
     const spec = classifyLatexReferenceCommand(command.name);
     if (!spec) return;
     const argumentsFound = spec.argumentKind === "optional"
-      ? readLatexOptionalArguments(source, command.to, spec.maximumArguments)
-      : readLatexMandatoryArguments(source, command.to, spec.maximumArguments);
+      ? readLatexOptionalArguments(source, command.to, spec.maximumArguments, cache)
+      : readLatexMandatoryArguments(source, command.to, spec.maximumArguments, cache);
     for (const argument of argumentsFound) {
       for (const range of keyRanges(source, argument, spec.keyList)) {
         references.push({ kind: spec.kind, command: command.name, ...range });
       }
     }
-  });
+  }, cache);
   return references.sort((left, right) => left.from - right.from || left.to - right.to);
 }
 
@@ -168,20 +333,21 @@ function hasMacroParameter(key: string): boolean {
 }
 
 export function findLatexSourceReferenceDefinitions(source: string, kind?: LatexReferenceKind): LatexReferenceDefinition[] {
+  const cache = createLatexArgumentCache(source);
   const definitions: LatexReferenceDefinition[] = [];
   const filter = kind === "citation" ? "bibitem" : kind;
   forEachLatexCommand(source, (command) => {
     const name = command.name;
     if (name !== "label" && name !== "hypertarget" && name !== "bibitem") return;
     if (filter && name !== filter) return;
-    const argument = readLatexMandatoryArguments(source, command.to, 1)[0];
+    const argument = readLatexMandatoryArguments(source, command.to, 1, cache)[0];
     if (!argument) return;
     const range = keyRanges(source, argument)[0];
     if (!range || hasMacroParameter(range.key)) return;
     definitions.push({
       key: range.key, command: name, targetFrom: command.from, targetTo: argument.to, source: name
     });
-  });
+  }, cache);
   return definitions;
 }
 

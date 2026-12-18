@@ -597,6 +597,33 @@ describe("workspace source navigation", () => {
     }
   });
 
+  it("updates environment pair accents on caret move without rescanning comment tasks", async () => {
+    const source = "Intro line.\n\\begin{equation}\nx + \\alpha % TODO check\n\\end{equation}\nPlain prose.";
+    text.delete(0, text.length);
+    text.insert(0, source);
+    await render(false, { content: source });
+    await act(async () => vi.dynamicImportSettled());
+    const editor = view();
+    expect(editor.contentDOM.querySelector(".cm-tl-comment-task")?.textContent).toBe("TODO");
+    expect(editor.contentDOM.querySelector(".cm-tl-environment-match")).toBeNull();
+
+    // Moving caret onto \begin{equation} highlights the matching pair without losing viewport marks.
+    await act(async () => editor.dispatch({ selection: { anchor: source.indexOf("\\begin") + 2 } }));
+    expect(editor.contentDOM.querySelectorAll(".cm-tl-environment-match")).toHaveLength(2);
+    expect(editor.contentDOM.querySelector(".cm-tl-comment-task")?.textContent).toBe("TODO");
+
+    // Moving caret through ordinary prose clears the pair accent and does not slice comments again.
+    await act(async () => editor.dispatch({ selection: { anchor: source.indexOf("Plain") } }));
+    expect(editor.contentDOM.querySelector(".cm-tl-environment-match")).toBeNull();
+    const sliceSpy = vi.spyOn(editor.state, "sliceDoc");
+    try {
+      await act(async () => editor.dispatch({ selection: { anchor: source.indexOf("prose") } }));
+      expect(sliceSpy).not.toHaveBeenCalled();
+    } finally {
+      sliceSpy.mockRestore();
+    }
+  });
+
   it("selects an exact multiline search hit even when the server returns CRLF", async () => {
     const source = "setup\ntext foo\n  bar suffix";
     text.delete(0, text.length);

@@ -1,5 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { EditorState } from "@codemirror/state";
+import { ensureSyntaxTree } from "@codemirror/language";
+import { describe, expect, it, vi } from "vitest";
+import { latexLanguage } from "../src/client/latex";
 import { findLatexMathRangeAt, supportsLatexMathHover } from "../src/client/latexMath";
+import { findLatexMathRangeInState } from "../src/client/mathHover";
 
 function rangeAt(source: string, text: string) {
   const position = source.indexOf(text);
@@ -61,5 +65,53 @@ describe("LaTeX math hover ranges", () => {
   it("only enables hover previews in LaTeX source files", () => {
     for (const file of ["main.tex", "style.STY", "article.cls", "appendix.ltx"]) expect(supportsLatexMathHover(file)).toBe(true);
     for (const file of ["references.bib", "notes.txt", "figure.pdf"]) expect(supportsLatexMathHover(file)).toBe(false);
+  });
+
+  it("uses the LaTeX syntax tree for hover lookups without flattening the full document", () => {
+    const source = `${"Ordinary paragraph with prose.\n".repeat(200)}Inline $a^2 + b^2$ and \\begin{equation}\\alpha + \\beta\\end{equation}\n\\begin{verbatim}$raw$\\end{verbatim}`;
+    const state = EditorState.create({ doc: source, extensions: [latexLanguage] });
+    expect(ensureSyntaxTree(state, state.doc.length, 300)).not.toBeNull();
+    const flatten = vi.spyOn(state.doc, "toString");
+    try {
+      expect(findLatexMathRangeInState(state, 10)).toBeNull();
+      expect(findLatexMathRangeInState(state, source.indexOf("raw"))).toBeNull();
+      expect(findLatexMathRangeInState(state, source.indexOf("b^2"))).toMatchObject({
+        source: "a^2 + b^2",
+        displayMode: false
+      });
+      expect(findLatexMathRangeInState(state, source.indexOf("\\beta"))).toMatchObject({
+        source: "\\alpha + \\beta",
+        displayMode: true
+      });
+      expect(flatten).not.toHaveBeenCalled();
+    } finally {
+      flatten.mockRestore();
+    }
+  });
+
+  it("ignores repeated unclosed math openers without losing later closed formulas", () => {
+    const source = `${"\\( x ".repeat(400)}\n${"\\begin{equation} y ".repeat(200)}\nClosed $z + 1$.`;
+    expect(findLatexMathRangeAt(source, source.indexOf("z + 1"))).toMatchObject({
+      source: "z + 1",
+      displayMode: false
+    });
+  });
+
+  it("handles repeated unclosed math environments followed by a closing delimiter and inline math", () => {
+    const source = `${"\\begin{equation} x\n".repeat(1_000)}\\end{equation}\n\n$z$`;
+    const zPos = source.lastIndexOf("z");
+    expect(findLatexMathRangeAt(source, zPos)).toMatchObject({ source: "z", displayMode: false });
+
+    const state = EditorState.create({ doc: source, extensions: [latexLanguage] });
+    expect(ensureSyntaxTree(state, state.doc.length, 500)).not.toBeNull();
+    expect(findLatexMathRangeInState(state, zPos)).toMatchObject({ source: "z", displayMode: false });
+
+    const nested = "\\begin{equation} a\n\\begin{equation} b \\end{equation}\n\\begin{equation} c \\end{equation}\n$z$";
+    expect(findLatexMathRangeAt(nested, nested.indexOf(" b ") + 1)?.source.trim()).toBe("b");
+    expect(findLatexMathRangeAt(nested, nested.indexOf(" c ") + 1)?.source.trim()).toBe("c");
+    expect(findLatexMathRangeAt(nested, nested.lastIndexOf("z"))).toMatchObject({ source: "z", displayMode: false });
+
+    const verbatimInside = "\\begin{equation} a\n\\begin{verbatim}\n\\end{equation}\n\\end{verbatim}\nb \\end{equation}";
+    expect(findLatexMathRangeAt(verbatimInside, verbatimInside.indexOf("b "))?.source).toContain("b ");
   });
 });

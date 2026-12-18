@@ -3,9 +3,12 @@ import { act, createElement, StrictMode, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { EditorView } from "@codemirror/view";
-import { language } from "@codemirror/language";
+import { EditorState } from "@codemirror/state";
+import { language, syntaxTree } from "@codemirror/language";
+import { forEachDiagnostic, type Diagnostic } from "@codemirror/lint";
 import { undo, undoDepth } from "@codemirror/commands";
 import CitationBibtexEditor from "../src/client/CitationBibtexEditor";
+import { bibtexLanguage, createBibtexEditorExtensions } from "../src/client/bibtex";
 import { setTheme } from "../src/client/theme";
 import { citationEditor, replaceCitationBibtex } from "./helpers/citationEditor";
 
@@ -75,4 +78,46 @@ it("applies external values without echoing changes and always calls the current
   await act(async () => replaceCitationBibtex(host, "@misc{replacement, title={User edit}}"));
   expect(onChange).toHaveBeenCalledExactlyOnceWith("@misc{replacement, title={User edit}}");
   expect(originalCallback).not.toHaveBeenCalled();
+});
+
+it("completes full-document duplicate-key diagnostics on large BibTeX files beyond MaxParseAhead", async () => {
+  const entries = [
+    "@article{dup_key, author = {Alice Smith}, title = {First}, journal = {J}, year = {2025}}",
+    ...Array.from({ length: 6_000 }, (_, i) => `@article{k${i}, author = {Bob Jones}, title = {Title ${i}}, journal = {J}, year = {2025}}`),
+    "@article{dup_key, author = {Carol Lee}, title = {Last}, journal = {J}, year = {2025}}"
+  ];
+  const largeDoc = entries.join("\n");
+  expect(largeDoc.length).toBeGreaterThan(250_000);
+
+  const editorHost = document.createElement("div");
+  document.body.append(editorHost);
+  const view = new EditorView({
+    state: EditorState.create({
+      doc: largeDoc,
+      extensions: [bibtexLanguage, ...createBibtexEditorExtensions()]
+    }),
+    parent: editorHost
+  });
+  try {
+    const collectDuplicates = (): Diagnostic[] => {
+      const found: Diagnostic[] = [];
+      forEachDiagnostic(view.state, (diagnostic) => {
+        if (diagnostic.message.includes("dup_key")) found.push(diagnostic);
+      });
+      return found;
+    };
+
+    const deadline = Date.now() + 5_000;
+    while (Date.now() < deadline && collectDuplicates().length < 2) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    expect(syntaxTree(view.state).length).toBe(largeDoc.length);
+    const duplicates = collectDuplicates();
+    expect(duplicates).toHaveLength(2);
+    expect(duplicates[0].from).toBeLessThan(30);
+    expect(duplicates[1].from).toBeGreaterThan(largeDoc.length - 100);
+  } finally {
+    view.destroy();
+    editorHost.remove();
+  }
 });

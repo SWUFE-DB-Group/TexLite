@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { findBibtexEntryKeys } from "../src/shared/bibtexReferences.js";
+import { maskLatexLiteralContent } from "../src/shared/latexLiterals.js";
 import {
   findLatexBibliographyFiles,
   findLatexReferenceCompletion,
@@ -296,5 +297,62 @@ See \citep[see][p. 4]{smith2025, doe2024} and \cref{fig:result, tab:summary}.`;
   it("uses one-based source positions for navigation", () => {
     expect(lineAndColumnAt("first\nsecond\nthird", 6)).toEqual({ line: 2, column: 1 });
     expect(lineAndColumnAt("first\nsecond\nthird", 999)).toEqual({ line: 3, column: 6 });
+  });
+
+  it("preserves later references after many unclosed arguments and opaque literals", () => {
+    const unclosedBrackets = "\\cite[ ".repeat(600);
+    const unclosedBraces = "\\ref{ ".repeat(600);
+    const source = `${unclosedBrackets}\n${unclosedBraces}\n\\verb|%| \\cite{after-verb}\n\\begin{verbatim}\n{\n\\end{verbatim}\n\\ref{after-verbatim}`;
+    expect(findLatexReferences(source).map((reference) => reference.key)).toEqual([
+      "after-verb",
+      "after-verbatim"
+    ]);
+  });
+
+  it("ignores references inside \\verb with command-name characters as delimiters", () => {
+    for (const delimiter of ["|", ":", "-", "_", "1"]) {
+      const source = `\\verb${delimiter}example \\ref{hidden}${delimiter} \\cite{outside}`;
+      expect(findLatexReferences(source).map((reference) => reference.key)).toEqual(["outside"]);
+      expect(maskLatexLiteralContent(source)).not.toContain("hidden");
+      expect(maskLatexLiteralContent(source)).toContain("\\cite{outside}");
+    }
+  });
+
+  it("still skips verbatim bodies after a long citation triggers the brace cache", () => {
+    const longKeys = Array.from({ length: 60 }, (_, i) => `longcitationkey${i}`).join(", ");
+    const source = `\\cite{${longKeys}}\n\n\\begin{verbatim}\n\\hyperref[hidden]{text}\n\\end{verbatim}\n\n\\ref{outside}`;
+    const keys = findLatexReferences(source).map((reference) => reference.key);
+    expect(keys).not.toContain("hidden");
+    expect(keys).toContain("outside");
+    expect(keys).toHaveLength(61);
+  });
+
+  it("masks repeated single-line and LF-only inline literals without rescanning to EOF", () => {
+    const lfDoc = "\\verb|abc|\n".repeat(1_000);
+    const maskedLf = maskLatexLiteralContent(lfDoc);
+    expect(maskedLf).toBe("          \n".repeat(1_000));
+    const singleLineDoc = "\\verb|abc| ".repeat(1_000);
+    expect(maskLatexLiteralContent(singleLineDoc)).toBe("           ".repeat(1_000));
+    const crlfVerbatim = "\\begin{verbatim}\r\nraw\r\n\\end{verbatim}\r\n\\cite{ok}";
+    const maskedCrlf = maskLatexLiteralContent(crlfVerbatim);
+    expect(maskedCrlf.length).toBe(crlfVerbatim.length);
+    expect(maskedCrlf.endsWith("\r\n\\cite{ok}")).toBe(true);
+    expect(maskedCrlf).not.toContain("raw");
+  });
+
+  it("keeps bracket caching exact after brace-protected brackets and very long optional arguments", () => {
+    const source = [
+      "\\cite[{[}]{short}",
+      `\\cite[see % ${"x".repeat(9_000)}\n p. 5]{long}`,
+      "\\cite[a {b [c} d]{after-brace}",
+      "\\cite[see {\\cite[p. 2]{inner}}]{outer}"
+    ].join("\n");
+    expect(findLatexReferences(source).map((reference) => reference.key)).toEqual([
+      "short",
+      "long",
+      "after-brace",
+      "inner",
+      "outer"
+    ]);
   });
 });

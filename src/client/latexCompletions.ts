@@ -226,6 +226,39 @@ function rankedForRegion(option: Completion, region: string): Completion {
   return MATH_COMMANDS.has(option.label) ? { ...option, boost: region === "math" ? 20 : -20 } : option;
 }
 
+interface CachedProjectCompletions {
+  t: TFunction;
+  localeKey: string;
+  environmentsBase?: Completion[];
+  environmentsBegin?: Completion[];
+  environmentsEnd?: Completion[];
+  labels?: Completion[];
+  hypertargets?: Completion[];
+  citations?: Completion[];
+  citationsList?: Completion[];
+  packages?: Completion[];
+  packagesList?: Completion[];
+  classes?: Completion[];
+  classesArg?: Completion[];
+  files?: Completion[];
+  bibliographyStyles?: Completion[];
+  commandsBase?: Completion[];
+  commandsText?: Completion[];
+  commandsMath?: Completion[];
+}
+
+const projectCompletionCache = new WeakMap<LatexCompletionIndex, CachedProjectCompletions>();
+
+function cachedProjectCompletions(index: LatexCompletionIndex | null, t: TFunction): CachedProjectCompletions | null {
+  if (!index) return null;
+  const localeKey = `${t("completions.currentFile")}\0${t("completions.projectCommand")}\0${t("completions.projectCommandArgs", { count: 2 })}`;
+  const existing = projectCompletionCache.get(index);
+  if (existing && existing.t === t && existing.localeKey === localeKey) return existing;
+  const created: CachedProjectCompletions = { t, localeKey };
+  projectCompletionCache.set(index, created);
+  return created;
+}
+
 export function latexCompletions(context: CompletionContext, t: TFunction, index: LatexCompletionIndex | null) {
   // Do not build the current-file symbol index during ordinary prose input.
   // CodeMirror reuses results while validFor matches the current token.
@@ -233,11 +266,24 @@ export function latexCompletions(context: CompletionContext, t: TFunction, index
   const cursor = latexCompletionContext(context);
   if (!cursor.available || cursor.region === "comment" || cursor.region === "literal") return null;
   const argument = cursor.argument;
+  const project = () => cachedProjectCompletions(index, t);
   if (argument?.kind === "environment") {
-    const options = mergeCompletionItems(t, withoutSnippets(local().environments), withoutSnippets(index?.environments ?? []));
+    const command = argument.command as "begin" | "end";
+    const localEnvironments = local().environments;
+    const cached = project();
+    if (localEnvironments.length === 0 && cached) {
+      const key = command === "begin" ? "environmentsBegin" : "environmentsEnd";
+      cached[key] ??= withoutCompletionDetails(
+        (cached.environmentsBase ??= mergeCompletionItems(t, withoutSnippets(index!.environments)))
+          .map((option) => replacingTail(environmentCompletion(option, command), ENVIRONMENT_TAIL))
+      );
+      return { from: argument.from, options: cached[key], validFor: /^[A-Za-z0-9@:*_.+\-]*$/ };
+    }
+    const projectBase = cached ? (cached.environmentsBase ??= mergeCompletionItems(t, withoutSnippets(index!.environments))) : [];
+    const options = mergeCompletionItems(t, withoutSnippets(localEnvironments), projectBase);
     return {
       from: argument.from,
-      options: withoutCompletionDetails(options.map((option) => replacingTail(environmentCompletion(option, argument.command as "begin" | "end"), ENVIRONMENT_TAIL))),
+      options: withoutCompletionDetails(options.map((option) => replacingTail(environmentCompletion(option, command), ENVIRONMENT_TAIL))),
       validFor: /^[A-Za-z0-9@:*_.+\-]*$/
     };
   }
@@ -253,25 +299,80 @@ export function latexCompletions(context: CompletionContext, t: TFunction, index
     const spec = classifyLatexReferenceCommand(argument.command);
     const tail = spec?.keyList ? LIST_ITEM_TAIL : spec?.argumentKind === "optional" ? /^[^\]{}%\s]*/ : /^[^{}%\s]*/;
     const group = argument.kind === "label" ? "labels" : "hypertargets";
-    return { from: argument.from, options: replacing(mergeCompletionItems(t, local()[group], index?.[group] ?? []), tail),
+    const cached = project();
+    const projectBase = cached ? (cached[group] ??= mergeCompletionItems(t, index![group])) : [];
+    return { from: argument.from, options: replacing(mergeCompletionItems(t, local()[group], projectBase), tail),
       validFor: new RegExp(`${tail.source}$`) };
   }
-  if (argument?.kind === "citation") return { from: argument.from, options: replacing(mergeCompletionItems(t, local().citations, bibtexCitationItems(index)), LIST_ITEM_TAIL), validFor: /^[^,{}%\s]*$/ };
-  if (argument?.kind === "file") return {
-    from: argument.from,
-    options: replacing(filesForCommand(withoutCompletionDetails(mergeCompletionItems(t, local().files, index?.files ?? [])), argument.command, argument.firstArgument), argument.command === "bibliography" ? LIST_ITEM_TAIL : ARGUMENT_TAIL),
-    validFor: argument.command === "bibliography" ? /^[^,{}%\s]*$/ : /^[^{}]*$/
-  };
-  if (argument?.kind === "package") return { from: argument.from, options: replacing(mergeCompletionItems(t, local().packages, index?.packages ?? []), LIST_ITEM_TAIL), validFor: /^[^,{}%\s]*$/ };
-  if (argument?.kind === "class") return { from: argument.from, options: replacing(mergeCompletionItems(t, local().classes, index?.classes ?? []), ARGUMENT_TAIL), validFor: /^[^{}]*$/ };
-  if (argument?.kind === "bibliographyStyle") return { from: argument.from, options: replacing(bibliographyStyles(index?.files ?? []), ARGUMENT_TAIL), validFor: /^[^{}]*$/ };
+  if (argument?.kind === "citation") {
+    const localCitations = local().citations;
+    const cached = project();
+    if (localCitations.length === 0 && cached) {
+      cached.citationsList ??= replacing(cached.citations ??= mergeCompletionItems(t, bibtexCitationItems(index)), LIST_ITEM_TAIL);
+      return { from: argument.from, options: cached.citationsList, validFor: /^[^,{}%\s]*$/ };
+    }
+    const projectBase = cached ? (cached.citations ??= mergeCompletionItems(t, bibtexCitationItems(index))) : [];
+    return { from: argument.from, options: replacing(mergeCompletionItems(t, localCitations, projectBase), LIST_ITEM_TAIL), validFor: /^[^,{}%\s]*$/ };
+  }
+  if (argument?.kind === "file") {
+    const cached = project();
+    const projectFiles = cached ? (cached.files ??= withoutCompletionDetails(mergeCompletionItems(t, index!.files))) : [];
+    const localFiles = local().files;
+    const mergedFiles = localFiles.length === 0 ? projectFiles : withoutCompletionDetails(mergeCompletionItems(t, localFiles, projectFiles));
+    return {
+      from: argument.from,
+      options: replacing(filesForCommand(mergedFiles, argument.command, argument.firstArgument), argument.command === "bibliography" ? LIST_ITEM_TAIL : ARGUMENT_TAIL),
+      validFor: argument.command === "bibliography" ? /^[^,{}%\s]*$/ : /^[^{}]*$/
+    };
+  }
+  if (argument?.kind === "package") {
+    const localPackages = local().packages;
+    const cached = project();
+    if (localPackages.length === 0 && cached) {
+      cached.packagesList ??= replacing(cached.packages ??= mergeCompletionItems(t, index!.packages), LIST_ITEM_TAIL);
+      return { from: argument.from, options: cached.packagesList, validFor: /^[^,{}%\s]*$/ };
+    }
+    const projectBase = cached ? (cached.packages ??= mergeCompletionItems(t, index!.packages)) : [];
+    return { from: argument.from, options: replacing(mergeCompletionItems(t, localPackages, projectBase), LIST_ITEM_TAIL), validFor: /^[^,{}%\s]*$/ };
+  }
+  if (argument?.kind === "class") {
+    const localClasses = local().classes;
+    const cached = project();
+    if (localClasses.length === 0 && cached) {
+      cached.classesArg ??= replacing(cached.classes ??= mergeCompletionItems(t, index!.classes), ARGUMENT_TAIL);
+      return { from: argument.from, options: cached.classesArg, validFor: /^[^{}]*$/ };
+    }
+    const projectBase = cached ? (cached.classes ??= mergeCompletionItems(t, index!.classes)) : [];
+    return { from: argument.from, options: replacing(mergeCompletionItems(t, localClasses, projectBase), ARGUMENT_TAIL), validFor: /^[^{}]*$/ };
+  }
+  if (argument?.kind === "bibliographyStyle") {
+    const cached = project();
+    const options = cached
+      ? (cached.bibliographyStyles ??= replacing(bibliographyStyles(index!.files), ARGUMENT_TAIL))
+      : replacing(bibliographyStyles([]), ARGUMENT_TAIL);
+    return { from: argument.from, options, validFor: /^[^{}]*$/ };
+  }
   const command = context.matchBefore(/\\(?:[A-Za-z@0-9:_]*(?:\*)?|[,;!:])$/);
   if (command) {
     const from = Math.max(0, command.from - 256);
     if (isLatexEscaped(context.state.sliceDoc(from, command.from + 1), command.from - from)) return null;
   }
   if (command || context.explicit) {
-    const options = withoutCompletionDetails(mergeCompletionItems(t, local().commands, index?.commands ?? [], staticCompletionOptions));
+    const localCommands = local().commands;
+    const cached = project();
+    if (localCommands.length === 0 && cached) {
+      const regionKey = cursor.region === "math" ? "commandsMath" : "commandsText";
+      if (!cached[regionKey]) {
+        const base = cached.commandsBase ??= withoutCompletionDetails(mergeCompletionItems(t, index!.commands, staticCompletionOptions));
+        const known = new Set(base.map((option) => option.label));
+        cached[regionKey] = base.map((option) => replacingCommand(rankedForRegion(option, cursor.region), known));
+      }
+      return { from: command?.from ?? context.pos, options: cached[regionKey], validFor: /^\\(?:[A-Za-z@0-9:_]*(?:\*)?|[,;!:])$/ };
+    }
+    const projectBase = cached
+      ? (cached.commandsBase ??= withoutCompletionDetails(mergeCompletionItems(t, index!.commands, staticCompletionOptions)))
+      : staticCompletionOptions;
+    const options = withoutCompletionDetails(mergeCompletionItems(t, localCommands, projectBase));
     const known = new Set(options.map((option) => option.label));
     return { from: command?.from ?? context.pos, options: options.map((option) => replacingCommand(rankedForRegion(option, cursor.region), known)), validFor: /^\\(?:[A-Za-z@0-9:_]*(?:\*)?|[,;!:])$/ };
   }

@@ -389,4 +389,24 @@ describe("editor LaTeX completion source", () => {
     state = state.update({ changes: { from: 0, to: 2 } }).state;
     expect(latexCompletions(new CompletionContext(state, state.doc.length, true), t, index)?.options.some((entry) => entry.label === "\\noindent")).toBe(true);
   });
+
+  it("reuses cached project completion arrays across triggers, refreshes on locale change, and skips lookup in prose", () => {
+    const prose = EditorState.create({ doc: "Ordinary prose", extensions: [latexLanguage] });
+    const spyT = vi.fn(((key: string) => key) as unknown as typeof t) as unknown as typeof t;
+    expect(latexCompletions(new CompletionContext(prose, prose.doc.length, false), spyT, index)).toBeNull();
+    expect(spyT).not.toHaveBeenCalled();
+
+    const first = EditorState.create({ doc: "\\cite{", extensions: [latexLanguage] });
+    const second = EditorState.create({ doc: "Intro\n\\cite{", extensions: [latexLanguage] });
+    const firstResult = latexCompletions(new CompletionContext(first, first.doc.length, false), t, index);
+    const secondResult = latexCompletions(new CompletionContext(second, second.doc.length, false), t, index);
+    expect(firstResult?.options).toBe(secondResult?.options);
+
+    let prefix = "en:";
+    const dynamicT = ((key: string) => `${prefix}${key}`) as unknown as typeof t;
+    const beforeLocale = latexCompletions(new CompletionContext(first, first.doc.length, false), dynamicT, index);
+    prefix = "zh:";
+    const afterLocale = latexCompletions(new CompletionContext(first, first.doc.length, false), dynamicT, index);
+    expect(afterLocale?.options).not.toBe(beforeLocale?.options);
+  });
 });

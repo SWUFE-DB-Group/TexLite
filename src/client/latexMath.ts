@@ -16,6 +16,10 @@ const mathEnvironments = new Set([
   "cases", "dcases", "rcases", "smallmatrix", "subarray", "array"
 ]);
 
+const ENVIRONMENT_COMMAND = /\\(begin|end)[ \t]*\{[ \t]*([^{}\s]+)[ \t]*\}/y;
+const BLANK_LINE_AFTER_NL = /[\t \r]*\n/y;
+const PAR_COMMAND = /\\par(?![A-Za-z@])/y;
+
 interface EnvironmentCommand {
   type: "begin" | "end";
   name: string;
@@ -37,58 +41,98 @@ function normalizeEnvironmentName(name: string): string {
   return name.replace(/\*$/, "").toLowerCase();
 }
 
+export function isLatexMathEnvironment(name: string): boolean {
+  return mathEnvironments.has(normalizeEnvironmentName(name));
+}
+
 function readEnvironmentCommand(source: string, position: number): EnvironmentCommand | null {
-  if (source[position] !== "\\" || isEscaped(source, position)) return null;
-  const match = /^\\(begin|end)[ \t]*\{[ \t]*([^{}\s]+)[ \t]*\}/.exec(source.slice(position));
+  if (source.charCodeAt(position) !== 92 /* \ */ || isEscaped(source, position)) return null;
+  const next = source.charCodeAt(position + 1);
+  if (next !== 98 /* b */ && next !== 101 /* e */) return null;
+  ENVIRONMENT_COMMAND.lastIndex = position;
+  const match = ENVIRONMENT_COMMAND.exec(source);
   if (!match) return null;
   return { type: match[1] as "begin" | "end", name: match[2], end: position + match[0].length };
 }
 
 function skipInlineVerb(source: string, position: number): number | null {
-  if (source[position] !== "\\" || isEscaped(source, position)) return null;
+  if (source.charCodeAt(position) !== 92 /* \ */ || isEscaped(source, position)) return null;
   return inlineLatexLiteralEnd(source, position);
 }
 
-function findDelimitedEnd(source: string, position: number, delimiter: "dollar" | "paren" | "bracket", stopAtParagraph = false): number {
+function findDelimitedEnd(
+  source: string,
+  position: number,
+  delimiter: "dollar" | "paren" | "bracket",
+  stopAtParagraph = false
+): { end: number; hitParagraph: boolean } {
   for (let cursor = position; cursor < source.length; cursor += 1) {
-    if (stopAtParagraph && ((source[cursor] === "\n" && /^[\t \r]*\n/.test(source.slice(cursor + 1)))
-      || (source[cursor] === "\\" && !isEscaped(source, cursor) && /^\\par(?![A-Za-z@])/.test(source.slice(cursor))))) return -1;
-    if (source[cursor] === "%" && !isEscaped(source, cursor)) {
+    const code = source.charCodeAt(cursor);
+    if (stopAtParagraph) {
+      if (code === 10 /* \n */) {
+        BLANK_LINE_AFTER_NL.lastIndex = cursor + 1;
+        if (BLANK_LINE_AFTER_NL.test(source)) return { end: -1, hitParagraph: true };
+      } else if (code === 92 /* \ */ && source.charCodeAt(cursor + 1) === 112 /* p */ && !isEscaped(source, cursor)) {
+        PAR_COMMAND.lastIndex = cursor;
+        if (PAR_COMMAND.test(source)) return { end: -1, hitParagraph: true };
+      }
+    }
+    if (code === 37 /* % */ && !isEscaped(source, cursor)) {
       cursor = skipComment(source, cursor) - 1;
       continue;
     }
-    if (delimiter === "dollar" && source[cursor] === "$" && !isEscaped(source, cursor)) return cursor;
-    if (delimiter === "paren" && source[cursor] === "\\" && source[cursor + 1] === ")" && !isEscaped(source, cursor)) return cursor;
-    if (delimiter === "bracket" && source[cursor] === "\\" && source[cursor + 1] === "]" && !isEscaped(source, cursor)) return cursor;
+    if (delimiter === "dollar" && code === 36 /* $ */ && !isEscaped(source, cursor)) return { end: cursor, hitParagraph: false };
+    if (delimiter === "paren" && code === 92 /* \ */ && source.charCodeAt(cursor + 1) === 41 /* ) */ && !isEscaped(source, cursor)) {
+      return { end: cursor, hitParagraph: false };
+    }
+    if (delimiter === "bracket" && code === 92 /* \ */ && source.charCodeAt(cursor + 1) === 93 /* ] */ && !isEscaped(source, cursor)) {
+      return { end: cursor, hitParagraph: false };
+    }
   }
-  return -1;
+  return { end: -1, hitParagraph: false };
 }
 
 function findDoubleDollarEnd(source: string, position: number): number {
   for (let cursor = position; cursor < source.length - 1; cursor += 1) {
-    if (source[cursor] === "%" && !isEscaped(source, cursor)) {
+    const code = source.charCodeAt(cursor);
+    if (code === 37 /* % */ && !isEscaped(source, cursor)) {
       cursor = skipComment(source, cursor) - 1;
       continue;
     }
-    if (source[cursor] === "$" && source[cursor + 1] === "$" && !isEscaped(source, cursor)) return cursor;
+    if (code === 36 /* $ */ && source.charCodeAt(cursor + 1) === 36 /* $ */ && !isEscaped(source, cursor)) return cursor;
   }
   return -1;
 }
 
-function findEnvironmentEnd(source: string, position: number, environmentName: string): { from: number; to: number } | null {
+function findEnvironmentEnd(
+  source: string,
+  position: number,
+  environmentName: string
+): { from: number; to: number } | null {
   let depth = 1;
   for (let cursor = position; cursor < source.length; cursor += 1) {
-    if (source[cursor] === "%" && !isEscaped(source, cursor)) {
+    const code = source.charCodeAt(cursor);
+    if (code === 37 /* % */ && !isEscaped(source, cursor)) {
       cursor = skipComment(source, cursor) - 1;
       continue;
     }
+    if (code !== 92 /* \ */) continue;
     const verbEnd = skipInlineVerb(source, cursor);
     if (verbEnd !== null) {
       cursor = verbEnd - 1;
       continue;
     }
     const command = readEnvironmentCommand(source, cursor);
-    if (!command || command.name !== environmentName) continue;
+    if (!command) continue;
+    if (command.type === "begin" && isLatexLiteralEnvironment(command.name)) {
+      const end = literalEnvironmentEnd(source, command.end, command.name);
+      cursor = end ? end.to - 1 : source.length;
+      continue;
+    }
+    if (command.name !== environmentName) {
+      cursor = command.end - 1;
+      continue;
+    }
     if (command.type === "begin") depth += 1;
     else if (--depth === 0) return { from: cursor, to: command.end };
     cursor = command.end - 1;
@@ -96,23 +140,75 @@ function findEnvironmentEnd(source: string, position: number, environmentName: s
   return null;
 }
 
+function buildEnvironmentMatches(
+  source: string,
+  environmentName: string,
+  startFrom: number
+): Map<number, { from: number; to: number }> {
+  const matches = new Map<number, { from: number; to: number }>();
+  const openStarts: number[] = [];
+  for (let cursor = startFrom; cursor < source.length; cursor += 1) {
+    const code = source.charCodeAt(cursor);
+    if (code === 37 /* % */ && !isEscaped(source, cursor)) {
+      cursor = skipComment(source, cursor) - 1;
+      continue;
+    }
+    if (code !== 92 /* \ */) continue;
+    const verbEnd = skipInlineVerb(source, cursor);
+    if (verbEnd !== null) {
+      cursor = verbEnd - 1;
+      continue;
+    }
+    const command = readEnvironmentCommand(source, cursor);
+    if (!command) continue;
+    if (command.type === "begin" && isLatexLiteralEnvironment(command.name)) {
+      const end = literalEnvironmentEnd(source, command.end, command.name);
+      cursor = end ? end.to - 1 : source.length;
+      continue;
+    }
+    if (command.name !== environmentName) {
+      cursor = command.end - 1;
+      continue;
+    }
+    if (command.type === "begin") {
+      openStarts.push(cursor);
+    } else if (openStarts.length > 0) {
+      matches.set(openStarts.pop()!, { from: cursor, to: command.end });
+    }
+    cursor = command.end - 1;
+  }
+  return matches;
+}
+
 function isInside(range: LatexMathRange, position: number, side: -1 | 1): boolean {
   return position >= range.from && (position < range.to || (position === range.to && side < 0));
 }
 
 function stripCommentsForPreview(source: string): string {
-  let result = "";
-  for (let cursor = 0; cursor < source.length; cursor += 1) {
-    if (source[cursor] === "%" && !isEscaped(source, cursor)) {
-      const end = skipComment(source, cursor);
-      if (end > cursor && source[end - 1] === "\n") result += "\n";
-      cursor = end - 1;
-      continue;
+  let commentStart = source.indexOf("%");
+  let stripped = source;
+  if (commentStart >= 0) {
+    let chunks: string[] | null = null;
+    let copied = 0;
+    while (commentStart >= 0) {
+      if (isEscaped(source, commentStart)) {
+        commentStart = source.indexOf("%", commentStart + 1);
+        continue;
+      }
+      const end = skipComment(source, commentStart);
+      chunks ??= [];
+      if (commentStart > copied) chunks.push(source.slice(copied, commentStart));
+      if (end > commentStart && source[end - 1] === "\n") chunks.push("\n");
+      copied = end;
+      commentStart = end < source.length ? source.indexOf("%", end) : -1;
     }
-    result += source[cursor];
+    if (chunks) {
+      if (copied < source.length) chunks.push(source.slice(copied));
+      stripped = chunks.join("");
+    }
   }
   // Labels affect the document, but are not meaningful in an isolated math preview.
-  return result.replace(/\\(?:label|notag|nonumber)\b(?:[ \t]*\{[^{}]*\})?/g, "");
+  return stripped.replace(/\\(?:label|notag|nonumber)\b(?:[ \t]*\{[^{}]*\})?/g, "");
 }
 
 function previewEnvironmentSource(source: string, name: string, bodyFrom: number, bodyTo: number): string {
@@ -144,68 +240,115 @@ export function supportsLatexMathHover(filePath: string): boolean {
  */
 export function findLatexMathRangeAt(source: string, position: number, side: -1 | 1 = 1): LatexMathRange | null {
   const target = Math.max(0, Math.min(source.length, position));
+  let noClosingParen = false;
+  let noClosingBracket = false;
+  let noClosingDoubleDollar = false;
+  let noClosingDollar = false;
+  let environmentMatches: Map<string, Map<number, { from: number; to: number }>> | null = null;
+
   for (let cursor = 0; cursor < source.length && cursor <= target; cursor += 1) {
-    if (source[cursor] === "%" && !isEscaped(source, cursor)) {
+    const code = source.charCodeAt(cursor);
+    if (code === 37 /* % */ && !isEscaped(source, cursor)) {
       cursor = skipComment(source, cursor) - 1;
       continue;
     }
 
-    const verbEnd = skipInlineVerb(source, cursor);
-    if (verbEnd !== null) {
-      cursor = verbEnd - 1;
+    if (code === 92 /* \ */) {
+      const verbEnd = skipInlineVerb(source, cursor);
+      if (verbEnd !== null) {
+        cursor = verbEnd - 1;
+        continue;
+      }
+
+      const environment = readEnvironmentCommand(source, cursor);
+      if (environment?.type === "begin") {
+        const normalized = normalizeEnvironmentName(environment.name);
+        const isVerbatim = isLatexLiteralEnvironment(environment.name);
+        const isMath = mathEnvironments.has(normalized);
+        if (!isVerbatim && !isMath) continue;
+        if (isVerbatim) {
+          const end = literalEnvironmentEnd(source, environment.end, environment.name);
+          if (end) cursor = end.to - 1;
+          else cursor = source.length;
+          continue;
+        }
+        const cachedMatches = environmentMatches?.get(environment.name);
+        let end: { from: number; to: number } | null;
+        if (cachedMatches) {
+          end = cachedMatches.get(cursor) ?? null;
+        } else {
+          end = findEnvironmentEnd(source, environment.end, environment.name);
+          if (!end) {
+            environmentMatches ??= new Map();
+            environmentMatches.set(environment.name, buildEnvironmentMatches(source, environment.name, environment.end));
+          }
+        }
+        if (end) {
+          const range: LatexMathRange = {
+            from: cursor,
+            to: end.to,
+            source: previewEnvironmentSource(source.slice(cursor, end.to), environment.name, environment.end - cursor, end.from - cursor),
+            displayMode: true
+          };
+          if (isInside(range, target, side)) return range;
+          cursor = end.to - 1;
+          continue;
+        }
+        cursor = environment.end - 1;
+        continue;
+      }
+
+      const next = source.charCodeAt(cursor + 1);
+      if ((next === 40 /* ( */ || next === 91 /* [ */) && !isEscaped(source, cursor)) {
+        const displayMode = next === 91;
+        if ((displayMode && noClosingBracket) || (!displayMode && noClosingParen)) {
+          cursor += 1;
+          continue;
+        }
+        const { end } = findDelimitedEnd(source, cursor + 2, displayMode ? "bracket" : "paren");
+        if (end >= 0) {
+          const range = createRange(cursor, end + 2, source.slice(cursor + 2, end), displayMode);
+          if (isInside(range, target, side)) return range;
+          cursor = range.to - 1;
+          continue;
+        }
+        if (displayMode) noClosingBracket = true;
+        else noClosingParen = true;
+        cursor += 1;
+      }
       continue;
     }
 
-    const environment = readEnvironmentCommand(source, cursor);
-    if (environment?.type === "begin") {
-      const normalized = normalizeEnvironmentName(environment.name);
-      const isVerbatim = isLatexLiteralEnvironment(environment.name);
-      const isMath = mathEnvironments.has(normalized);
-      if (!isVerbatim && !isMath) continue;
-      const end = isVerbatim ? literalEnvironmentEnd(source, environment.end, environment.name)
-        : findEnvironmentEnd(source, environment.end, environment.name);
-      if (isVerbatim) {
-        if (end) cursor = end.to - 1;
-        else cursor = source.length;
+    if (code !== 36 /* $ */ || isEscaped(source, cursor)) continue;
+    const displayMode = source.charCodeAt(cursor + 1) === 36;
+    if (displayMode) {
+      if (noClosingDoubleDollar) {
+        cursor += 1;
         continue;
       }
-      if (isMath && end) {
-        const range: LatexMathRange = {
-          from: cursor,
-          to: end.to,
-          source: previewEnvironmentSource(source.slice(cursor, end.to), environment.name, environment.end - cursor, end.from - cursor),
-          displayMode: true
-        };
-        if (isInside(range, target, side)) return range;
-        cursor = end.to - 1;
+      const end = findDoubleDollarEnd(source, cursor + 2);
+      if (end < 0) {
+        noClosingDoubleDollar = true;
+        cursor += 1;
         continue;
       }
+      const range = createRange(cursor, end + 2, source.slice(cursor + 2, end), true);
+      if (isInside(range, target, side)) return range;
+      cursor = range.to - 1;
+      continue;
     }
-
-    if (source[cursor] === "\\" && !isEscaped(source, cursor) && (source[cursor + 1] === "(" || source[cursor + 1] === "[")) {
-      const displayMode = source[cursor + 1] === "[";
-      const end = findDelimitedEnd(source, cursor + 2, displayMode ? "bracket" : "paren");
-      if (end >= 0) {
-        const range = createRange(cursor, end + 2, source.slice(cursor + 2, end), displayMode);
-        if (isInside(range, target, side)) return range;
-        cursor = range.to - 1;
-        continue;
-      }
+    if (noClosingDollar) continue;
+    const { end, hitParagraph } = findDelimitedEnd(source, cursor + 1, "dollar", true);
+    if (end < 0) {
+      if (!hitParagraph) noClosingDollar = true;
+      continue;
     }
-
-    if (source[cursor] !== "$" || isEscaped(source, cursor)) continue;
-    const displayMode = source[cursor + 1] === "$";
-    const openingLength = displayMode ? 2 : 1;
-    const end = displayMode
-      ? findDoubleDollarEnd(source, cursor + 2)
-      : findDelimitedEnd(source, cursor + 1, "dollar", true);
-    if (end < 0) continue;
-    if (!displayMode && source[end + 1] === "$") {
+    if (source.charCodeAt(end + 1) === 36 /* $ */) {
       // A single-dollar opener cannot close against the first half of `$$`.
       cursor = end;
       continue;
     }
-    const range = createRange(cursor, end + openingLength, source.slice(cursor + openingLength, end), displayMode);
+    const range = createRange(cursor, end + 1, source.slice(cursor + 1, end), false);
     if (isInside(range, target, side)) return range;
     cursor = range.to - 1;
   }
