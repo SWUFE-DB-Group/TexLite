@@ -29,8 +29,28 @@ export function WordCountDialog({ open, mode, path, busy, error, result, plainRe
     {error && <p className="error dialog-error">{error}</p>}
     {plainResult && <div className="word-count-result" aria-live="polite">
       <div className="word-count-totals">
-        <div className="word-count-total"><Hash size={20} /><strong>{plainResult.words.toLocaleString()}</strong><span>{t("editor.wordCountTotal")}</span></div>
-        <div className="word-count-total word-count-characters"><Type size={20} /><strong>{plainResult.characters.toLocaleString()}</strong><span>{t("editor.wordCountCharacters")}<small>{t("editor.wordCountCharactersHint")}</small></span></div>
+        <div className="word-count-total word-count-total-with-footer">
+          <div className="word-count-total-main">
+            <Hash size={20} />
+            <strong>{plainResult.words.toLocaleString()}</strong>
+            <span>{t("editor.wordCountTotal")}</span>
+          </div>
+          <small className="word-count-total-footer">
+            <a href="https://hotcrp.com/" target="_blank" rel="noopener noreferrer">HotCRP</a>
+          </small>
+        </div>
+        <div className="word-count-total word-count-characters word-count-total-with-footer">
+          <div className="word-count-total-main">
+            <Type size={20} />
+            <strong>{plainResult.characters.toLocaleString()}</strong>
+            <span>{t("editor.wordCountCharacters")}</span>
+          </div>
+          <small className="word-count-total-footer">
+            <a href="https://openreview.net/" target="_blank" rel="noopener noreferrer">OpenReview</a>
+            {" · "}
+            <a href="https://cmt3.research.microsoft.com/" target="_blank" rel="noopener noreferrer">CMT</a>
+          </small>
+        </div>
       </div>
     </div>}
     {result && !busy && <div className="word-count-result" aria-live="polite">

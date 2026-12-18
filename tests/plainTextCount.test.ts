@@ -12,18 +12,48 @@ vi.mock("../src/client/Dialog", () => ({
 describe("plain text word count", () => {
   it.each([
     ["", 0, 0],
-    ["   \n\t ", 0, 0],
-    ["Two words", 2, 8],
-    ["# Title\n\n- **bold** item -- done", 4, 17],
-    ["See https://example.com/a?b=1 now", 3, 24],
-    ["don't stop", 2, 8],
-    ["中文，统计。", 4, 4],
-    ["使用 Harper 检查", 5, 10],
+    ["   \n\t ", 0, 6],
+    ["a\r\nb", 2, 3],
+    ["Two words", 2, 9],
+    ["# Title\n\n- **bold** item -- done", 4, 32],
+    ["See https://example.com/a?b=1 now", 3, 33],
+    ["don't stop", 2, 10],
+    ["A + B = C, where x <= y and a => b.", 13, 35],
+    ["95.2% — outperforming baselines", 4, 31],
+    ["$$\nx + y = z\n$$", 7, 15],
+    ["+ First point\n+ Second point", 6, 28],
+    ["See Table 1 & Fig. 2", 6, 20],
+    ["| col1 | col2 |\n| --- | :---: |", 2, 31],
+    ["> quote\n---\n***\n~~~\n```", 1, 23],
+    ["中文，统计。", 4, 6],
+    ["使用 Harper 检查", 5, 12],
     ["かなカナ", 4, 4],
-    ["한국어 문장", 2, 5],
-    ["𠮷野 ok", 3, 4]
+    ["한국어 문장", 2, 6],
+    ["𠮷野 ok", 3, 5]
   ])("counts %j", (text, words, characters) => {
     expect(countPlainText(text)).toEqual({ words, characters });
+  });
+
+  it("matches HotCRP's count_words regex on non-CJK Markdown and plain text", () => {
+    const hotcrpCount = (text: string) => {
+      const re = /[^-\s.,;:<>!?*_~`#|]\S*/g;
+      let count = 0;
+      while (re.exec(text) !== null) count += 1;
+      return count;
+    };
+    const samples = [
+      "",
+      "   \n\t ",
+      "## Response to Reviewer #1\n\n**Q1:** Why not use `foo/bar`?\n\n**A1:** See Table 1 & Fig. 2 (Sec. 3.1).",
+      "a = b + c / d >= 0 && x != y => z",
+      "Our method (Method-A) achieves 95.2% — outperforming baselines by +3.4%.",
+      "```python\nx = 1 + 2\n```\n\n- bullet\n* bullet\n+ plus bullet",
+      "--- ... ;;; ::: <<< >>> !!! ??? *** ___ ~~~ ``` ### |||",
+      "\"quoted\" () [] {} $x$ $$ \\alpha -> => <= >= ✅"
+    ];
+    for (const sample of samples) {
+      expect(countPlainText(sample).words).toBe(hotcrpCount(sample));
+    }
   });
 
   it("applies only to Markdown and plain text files", () => {
@@ -32,7 +62,7 @@ describe("plain text word count", () => {
     expect(usesPlainTextCount("")).toBe(false);
   });
 
-  it("shows only the browser totals without TeXcount details", async () => {
+  it("shows browser totals with submission-system links and without TeXcount breakdown", async () => {
     await i18n.changeLanguage("en");
     const html = renderToStaticMarkup(createElement(WordCountDialog, {
       open: true, mode: "full", path: "README.md", busy: false, error: "", result: null,
@@ -40,6 +70,8 @@ describe("plain text word count", () => {
     }));
     expect(html).toContain("1,234");
     expect(html).toContain("5,678");
+    expect(html).toContain('<small class="word-count-total-footer"><a href="https://hotcrp.com/" target="_blank" rel="noopener noreferrer">HotCRP</a></small>');
+    expect(html).toContain('<small class="word-count-total-footer"><a href="https://openreview.net/" target="_blank" rel="noopener noreferrer">OpenReview</a> · <a href="https://cmt3.research.microsoft.com/" target="_blank" rel="noopener noreferrer">CMT</a></small>');
     expect(html).toContain("Counted in your browser");
     expect(html).not.toContain("TeXcount");
     expect(html).not.toContain("word-count-breakdown");

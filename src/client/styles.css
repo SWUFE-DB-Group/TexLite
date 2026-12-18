@@ -2049,12 +2049,22 @@ button.pdf-outline-item:hover, .pdf-outline-close:hover { background: var(--ui-h
 .word-count-result { display: grid; gap: 16px; }
 .word-count-totals { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .word-count-total { display: flex; align-items: baseline; gap: 8px; padding: 15px 16px; border: 1px solid var(--ui-border, #cfe0d3); border-radius: 9px; background: var(--ui-surface, #edf6ef); color: var(--ui-accent, #1e5f3d); }
-.word-count-total svg { align-self: center; }
-.word-count-total strong { font-size: 28px; line-height: 1; letter-spacing: -.03em; }
-.word-count-total span { color: var(--ui-accent, #52705d); font-size: 11px; }
+.word-count-total-with-footer { flex-direction: column; align-items: stretch; justify-content: space-between; gap: 10px; padding: 14px 16px 11px; }
+.word-count-total-main { display: flex; align-items: baseline; gap: 8px; }
+.word-count-total svg { flex: none; align-self: center; }
+.word-count-total strong { flex: none; font-size: 28px; line-height: 1; letter-spacing: -.03em; }
+.word-count-total span { min-width: 0; color: var(--ui-accent, #52705d); font-size: 11px; }
 .word-count-total small { display: block; margin-top: 2px; color: var(--ui-muted, #75847a); font-size: 11px; font-weight: 400; line-height: 1.25; }
+.word-count-total .word-count-total-footer { margin-top: 0; padding-top: 8px; border-top: 1px solid color-mix(in srgb, var(--ui-border, #cfe0d3) 75%, transparent); }
+.word-count-total small a { color: inherit; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 45%, transparent); text-underline-offset: .18em; }
+.word-count-total small a:hover { color: var(--ui-accent, #1e5f3d); text-decoration-color: currentColor; }
+.word-count-total small a:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; border-radius: 2px; }
 .word-count-characters { border-color: var(--ui-border, #d8ddea); background: var(--ui-surface, #f1f3f9); color: var(--ui-info, #405989); }
 .word-count-characters span { color: var(--ui-info, #617092); }
+.word-count-characters small a:hover { color: var(--ui-info, #405989); }
+@media (max-width: 480px) {
+  .word-count-totals { grid-template-columns: 1fr; }
+}
 .word-count-breakdown { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 16px; margin: 0; }
 .word-count-breakdown div { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding-bottom: 6px; border-bottom: 1px solid var(--ui-border, #edf0ed); }
 .word-count-breakdown dt { color: var(--ui-muted, #68766d); font-size: 11px; }

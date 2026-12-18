@@ -876,7 +876,7 @@
     "wordCountSelectionHint": "統計選取的 LaTeX 原始碼",
     "wordCountFileHint": "統計目前檔案的字數",
     "wordCountPlainSelectionHint": "統計選取的文字",
-    "wordCountPlainNote": "在瀏覽器中依原始文字統計，標記符號也會計入。每個中日文字元計為一個字。",
+    "wordCountPlainNote": "在瀏覽器中依原始文字統計，包含空白、標點和標記符號。",
     "wordCountLoading": "正在執行 TeXcount…",
     "wordCountTotal": "總詞數",
     "wordCountCharacters": "字元數",
