@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import { Annotation, Compartment, EditorState, Prec, StateEffect, StateField } from "@codemirror/state";
+import { Annotation, Compartment, EditorState, type Extension, Prec, StateEffect, StateField } from "@codemirror/state";
 import {
   Decoration, type DecorationSet, EditorView, keymap,
   highlightActiveLine, highlightActiveLineGutter, drawSelection, highlightSpecialChars, tooltips
@@ -221,6 +221,7 @@ export function LatexEditor({
   const nativeSpellIgnores = useRef(new Compartment());
   const nativeSpellIgnoresExtension = useMemo(() => nativeSpellCheck
     ? browserSpellCheckIgnores(isLatexEditorFile(filePath), dictionaryWords ?? []) : [], [nativeSpellCheck, filePath, dictionaryWords]);
+  const appliedNativeSpellIgnores = useRef<{ view: EditorView; extension: Extension } | null>(null);
   const referenceNavigation = useRef(new Compartment());
   const mathHover = useRef(new Compartment());
   const citationHover = useRef(new Compartment());
@@ -376,6 +377,7 @@ export function LatexEditor({
     });
     const editor = new EditorView({ state, parent: host.current });
     view.current = editor;
+    appliedNativeSpellIgnores.current = { view: editor, extension: nativeSpellIgnoresExtension };
     const canSaveViewport = () => positionWriter?.isCurrent() && restoredCursorView.current === editor
       && pendingViewportRestore.current !== editor && editor.scrollDOM.clientHeight > 0 && editor.state.doc.length > 0;
     const rememberViewport = (viewport: SourceViewport) => {
@@ -402,6 +404,7 @@ export function LatexEditor({
       editor.scrollDOM.removeEventListener("scroll", onScroll);
       editor.destroy();
       view.current = null;
+      appliedNativeSpellIgnores.current = null;
       restoredCursorView.current = null;
       pendingViewportRestore.current = null;
     };
@@ -444,7 +447,11 @@ export function LatexEditor({
   }, [preferences, nativeSpellCheck, projectId, filePath, mainFile, i18n.resolvedLanguage, theme]);
 
   useEffect(() => {
-    view.current?.dispatch({ effects: nativeSpellIgnores.current.reconfigure(nativeSpellIgnoresExtension) });
+    const editor = view.current;
+    if (!editor) return;
+    if (appliedNativeSpellIgnores.current?.view === editor && appliedNativeSpellIgnores.current.extension === nativeSpellIgnoresExtension) return;
+    appliedNativeSpellIgnores.current = { view: editor, extension: nativeSpellIgnoresExtension };
+    editor.dispatch({ effects: nativeSpellIgnores.current.reconfigure(nativeSpellIgnoresExtension) });
   }, [nativeSpellIgnoresExtension]);
 
   // Appearance changes must not reinstall Vim or reset Insert/Visual mode.

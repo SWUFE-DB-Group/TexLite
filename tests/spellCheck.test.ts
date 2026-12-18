@@ -6,7 +6,7 @@ import {
   HarperUnavailableError,
   parseHarperCliOutput
 } from "../src/server/harper";
-import { maskLatexSource } from "../src/shared/latexSpellMask";
+import { ignoredLatexRanges, maskLatexSource } from "../src/shared/latexSpellMask";
 import { HarperLintSupersededError, lintLatex, mapLatexLints, type RawHarperLint } from "../src/client/spellCheck";
 import { supportsChktexChecks, supportsWritingChecks } from "../src/shared/writingChecks";
 
@@ -162,6 +162,194 @@ Later misspeled prose.`;
     expect(masked).toContain("Later misspeled prose.");
   });
 
+  it("masks TikZ configuration and drawing syntax but keeps prose in ordinary nodes", () => {
+    const source = String.raw`\usetikzlibrary{arrows.meta,decorations.pathmorphing}
+\usepgfplotslibrary{groupplots}
+\usepgflibrary{intersections}
+\tikzset{mycustomstyle/.style={draw=stylecolor}}
+\tikzstyle{diagramstyle}+=[label={optionlabel with ]}, draw=anothercolor]
+\pgfkeys{/pgf/customkey=customvalue}
+\begin{tikzpicture}
+  \begin{scope}[localstyle]
+    \node[very thick] (special-id) at (coordinate-id) {Ordinary node text; with \emph{emphasized text} and $mathidentifier$};
+    \draw (special-id) -- node[above] {A path label} (2,0);
+  \end{scope}
+\end{tikzpicture}
+\tikz[baseline] (coord 😀) -- node {Unbraced inline label} (endcoord); Following prose.
+\tikz{\draw (leftcoord) -- (rightcoord); \node (inline-id) {Braced inline label};} More prose.`;
+    const masked = maskLatexSource(source);
+
+    for (const hidden of ["arrows.meta", "pathmorphing", "groupplots", "intersections", "mycustomstyle", "stylecolor",
+      "diagramstyle", "optionlabel", "anothercolor", "customkey", "customvalue", "localstyle", "very thick", "special-id",
+      "coordinate-id", "mathidentifier", "above", "baseline", "endcoord", "leftcoord", "inline-id", "\\emph"]) {
+      expect(masked).not.toContain(hidden);
+    }
+    for (const visible of ["Ordinary node text; with", "emphasized text", "A path label", "Unbraced inline label",
+      "Following prose.", "Braced inline label", "More prose."]) {
+      expect(masked).toContain(visible);
+    }
+    expect([...masked]).toHaveLength([...source].length);
+    expect(masked.split("\n")).toHaveLength(source.split("\n").length);
+  });
+
+  it("leaves surrounding prose visible after an incomplete drawing", () => {
+    const source = String.raw`Before \tikz[baseline] (0,0) --
+Ordinary prose must remain; even after an incomplete path.
+\tikz (another-id) --
+
+node descriptions remain prose; after a blank line.
+\tikz{\node{Unclosed drawing label};
+More ordinary prose remains.
+\tikz
+
+{A grouped paragraph remains prose.}`;
+    const masked = maskLatexSource(source);
+    expect(masked).not.toContain("baseline");
+    for (const visible of ["Ordinary prose must remain;", "node descriptions remain prose;", "More ordinary prose remains.", "A grouped paragraph remains prose."]) {
+      expect(masked).toContain(visible);
+    }
+  });
+
+  it("keeps node prose after settings inside a braced TikZ drawing", () => {
+    const source = String.raw`\tikz{
+  \tikzset{box/.style={draw}}
+  \node[box] {First misspeled label};
+  \pgfkeys{/tikz/demo/.style={fill=blue}}
+  \draw[demo] (0,0) -- node {Another misspeled label} (1,1);
+  \tikzstyle{legacy} += [draw=red]
+  \node[legacy] {A legacy style label};
+}`;
+    const masked = maskLatexSource(source);
+
+    expect(masked).toContain("First misspeled label");
+    expect(masked).toContain("Another misspeled label");
+    expect(masked).toContain("A legacy style label");
+    expect(masked).not.toContain("fill=blue");
+  });
+
+  it("recovers node prose after unsupported TikZ statements without exposing nested examples", () => {
+    const source = String.raw`\tikz{
+  \foreach \x in {1,2}
+    \fill (\x,0) circle (1pt);
+  \node {Misspeled after loop};
+  \def\example#1{\node {Hidden macro example};}\node {Misspeled after definition};
+  \customDrawing[style={\node {Hidden option example};}]{ignored argument; % };
+    \node {Hidden argument example};}
+  % \node {Hidden commented example};
+  \node {Misspeled after custom statement};
+}`;
+    const masked = maskLatexSource(source);
+
+    for (const prose of ["Misspeled after loop", "Misspeled after definition", "Misspeled after custom statement"]) {
+      expect(masked).toContain(prose);
+    }
+    for (const hidden of ["Hidden macro example", "Hidden option example", "Hidden argument example", "Hidden commented example"]) {
+      expect(masked).not.toContain(hidden);
+    }
+  });
+
+  it("resumes at the same line after braced foreach bodies", () => {
+    const source = String.raw`\tikz{\foreach \x in {1,2} {\fill (\x,0) circle (1pt);} \node {Misspeled after loop};}
+\tikz{\foreach [count=\i] \x/\y in {1/2,3/4} {\node {Loop example};} \node {Misspeled after paired loop};}`;
+    const masked = maskLatexSource(source);
+
+    expect(masked).toContain("Misspeled after loop");
+    expect(masked).toContain("Misspeled after paired loop");
+    expect(masked).not.toContain("Loop example");
+  });
+
+  it("does not close a TikZ option or coordinate on delimiters inside braced values", () => {
+    const source = String.raw`\tikz[baseline={bracket ] here}]{
+  \node[stylekey={ignored ] here}] at ({ignored ) here}, 0) {Visible node};
+}`;
+    const masked = maskLatexSource(source);
+
+    expect(masked).toContain("Visible node");
+    expect(masked).not.toContain("bracket ] here");
+    expect(masked).not.toContain("ignored ] here");
+    expect(masked).not.toContain("ignored ) here");
+  });
+
+  it.each(["\n", "\r\n"])("keeps a paragraph after an unfinished inline path with a comment (%j)", (newline) => {
+    const source = [
+      String.raw`\tikz (0,0) -- % path comment`,
+      "  ",
+      "{A grouped paragraph}; More prose.",
+      String.raw`\tikz[baseline] % comment after options`,
+      "",
+      "{Prose after the options.}",
+      String.raw`\tikz (0,0) -- % a valid continuation`,
+      String.raw`node {Visible path label} (endpoint);`
+    ].join(newline);
+    const masked = maskLatexSource(source);
+
+    expect(masked).toContain("A grouped paragraph");
+    expect(masked).toContain("Prose after the options.");
+    expect(masked).toContain("Visible path label");
+    expect(masked).not.toContain("endpoint");
+  });
+
+  it.each(["\n", "\r\n"])("does not match an unfinished inline coordinate or option across a paragraph (%j)", (newline) => {
+    const source = [
+      String.raw`\tikz (0,0) -- ( % unfinished coordinate`,
+      "",
+      "Ordinary prose (text) continues here); More.",
+      String.raw`\tikz[ % unfinished options`,
+      "",
+      "Another paragraph] (0,0); Last.",
+      String.raw`\tikz{\node at (0,`,
+      "",
+      "1) {Node in an explicitly braced drawing};}"
+    ].join(newline);
+    const masked = maskLatexSource(source);
+
+    expect(masked).toContain("Ordinary prose (text) continues here); More.");
+    expect(masked).toContain("Another paragraph] (0,0); Last.");
+    expect(masked).toContain("Node in an explicitly braced drawing");
+  });
+
+  it.each([
+    String.raw`\tikz{`, String.raw`\tikz (`, String.raw`\draw (`, String.raw`\tikz[`,
+    String.raw`\usetikzlibrary{`, String.raw`\usepgfplotslibrary{`, String.raw`\usepgflibrary{`,
+    String.raw`\tikzset{`, String.raw`\pgfkeys{`, String.raw`\pgfplotsset{`, String.raw`\tikzstyle{`
+  ])(
+    "reuses lookahead across repeated incomplete %s without missing a later drawing", (opening) => {
+      const token = opening + "\n";
+      const incomplete = token.repeat(Math.ceil(224_000 / token.length));
+      const complete = String.raw`\usetikzlibrary{positioning}\tikz{\tikzset{mynewstyle/.style={draw}}\node[mynewstyle] (point) {Visible label};} Later prose.`;
+      const source = incomplete + complete;
+      const started = performance.now();
+      const masked = maskLatexSource(source);
+      const elapsed = performance.now() - started;
+      const tail = masked.slice(-complete.length);
+
+      expect(masked).toHaveLength(source.length);
+      expect(tail).toContain("Visible label");
+      expect(tail).toContain("Later prose.");
+      expect(tail).not.toContain("positioning");
+      expect(tail).not.toContain("mynewstyle");
+      expect(tail).not.toContain("point");
+      expect(elapsed).toBeLessThan(750);
+    });
+
+  it("keeps a long, explicitly braced style declaration opaque", () => {
+    const settings = "mykey/.style={draw=customcolor},".repeat(1_100);
+    const source = "\\tikzset{" + settings + "} Nearby prose.";
+    const masked = maskLatexSource(source);
+
+    expect(masked.includes("customcolor")).toBe(false);
+    expect(masked.endsWith(" Nearby prose.")).toBe(true);
+  });
+
+  it("recognizes picture fragments without interpreting a normal path command as drawing syntax", () => {
+    const source = String.raw`\draw[stylekey] (pointname) -- node {Visible fragment label} (0,0);
+\path{literal-path}; Outside prose still visible.`;
+    const masked = maskLatexSource(source);
+    for (const hidden of ["stylekey", "pointname", "literal-path"]) expect(masked).not.toContain(hidden);
+    expect(masked).toContain("Visible fragment label");
+    expect(masked).toContain("Outside prose still visible.");
+  });
+
   it("masks common inline code, macro definitions, and non-prose environment variants", () => {
     const source = String.raw`\texttt{isValid} \Verb|mispeledVerb| \lstinline|mispeledLstinline| \mintinline{python}|mispeledMintinline| \mintinline{python}{mispeledMintBrace}
 \newcommand{\sys}[1][default]{\texttt{mispeledMacro #1}}
@@ -263,18 +451,91 @@ Final prose.`;
     expect(performance.now() - started).toBeLessThan(1_000);
   });
 
-  it("maps native TeX diagnostics without a client-side syntax masker", async () => {
+  it("does not swallow prose between math half-open intervals or let unclosed TikZ options cross \\end", () => {
+    const source = [
+      String.raw`Let $x \in \left[0, 1\right)$ and $z \in [0, 1)$. Visible misspeled prose one. Later $y \in \left(0, 1\right]$.`,
+      String.raw`\begin{equation}`,
+      String.raw`  a \in \left[0, 1\right)`,
+      String.raw`\end{equation}`,
+      String.raw`Visible misspeled prose two.`,
+      String.raw`\begin{equation}`,
+      String.raw`  b \in \left(0, 1\right]`,
+      String.raw`\end{equation}`,
+      String.raw`\begin{tikzpicture}`,
+      String.raw`\draw[unclosed`,
+      String.raw`\end{tikzpicture}`,
+      String.raw`Visible misspeled prose three] after picture.`,
+      String.raw`\begin{tikzpicture}[unclosed`,
+      String.raw`\node {Inside label};`,
+      String.raw`\end{tikzpicture}`,
+      String.raw`Visible misspeled prose four] after second picture.`,
+      String.raw`\tikzstyle{box}=[draw=red`,
+      "",
+      String.raw`Visible misspeled prose five] after blank line.`
+    ].join("\n");
+    const masked = maskLatexSource(source);
+
+    for (const prose of [
+      "Visible misspeled prose one.",
+      "Visible misspeled prose two.",
+      "Visible misspeled prose three] after picture.",
+      "Visible misspeled prose four] after second picture.",
+      "Visible misspeled prose five] after blank line."
+    ]) expect(masked).toContain(prose);
+  });
+
+  it.each([
+    [String.raw`$\left[ a, b \right)$ prose`, ""],
+    [String.raw`\cite[`, ""],
+    [String.raw`\texttt{`, ""],
+    [String.raw`\begin{`, ""],
+    [String.raw`\newcommand{`, ""],
+    [String.raw`\end{`, "\\begin{verbatim}\n"]
+  ])("stays linear on repeated unclosed %s without backtracking", (pattern, prefix) => {
+    const source = `${prefix}${`${pattern}\n`.repeat(4_000)}Tail misspeled prose.`;
+    const started = performance.now();
+    const masked = maskLatexSource(source);
+
+    expect(masked).toHaveLength(source.length);
+    expect(masked).toContain("Tail misspeled prose.");
+    expect(performance.now() - started).toBeLessThan(750);
+  });
+
+  it("never splits UTF-16 surrogate pairs in ignored LaTeX ranges", () => {
+    const source = "\\😀 \\𠀀 \\verb😀code😀 hello";
+    const ranges = ignoredLatexRanges(source);
+    const isLowSurrogate = (index: number) => {
+      const code = source.charCodeAt(index);
+      return code >= 0xdc00 && code <= 0xdfff;
+    };
+    for (const { from, to } of ranges) {
+      expect(from).toBeGreaterThanOrEqual(0);
+      expect(to).toBeLessThanOrEqual(source.length);
+      expect(isLowSurrogate(from)).toBe(false);
+      if (to < source.length) expect(isLowSurrogate(to)).toBe(false);
+    }
+    const masked = maskLatexSource(source);
+    expect([...masked]).toHaveLength([...source].length);
+    expect(masked).not.toContain("code");
+    expect(masked).toContain("hello");
+  });
+
+  it("maps native TeX diagnostics in prose and drawing labels", async () => {
     const source = String.raw`\section{A misspeled heading}
 Visible misspeled prose.
 % ignored misspeled comment
 \cite{missingCitation} \label{sec:reference}
 \begin{axis}[colorbar,draw=rqblue!80!black]
-\node {ignored misspeled label};
+\node (hidden 😀) {visible misspeled label};
 \end{axis}`;
-    const visible = "misspeled prose";
-    const issues = await mapLatexLints(source, [], [rawLint(source, visible)]);
+    const prose = "misspeled prose";
+    const label = "misspeled label";
+    const issues = await mapLatexLints(source, [], [rawLint(source, prose), rawLint(source, label)]);
 
-    expect(issues).toEqual([expect.objectContaining({ word: visible, kind: "spelling" })]);
+    expect(issues).toEqual([
+      expect.objectContaining({ word: prose, kind: "spelling" }),
+      expect.objectContaining({ word: label, from: source.indexOf(label), kind: "spelling" })
+    ]);
   });
 
   it("drops diagnostics produced by masked LaTeX placeholders", async () => {

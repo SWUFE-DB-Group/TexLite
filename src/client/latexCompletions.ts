@@ -8,6 +8,7 @@ import { latexCompletionContext, latexEnvironmentCompletionPlan } from "./latexC
 import { isLatexEscaped } from "../shared/latexScanner";
 import { extractLatexSymbols } from "../shared/latexSymbols";
 import { classifyLatexReferenceCommand } from "../shared/latexReferenceCommands";
+import { drawingLibraries, isDrawingLibraryCommand } from "../shared/latexDrawingLibraries";
 
 const fallbackCommandLabels = [
   "\\noindent", "\\indent", "\\par", "\\leavevmode", "\\newline", "\\linebreak", "\\nolinebreak", "\\pagebreak", "\\nopagebreak", "\\newpage", "\\clearpage", "\\cleardoublepage",
@@ -18,11 +19,13 @@ const fallbackCommandLabels = [
   "\\lim", "\\limsup", "\\liminf", "\\sin", "\\cos", "\\tan", "\\cot", "\\log", "\\ln", "\\exp", "\\max", "\\min", "\\sup", "\\inf", "\\det", "\\dim", "\\gcd", "\\ker", "\\Pr",
   "\\ldots", "\\cdots", "\\vdots", "\\ddots", "\\dotsb", "\\dotsc", "\\dotsm", "\\dotso", "\\alpha", "\\beta", "\\gamma", "\\delta", "\\epsilon", "\\varepsilon", "\\theta", "\\vartheta", "\\lambda", "\\mu", "\\pi", "\\varpi", "\\rho", "\\sigma", "\\tau", "\\phi", "\\varphi", "\\omega", "\\Gamma", "\\Delta", "\\Theta", "\\Lambda", "\\Xi", "\\Pi", "\\Sigma", "\\Upsilon", "\\Phi", "\\Psi", "\\Omega",
   "\\pm", "\\mp", "\\times", "\\div", "\\cdot", "\\leq", "\\geq", "\\neq", "\\approx", "\\equiv", "\\sim", "\\simeq", "\\propto", "\\in", "\\notin", "\\subset", "\\subseteq", "\\supset", "\\supseteq", "\\cup", "\\cap", "\\emptyset", "\\varnothing", "\\forall", "\\exists", "\\nexists", "\\infty", "\\partial", "\\nabla", "\\angle", "\\parallel", "\\perp", "\\mid",
-  "\\LaTeX", "\\TeX", "\\today", "\\protect", "\\nocite", "\\footnotemark", "\\hrule", "\\verb", "\\verb*"
+  "\\LaTeX", "\\TeX", "\\today", "\\protect", "\\nocite", "\\footnotemark", "\\hrule", "\\verb", "\\verb*",
+  "\\tikz", "\\tikzset", "\\pgfplotsset", "\\draw", "\\node", "\\coordinate", "\\filldraw", "\\addplot"
 ];
 
-function completionOptions() { return [
+const staticCompletionOptions: Completion[] = [
   ...fallbackCommandLabels.map((label) => ({ label, type: "keyword" as const })),
+  ...Object.keys(drawingLibraries).map(command => snippetCompletion("\\" + command + "{${}}", { label: "\\" + command })),
   snippetCompletion("\\section{${title}}", { label: "\\section" }),
   snippetCompletion("\\subsection{${title}}", { label: "\\subsection" }),
   snippetCompletion("\\textbf{${text}}", { label: "\\textbf" }),
@@ -35,7 +38,7 @@ function completionOptions() { return [
   snippetCompletion("\\begin{enumerate}\n\t\\item ${item}\n\\end{enumerate}", { label: "\\begin{enumerate}" }),
   snippetCompletion("\\begin{equation}\n\t${equation}\n\\end{equation}", { label: "\\begin{equation}" }),
   snippetCompletion("\\begin{figure}[htbp]\n\t\\centering\n\t${content}\n\t\\caption{${caption}}\n\t\\label{fig:${label}}\n\\end{figure}", { label: "\\begin{figure}" })
-]; }
+];
 
 function localCompletionIndex(content: string): LatexCompletionIndex {
   const index = extractLatexSymbols(content);
@@ -239,6 +242,13 @@ export function latexCompletions(context: CompletionContext, t: TFunction, index
     };
   }
   const replacing = (options: Completion[], tail: RegExp) => options.map((option) => replacingTail(option, tail));
+  if (argument?.kind === "drawingLibrary" && isDrawingLibraryCommand(argument.command)) {
+    return {
+      from: argument.from,
+      options: replacing(drawingLibraries[argument.command].map(label => ({ label, type: "text" })), LIST_ITEM_TAIL),
+      validFor: /^[A-Za-z0-9_.-]*$/
+    };
+  }
   if (argument?.kind === "label" || argument?.kind === "hypertarget") {
     const spec = classifyLatexReferenceCommand(argument.command);
     const tail = spec?.keyList ? LIST_ITEM_TAIL : spec?.argumentKind === "optional" ? /^[^\]{}%\s]*/ : /^[^{}%\s]*/;
@@ -261,7 +271,7 @@ export function latexCompletions(context: CompletionContext, t: TFunction, index
     if (isLatexEscaped(context.state.sliceDoc(from, command.from + 1), command.from - from)) return null;
   }
   if (command || context.explicit) {
-    const options = withoutCompletionDetails(mergeCompletionItems(t, local().commands, index?.commands ?? [], completionOptions()));
+    const options = withoutCompletionDetails(mergeCompletionItems(t, local().commands, index?.commands ?? [], staticCompletionOptions));
     const known = new Set(options.map((option) => option.label));
     return { from: command?.from ?? context.pos, options: options.map((option) => replacingCommand(rankedForRegion(option, cursor.region), known)), validFor: /^\\(?:[A-Za-z@0-9:_]*(?:\*)?|[,;!:])$/ };
   }

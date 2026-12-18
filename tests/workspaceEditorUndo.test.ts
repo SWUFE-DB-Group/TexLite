@@ -9,6 +9,8 @@ import { defaultEditorPreferences } from "../src/client/editorPreferences";
 import { WorkspaceEditorPanel, type WorkspaceEditorPanelProps } from "../src/client/workspace/WorkspaceEditorPanel";
 import { FileFormatConfirmation, useFileFormatConfirmation } from "../src/client/workspace/FileFormatConfirmation";
 import { createSourceCursorMemory } from "../src/client/workspace/sourceCursorMemory";
+import { MAX_BROWSER_SPELLCHECK_IGNORE_LENGTH } from "../src/client/browserSpellCheck";
+import * as latexSpellMask from "../src/shared/latexSpellMask";
 import i18n from "../src/client/i18n";
 
 vi.mock("react-resizable-panels", async (original) => ({
@@ -189,6 +191,55 @@ describe("workspace writing diagnostics", () => {
       expect(spellcheckAt("DOMAINWORD")).toBe("false");
       expect(spellcheckAt("again")).toBe("true");
     } finally { vi.useRealTimers(); }
+  });
+
+  it("disables browser spellcheck for TikZ syntax, not node prose", async () => {
+    const source = String.raw`\usetikzlibrary{arrows.meta}
+\begin{tikzpicture}
+\draw[stylekey] (firstpoint) -- node[above] {Recieve a message} (endpoint);
+\end{tikzpicture}`;
+    text.delete(0, text.length);
+    text.insert(0, source);
+    await render(false, { nativeSpellCheck: true, content: source });
+    await act(async () => vi.dynamicImportSettled());
+    for (const ignored of ["arrows.meta", "stylekey", "firstpoint", "above", "endpoint"]) {
+      expect(spellcheckAt(ignored)).toBe("false");
+    }
+    expect(spellcheckAt("Recieve")).toBe("true");
+    expect(view().state.doc.toString()).toBe(source);
+  });
+
+  it("keeps surrogate pairs intact in browser spellcheck marks and avoids duplicate mount scans", async () => {
+    const source = "\\😀 \\textbf{Recieve} hello";
+    text.delete(0, text.length);
+    text.insert(0, source);
+    const scanSpy = vi.spyOn(latexSpellMask, "ignoredLatexRanges");
+    try {
+      await render(false, { nativeSpellCheck: true, content: source });
+      await act(async () => vi.dynamicImportSettled());
+      expect(scanSpy).toHaveBeenCalledTimes(1);
+      const ignoredSpans = [...view().contentDOM.querySelectorAll('[spellcheck="false"]')].map((el) => el.textContent);
+      expect(ignoredSpans).toContain("\\😀");
+      expect(spellcheckAt("Recieve")).toBe("true");
+      expect(spellcheckAt("hello")).toBe("true");
+    } finally {
+      scanSpy.mockRestore();
+    }
+  });
+
+  it("skips browser spellcheck exclusion scans above the document size limit", async () => {
+    const oversized = "\\textbf{ok} " + "a".repeat(MAX_BROWSER_SPELLCHECK_IGNORE_LENGTH + 16);
+    text.delete(0, text.length);
+    text.insert(0, oversized);
+    const scanSpy = vi.spyOn(latexSpellMask, "ignoredLatexRanges");
+    try {
+      await render(false, { nativeSpellCheck: true, content: oversized });
+      await act(async () => vi.dynamicImportSettled());
+      expect(scanSpy).not.toHaveBeenCalled();
+      expect(view().contentDOM.querySelector('[spellcheck="false"]')).toBeNull();
+    } finally {
+      scanSpy.mockRestore();
+    }
   });
 
   it("preserves existing marks and right-click suggestions when changing the editor language", async () => {

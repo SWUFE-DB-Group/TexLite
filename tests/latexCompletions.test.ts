@@ -26,6 +26,41 @@ function complete(source: string, explicit = true, completionIndex: LatexComplet
 
 describe("editor LaTeX completion source", () => {
   it.each([
+    [String.raw`\usetikzlib`, String.raw`\usetikzlibrary`, "arrows.meta", "groupplots"],
+    [String.raw`\usepgfplotslib`, String.raw`\usepgfplotslibrary`, "groupplots", "arrows.meta"]
+  ])("completes %s and offers its own libraries", (prefix, command, expected, unrelated) => {
+    let state = EditorState.create({ doc: prefix, extensions: [latexLanguage] });
+    const commandResult = latexCompletions(new CompletionContext(state, prefix.length, false), t, index)!;
+    const option = commandResult.options.find(item => item.label === command)!;
+    const view = { get state() { return state; }, dispatch(spec: TransactionSpec) { state = state.update(spec).state; } } as unknown as EditorView;
+    (option.apply as Exclude<Completion["apply"], string | undefined>)(view, option, commandResult.from, prefix.length);
+    const source = command + "{";
+    expect(state.doc.toString()).toBe(source + "}");
+    expect(state.selection.main.head).toBe(source.length);
+    const result = latexCompletions(new CompletionContext(state, state.selection.main.head, false), t, index);
+    expect(result?.from).toBe(source.length);
+    expect(result?.options.map(item => item.label)).toContain(expected);
+    expect(result?.options.map(item => item.label)).not.toContain(unrelated);
+    expect(result?.validFor.test(expected)).toBe(true);
+    expect(result?.validFor.test(expected + ",")).toBe(false);
+  });
+
+  it("only replaces the active drawing library, including a dotted suffix after the cursor", () => {
+    const source = "\\usetikzlibrary{calc,% keep this comment, too\n  arrows.old, positioning}";
+    const to = source.indexOf(".old");
+    let state = EditorState.create({ doc: source, selection: { anchor: to }, extensions: [latexLanguage] });
+    const result = latexCompletions(new CompletionContext(state, to, false), t, index)!;
+    const option = result.options.find(item => item.label === "arrows.meta")!;
+    const view = { get state() { return state; }, dispatch(spec: TransactionSpec) { state = state.update(spec).state; } } as unknown as EditorView;
+    (option.apply as Exclude<Completion["apply"], string | undefined>)(view, option, result.from, to);
+    expect(state.doc.toString()).toBe(source.replace("arrows.old", "arrows.meta"));
+  });
+
+  it.each([String.raw`% \usetikzlibrary{arr`, String.raw`\verb|\usetikzlibrary{arr`])("does not complete drawing libraries inside %s", source => {
+    expect(complete(source)).toBeNull();
+  });
+
+  it.each([
     [String.raw`\usepackage{amsmath, ams`, "amssymb", String.raw`\usepackage{amsmath, amssymb`],
     [String.raw`\RequirePackage[opt]{amsmath, ams`, "amssymb", String.raw`\RequirePackage[opt]{amsmath, amssymb`],
     [String.raw`\cref{fig:first, fig:`, "fig:second", String.raw`\cref{fig:first, fig:second`],

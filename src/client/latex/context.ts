@@ -6,8 +6,9 @@ import { classifyLatexReferenceCommand, isLatexReferenceKind, type LatexReferenc
 import { maskLatexComments } from "../../shared/latexLiterals";
 import { findLatexReferenceCompletion } from "../../shared/latexReferences";
 import { isLatexEscaped, readLatexBalancedArgument, skipLatexTrivia } from "../../shared/latexScanner";
+import { isDrawingLibraryCommand } from "../../shared/latexDrawingLibraries";
 
-export type LatexArgumentKind = LatexReferenceKind | "environment" | "file" | "package" | "class" | "bibliographyStyle";
+export type LatexArgumentKind = LatexReferenceKind | "environment" | "file" | "package" | "class" | "bibliographyStyle" | "drawingLibrary";
 export interface LatexCursorArgument {
   kind: LatexArgumentKind;
   command: string;
@@ -108,6 +109,7 @@ function commandKind(command: string): LatexArgumentKind | null {
   if (command === "bibliographystyle") return "bibliographyStyle";
   if (command === "usepackage" || command === "RequirePackage") return "package";
   if (command === "documentclass") return "class";
+  if (isDrawingLibraryCommand(command)) return "drawingLibrary";
   return classifyLatexReferenceCommand(command)?.kind ?? null;
 }
 
@@ -197,7 +199,7 @@ function argumentAt(state: EditorState, position: number, tree: Tree): LatexCurs
       const first = secondArgumentCommands.has(command.command) ? completedFirstArgument(source, tokenEnd) : null;
       const start = secondArgumentCommands.has(command.command) && !first
         ? null : unfinishedMandatoryArgument(source, first?.to ?? tokenEnd, !first && command.kind !== "environment");
-      result = start === null ? null : command.kind === "package" || command.command === "bibliography" ? listItem(source, start)
+      result = start === null ? null : command.kind === "package" || command.kind === "drawingLibrary" || command.command === "bibliography" ? listItem(source, start)
         : { from: start, query: source.slice(start), ...(first ? { firstArgument: first.content } : {}) };
     }
     if (result) return { ...result, from: result.from + command.from, kind: command.kind, command: command.command, commandFrom: command.from };

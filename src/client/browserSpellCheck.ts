@@ -6,8 +6,11 @@ import { projectDictionaryKey } from "../shared/writingChecks";
 const ignore = Decoration.mark({ attributes: { spellcheck: "false" } });
 const refreshIgnores = StateEffect.define<null>();
 const checkDelayMs = 180;
+export const MAX_BROWSER_SPELLCHECK_IGNORE_LENGTH = 500_000;
 
 function ignoreDecorations(doc: Text, latex: boolean, dictionary: ReadonlySet<string>): DecorationSet {
+  // Keep browser spellcheck exclusions off the main thread for oversized files.
+  if (doc.length > MAX_BROWSER_SPELLCHECK_IGNORE_LENGTH) return Decoration.none;
   const source = doc.toString();
   // Use the original UTF-16 ranges, not Harper's space-masked scalar text.
   const ranges = latex ? ignoredLatexRanges(source).map(({ from, to }) => ignore.range(from, to)) : [];
@@ -34,8 +37,14 @@ export function browserSpellCheckIgnores(latex: boolean, words: readonly string[
 
     update(update: ViewUpdate) {
       if (update.docChanged) {
-        this.decorations = this.decorations.map(update.changes);
-        this.schedule(update.view);
+        if (update.state.doc.length > MAX_BROWSER_SPELLCHECK_IGNORE_LENGTH) {
+          clearTimeout(this.timer);
+          this.timer = undefined;
+          this.decorations = Decoration.none;
+        } else {
+          this.decorations = this.decorations.map(update.changes);
+          this.schedule(update.view);
+        }
       }
       if (update.transactions.some(transaction => transaction.effects.some(effect => effect.is(refreshIgnores)))) {
         this.decorations = ignoreDecorations(update.state.doc, latex, dictionary);

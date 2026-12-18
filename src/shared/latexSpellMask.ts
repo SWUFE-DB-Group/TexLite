@@ -1,9 +1,11 @@
 import { literalEnvironmentNames } from "./latexLiterals.js";
-
-interface Span {
-  from: number;
-  to: number;
-}
+import {
+  addRange, codeUnitLength, isWhitespace, macroDefinitionArgumentCounts, readCommand, skipTrivia, skipWhitespace, type Span
+} from "./latexSpellLexing.js";
+import {
+  bracedTikzLabels, createTikzGroupReader, isDrawingSettingsCommand, maxTikzLookahead, readTikzPath,
+  standaloneDrawingCommands, tikzNodeEnvironments, tikzPathCommands, type TikzGroupReader
+} from "./tikzSpellScanner.js";
 
 // This intentionally recognizes only the parts of LaTeX that are clearly not
 // prose. It is a single-pass lexer, not a parser: malformed delimiters remain
@@ -11,92 +13,52 @@ interface Span {
 const literalEnvironments = new Set(literalEnvironmentNames.map((name) => name.toLowerCase()));
 const nonProseEnvironments = new Set([
   ...literalEnvironments,
+  ...tikzNodeEnvironments,
   // Display and helper math environments commonly used by amsmath/mathtools.
   "math", "displaymath", "equation", "equation*", "align", "align*", "alignat", "alignat*", "aligned", "alignedat", "gather", "gather*", "gathered", "multline", "multline*", "multlined", "flalign", "flalign*", "split", "cases", "dcases", "rcases", "drcases",
   "array", "matrix", "pmatrix", "bmatrix", "vmatrix", "smallmatrix", "psmallmatrix", "bsmallmatrix", "vsmallmatrix",
   // Diagram, table, and literal/code environments. Keep prose containers such
   // as figure, table, theorem, and caption outside this list.
-  "tikzpicture", "tikzcd", "axis", "scope", "pgfonlayer", "pgfpicture",
+  "tikzcd", "pgfonlayer", "pgfpicture",
   "tabular", "tabularx", "tabulary", "longtable",
   "verbatim", "verbatim*", "bverbatim", "bverbatim*", "lverbatim", "lverbatim*", "saveverbatim", "saveverbatim*", "verbatimout",
   "lstlisting", "minted", "minted*", "filecontents", "filecontents*", "luacode", "luacodestar", "comment", "algorithmic"
 ]);
 const opaqueArgumentCommands = new Set([
-  "documentclass", "usepackage", "requirepackage", "includegraphics", "tikzset", "pgfplotsset", "hypersetup", "lstset",
+  "documentclass", "usepackage", "requirepackage", "includegraphics", "hypersetup", "lstset",
   "label", "hypertarget", "ref", "pageref", "autoref", "nameref", "hyperref", "index", "gls", "glspl",
   "bibliography", "addbibresource", "input", "include", "url", "path", "setlength", "setcounter", "color", "textcolor", "colorbox", "pagecolor",
   // These arguments are code, identifiers, or paths rather than prose.
   "texttt", "detokenize", "lstinputlisting"
 ]);
-
-/** Number of brace arguments after a macro/environment target. */
-const macroDefinitionArgumentCounts = new Map<string, number>([
-  ["newcommand", 1], ["renewcommand", 1], ["providecommand", 1], ["declarerobustcommand", 1],
-  ["newenvironment", 2], ["renewenvironment", 2],
-  ["newdocumentcommand", 2], ["renewdocumentcommand", 2], ["providedocumentcommand", 2], ["declaredocumentcommand", 2],
-  ["declaremathoperator", 1], ["declarepaireddelimiter", 2]
+// Math delimiter commands take a single delimiter token (such as `[` in
+// `\left[0, 1\right)`), never a bracketed LaTeX optional argument.
+const mathDelimiterCommands = new Set([
+  "left", "right", "middle", "big", "bigl", "bigr", "bigm", "bigg", "biggl", "biggr", "biggm"
 ]);
+const maxEnvironmentNameLength = 256;
+const optionReadConstraints = { stopAtParagraph: true, stopAtEnvEnd: true } as const;
 
-function addRange(ranges: Span[], from: number, to: number): void {
-  if (to > from) ranges.push({ from, to });
-}
-
-function isWhitespace(character: string | undefined): boolean {
-  return character === " " || character === "\t" || character === "\r" || character === "\n";
-}
-
-function isCommandNameCharacter(character: string | undefined): boolean {
-  if (!character) return false;
-  const code = character.charCodeAt(0);
-  return (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || (code >= 48 && code <= 57)
-    || character === "@" || character === ":" || character === "_";
-}
-
-function balancedArgument(source: string, start: number, open: string, close: string, literal = false): Span | null {
-  if (source[start] !== open) return null;
+function balancedEnvironmentName(source: string, start: number): Span | null {
+  if (source[start] !== "{") return null;
+  const limit = Math.min(source.length, start + maxEnvironmentNameLength);
   let depth = 1;
-  for (let index = start + 1; index < source.length; index += 1) {
+  for (let index = start + 1; index < limit;) {
     if (source[index] === "\\") {
-      index += 1;
+      index += 1 + (index + 1 < limit ? codeUnitLength(source, index + 1) : 0);
       continue;
     }
-    if (!literal && source[index] === "%") {
+    if (source[index] === "%") {
       const lineEnd = source.indexOf("\n", index);
-      if (lineEnd < 0) return null;
-      index = lineEnd;
+      if (lineEnd < 0 || lineEnd >= limit) return null;
+      index = lineEnd + 1;
       continue;
     }
-    if (source[index] === open) depth += 1;
-    else if (source[index] === close && --depth === 0) return { from: start, to: index + 1 };
+    if (source[index] === "{") depth += 1;
+    else if (source[index] === "}" && --depth === 0) return { from: start, to: index + 1 };
+    index += codeUnitLength(source, index);
   }
   return null;
-}
-
-function skipWhitespace(source: string, start: number): number {
-  let index = start;
-  while (index < source.length && isWhitespace(source[index])) index += 1;
-  return index;
-}
-
-/** Skip whitespace and TeX comments between arguments while masking comments. */
-function skipTrivia(source: string, start: number, ranges: Span[]): number {
-  let index = skipWhitespace(source, start);
-  while (source[index] === "%") {
-    const lineEnd = source.indexOf("\n", index);
-    const end = lineEnd < 0 ? source.length : lineEnd;
-    addRange(ranges, index, end);
-    index = skipWhitespace(source, lineEnd < 0 ? source.length : lineEnd + 1);
-  }
-  return index;
-}
-
-function readCommand(source: string, start: number): { name: string; end: number } {
-  let end = start + 1;
-  if (isCommandNameCharacter(source[end])) while (isCommandNameCharacter(source[end])) end += 1;
-  else if (end < source.length) end += 1;
-  const name = source.slice(start + 1, end);
-  if (source[end] === "*") end += 1;
-  return { name, end };
 }
 
 function isCitationCommand(name: string): boolean {
@@ -111,10 +73,10 @@ function opaqueArgumentCount(name: string): number {
   return opaqueArgumentCommands.has(normalized) || isCitationCommand(normalized) || normalized === "href" ? 1 : 0;
 }
 
-function maskBraceArguments(source: string, start: number, count: number, ranges: Span[]): number {
+function maskBraceArguments(source: string, readGroup: TikzGroupReader, start: number, count: number, ranges: Span[]): number {
   let cursor = start;
   for (let index = 0; index < count; index += 1) {
-    const argument = balancedArgument(source, cursor, "{", "}");
+    const argument = readGroup(cursor, "{");
     if (!argument) break;
     addRange(ranges, argument.from, argument.to);
     cursor = skipTrivia(source, argument.to, ranges);
@@ -122,8 +84,8 @@ function maskBraceArguments(source: string, start: number, count: number, ranges
   return cursor;
 }
 
-function maskMacroTarget(source: string, start: number, ranges: Span[]): number {
-  const bracedTarget = balancedArgument(source, start, "{", "}");
+function maskMacroTarget(source: string, readGroup: TikzGroupReader, start: number, ranges: Span[]): number {
+  const bracedTarget = readGroup(start, "{");
   if (bracedTarget) {
     addRange(ranges, bracedTarget.from, bracedTarget.to);
     return skipTrivia(source, bracedTarget.to, ranges);
@@ -136,38 +98,40 @@ function maskMacroTarget(source: string, start: number, ranges: Span[]): number 
   return start;
 }
 
-function maskMacroDefinition(source: string, start: number, definitionArgumentCount: number, ranges: Span[]): number {
-  let cursor = maskMacroTarget(source, start, ranges);
+function maskMacroDefinition(source: string, readGroup: TikzGroupReader, start: number, definitionArgumentCount: number, ranges: Span[]): number {
+  let cursor = maskMacroTarget(source, readGroup, start, ranges);
   if (cursor === start) return cursor;
   // newcommand-style macros may have both an argument-count option and a
   // default-argument option. Mask every immediately following option before
   // their definition bodies, while keeping malformed input narrow.
   for (;;) {
-    const option = balancedArgument(source, cursor, "[", "]");
+    const option = readGroup(cursor, "[", cursor + maxTikzLookahead, optionReadConstraints);
     if (!option) break;
     addRange(ranges, option.from, option.to);
     cursor = skipTrivia(source, option.to, ranges);
   }
-  return maskBraceArguments(source, cursor, definitionArgumentCount, ranges);
+  return maskBraceArguments(source, readGroup, cursor, definitionArgumentCount, ranges);
 }
 
 function maskDelimitedCode(source: string, start: number, ranges: Span[]): number {
-  const delimiter = source[start];
-  if (!delimiter || isWhitespace(delimiter)) return start;
+  if (start >= source.length || isWhitespace(source[start])) return start;
+  const width = codeUnitLength(source, start);
+  const delimiter = source.slice(start, start + width);
   // TeX's delimiter-based inline literal commands cannot span a line. If a
   // user is still typing the closing delimiter, hide only the incomplete
   // current line rather than accidentally suppressing all later prose until a
   // matching character happens to occur.
-  for (let cursor = start + 1; cursor < source.length; cursor += 1) {
-    const character = source[cursor];
-    if (character === delimiter) {
-      addRange(ranges, start, cursor + 1);
-      return skipTrivia(source, cursor + 1, ranges);
+  for (let cursor = start + width; cursor < source.length;) {
+    if (source.startsWith(delimiter, cursor)) {
+      addRange(ranges, start, cursor + width);
+      return skipTrivia(source, cursor + width, ranges);
     }
+    const character = source[cursor];
     if (character === "\r" || character === "\n") {
       addRange(ranges, start, cursor);
       return cursor;
     }
+    cursor += codeUnitLength(source, cursor);
   }
   addRange(ranges, start, source.length);
   return source.length;
@@ -179,10 +143,10 @@ function maskDelimitedOrBracedCode(source: string, start: number, ranges: Span[]
   // escaped characters, but never let an unfinished argument conceal a later
   // source line from the writing checker.
   let depth = 1;
-  for (let cursor = start + 1; cursor < source.length; cursor += 1) {
+  for (let cursor = start + 1; cursor < source.length;) {
     const character = source[cursor];
-    if (character === "\\" && source[cursor + 1] !== "\r" && source[cursor + 1] !== "\n") {
-      cursor += 1;
+    if (character === "\\" && cursor + 1 < source.length && source[cursor + 1] !== "\r" && source[cursor + 1] !== "\n") {
+      cursor += 1 + codeUnitLength(source, cursor + 1);
       continue;
     }
     if (character === "\r" || character === "\n") {
@@ -194,6 +158,7 @@ function maskDelimitedOrBracedCode(source: string, start: number, ranges: Span[]
       addRange(ranges, start, cursor + 1);
       return cursor + 1;
     }
+    cursor += codeUnitLength(source, cursor);
   }
   addRange(ranges, start, source.length);
   return source.length;
@@ -221,12 +186,42 @@ function mergeOrderedRanges(ranges: Span[]): Span[] {
   return merged;
 }
 
-/** Return ordered source spans that should not be sent to a prose checker. */
-export function ignoredLatexRanges(source: string): Span[] {
+function restoreTikzProse(source: string, masked: Span[], labels: Span[]): Span[] {
+  if (!labels.length) return masked;
+  const visible: Span[] = [];
+  for (const label of labels) {
+    let from = label.from;
+    // Reapply the ordinary mask inside the label: math, comments, nested
+    // commands, and inline code still aren't prose.
+    for (const range of scanIgnoredLatexRanges(source.slice(label.from, label.to), false)) {
+      addRange(visible, from, label.from + range.from);
+      from = label.from + range.to;
+    }
+    addRange(visible, from, label.to);
+  }
+  const remaining: Span[] = [];
+  let index = 0;
+  for (const range of masked) {
+    let from = range.from;
+    while (index < visible.length && visible[index].from < range.to) {
+      const prose = visible[index];
+      addRange(remaining, from, prose.from);
+      from = Math.max(from, prose.to);
+      if (prose.to > range.to) break;
+      index += 1;
+    }
+    addRange(remaining, from, range.to);
+  }
+  return remaining;
+}
+
+function scanIgnoredLatexRanges(source: string, keepTikzProse: boolean): Span[] {
   const ranges: Span[] = [];
+  const tikzLabels: Span[] = [];
+  const readTikzGroup = createTikzGroupReader(source);
   // Each non-prose environment installs its span at \begin and extends it at
   // \end. This preserves source order, so final merging stays linear.
-  const nonProseStack: Array<{ name: string; range: Span }> = [];
+  const nonProseStack: Array<{ name: string; range: Span; inDrawing: boolean }> = [];
   // The same technique keeps unmatched $ / \[ delimiters cheap and local.
   let pendingMath: { close: string; range: Span } | null = null;
 
@@ -240,7 +235,7 @@ export function ignoredLatexRanges(source: string): Span[] {
         const command = readCommand(source, index);
         if (command.name === "end") {
           const cursor = skipTrivia(source, command.end, ranges);
-          const environment = balancedArgument(source, cursor, "{", "}");
+          const environment = balancedEnvironmentName(source, cursor);
           const environmentName = environment
             ? source.slice(environment.from + 1, environment.to - 1).trim().toLocaleLowerCase("en-US")
             : "";
@@ -318,13 +313,17 @@ export function ignoredLatexRanges(source: string): Span[] {
 
     const command = readCommand(source, commandStart);
     const commandName = command.name.toLocaleLowerCase("en-US");
+    const isInlineTikz = commandName === "tikz";
+    const isStandaloneDrawing = !activeNonProse && !pendingMath && standaloneDrawingCommands.has(command.name);
+    const unbracedDrawing = isInlineTikz || isStandaloneDrawing;
     // Reserve the command span before scanning trivia, which may append spans.
     const commandRange = { from: commandStart, to: command.end };
     ranges.push(commandRange);
     let cursor = commandName === "verb" || commandName === "lstinline"
-      ? command.end : skipTrivia(source, command.end, ranges);
+      ? command.end : skipTrivia(source, command.end, ranges, unbracedDrawing);
     if (commandName === "verb") {
-      const options = command.name === "Verb" ? balancedArgument(source, cursor, "[", "]") : null;
+      const options = command.name === "Verb"
+        ? readTikzGroup(cursor, "[", cursor + maxTikzLookahead, optionReadConstraints) : null;
       if (options) {
         addRange(ranges, options.from, options.to);
         cursor = skipWhitespace(source, options.to);
@@ -335,7 +334,7 @@ export function ignoredLatexRanges(source: string): Span[] {
     }
 
     if (command.name === "begin" || command.name === "end") {
-      const environment = balancedArgument(source, cursor, "{", "}");
+      const environment = readTikzGroup(cursor, "{", cursor + maxEnvironmentNameLength, optionReadConstraints);
       if (!environment) {
         index = command.end;
         continue;
@@ -343,16 +342,18 @@ export function ignoredLatexRanges(source: string): Span[] {
       const environmentName = source.slice(environment.from + 1, environment.to - 1).trim().toLocaleLowerCase("en-US");
       addRange(ranges, environment.from, environment.to);
       cursor = skipTrivia(source, environment.to, ranges);
-      let options: Span | null = null;
       if (command.name === "begin") {
-        options = balancedArgument(source, cursor, "[", "]");
+        const options = readTikzGroup(cursor, "[", cursor + maxTikzLookahead, optionReadConstraints);
         if (options) {
           addRange(ranges, options.from, options.to);
           cursor = skipTrivia(source, options.to, ranges);
         }
         if (nonProseEnvironments.has(environmentName)) {
           commandRange.to = cursor;
-          nonProseStack.push({ name: environmentName, range: commandRange });
+          nonProseStack.push({
+            name: environmentName, range: commandRange,
+            inDrawing: tikzNodeEnvironments.has(environmentName) && (!activeNonProse || activeNonProse.inDrawing)
+          });
         }
       } else {
         const open = nonProseStack.at(-1);
@@ -365,15 +366,59 @@ export function ignoredLatexRanges(source: string): Span[] {
       continue;
     }
 
-    const options = balancedArgument(source, cursor, "[", "]");
+    const canKeepLabels = keepTikzProse && !pendingMath && (!activeNonProse || activeNonProse.inDrawing);
+    const path = activeNonProse?.inDrawing && tikzPathCommands.has(command.name)
+      ? readTikzPath(source, readTikzGroup, cursor, source.length, "picture", command.name === "node")
+      : isStandaloneDrawing
+        ? readTikzPath(source, readTikzGroup, commandStart, source.length, "inline")
+        : null;
+    if (path) {
+      addRange(ranges, cursor, path.to);
+      if (canKeepLabels) tikzLabels.push(...path.labels);
+      index = path.to;
+      continue;
+    }
+    const isDrawingSettings = isDrawingSettingsCommand(commandName);
+    const canReadOptions = !pendingMath && (!activeNonProse || activeNonProse.inDrawing) && !mathDelimiterCommands.has(commandName);
+    const options = canReadOptions
+      ? readTikzGroup(cursor, "[", cursor + maxTikzLookahead, optionReadConstraints)
+      : null;
     if (options) {
       addRange(ranges, options.from, options.to);
-      cursor = commandName === "lstinline" ? skipWhitespace(source, options.to) : skipTrivia(source, options.to, ranges);
+      cursor = commandName === "lstinline" ? skipWhitespace(source, options.to) : skipTrivia(source, options.to, ranges, unbracedDrawing);
     }
-    if (commandName === "lstinline") {
+    if (isInlineTikz) {
+      if (source[cursor] === "{") {
+        const drawing = readTikzGroup(cursor, "{", cursor + maxTikzLookahead);
+        if (drawing) {
+          addRange(ranges, cursor, drawing.to);
+          if (canKeepLabels) tikzLabels.push(...bracedTikzLabels(source, readTikzGroup, drawing));
+          cursor = drawing.to;
+        }
+      } else {
+        const path = readTikzPath(source, readTikzGroup, cursor, source.length, "inline");
+        if (path) {
+          addRange(ranges, cursor, path.to);
+          if (canKeepLabels) tikzLabels.push(...path.labels);
+          cursor = path.to;
+        }
+      }
+    } else if (isDrawingSettings) {
+      const settings = readTikzGroup(cursor, "{");
+      if (settings) {
+        addRange(ranges, settings.from, settings.to);
+        cursor = skipTrivia(source, settings.to, ranges);
+        if (commandName === "tikzstyle" && (source[cursor] === "=" || source.startsWith("+=", cursor))) {
+          const start = skipTrivia(source, cursor + (source[cursor] === "+" ? 2 : 1), ranges);
+          const style = readTikzGroup(start, "[", start + maxTikzLookahead, optionReadConstraints);
+          if (style) addRange(ranges, start, style.to);
+          cursor = style?.to ?? start;
+        }
+      }
+    } else if (commandName === "lstinline") {
       cursor = maskDelimitedOrBracedCode(source, cursor, ranges);
     } else if (commandName === "mintinline") {
-      const language = balancedArgument(source, cursor, "{", "}");
+      const language = readTikzGroup(cursor, "{", cursor + maxEnvironmentNameLength, optionReadConstraints);
       if (language) {
         addRange(ranges, language.from, language.to);
         cursor = maskDelimitedOrBracedCode(source, skipWhitespace(source, language.to), ranges);
@@ -381,16 +426,21 @@ export function ignoredLatexRanges(source: string): Span[] {
     } else {
       const macroDefinitionArgumentCount = macroDefinitionArgumentCounts.get(commandName);
       if (macroDefinitionArgumentCount !== undefined) {
-        cursor = maskMacroDefinition(source, cursor, macroDefinitionArgumentCount, ranges);
+        cursor = maskMacroDefinition(source, readTikzGroup, cursor, macroDefinitionArgumentCount, ranges);
       } else {
         const opaqueCount = opaqueArgumentCount(commandName);
-        if (opaqueCount > 0) cursor = maskBraceArguments(source, cursor, opaqueCount, ranges);
+        if (opaqueCount > 0) cursor = maskBraceArguments(source, readTikzGroup, cursor, opaqueCount, ranges);
       }
     }
     index = Math.max(command.end, cursor);
   }
 
-  return mergeOrderedRanges(ranges);
+  return restoreTikzProse(source, mergeOrderedRanges(ranges), tikzLabels);
+}
+
+/** Return ordered source spans that should not be sent to a prose checker. */
+export function ignoredLatexRanges(source: string): Span[] {
+  return scanIgnoredLatexRanges(source, true);
 }
 
 /** Replace syntax with spaces while retaining Unicode-scalar offsets and line breaks. */
