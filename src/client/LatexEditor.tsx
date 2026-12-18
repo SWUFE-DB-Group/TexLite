@@ -62,6 +62,8 @@ interface Props {
   dictionaryWords?: readonly string[];
   completionIndex: LatexCompletionIndex | null;
   spellCheckIssues: SpellCheckIssue[];
+  spellCheckRevision?: number;
+  liveDocumentRevisionRef?: { readonly current: number };
   spellCheckJump: SpellCheckJump | null;
   jumpTo: SourceJump | null;
   onSourceJumpHandled?: (nonce: number) => void;
@@ -193,7 +195,7 @@ function readSourceViewport(editor: EditorView): SourceViewport {
 
 export function LatexEditor({
   value, projectId, filePath, mainFile, readOnly, comments, focusComment, preferences, completionIndex, jumpTo, onSourceJumpHandled, searchRequest, onSearchRequestHandled,
-  nativeSpellCheck, dictionaryWords, spellCheckIssues, spellCheckJump, collaboration, onChange, onSelection, onAddComment, onSelectionHistory, onCommentClick, onSpellCheckReplace, onReferenceNavigate, onCursor,
+  nativeSpellCheck, dictionaryWords, spellCheckIssues, spellCheckRevision = 0, liveDocumentRevisionRef, spellCheckJump, collaboration, onChange, onSelection, onAddComment, onSelectionHistory, onCommentClick, onSpellCheckReplace, onReferenceNavigate, onCursor,
   agentChanges = null, activeAgentChangeId = null, agentChangeReveal = null, onAgentChangesStale, onOpenAgentChange, onVimActiveFileChange,
   cursorMemory, cursorSourceReady = true
 }: Props) {
@@ -213,6 +215,9 @@ export function LatexEditor({
   const onReferenceNavigateRef = useRef(onReferenceNavigate);
   const onCursorRef = useRef(onCursor);
   const spellCheckIssuesRef = useRef(spellCheckIssues);
+  const spellCheckRevisionRef = useRef(spellCheckRevision);
+  const liveDocumentRevisionRefProp = useRef(liveDocumentRevisionRef);
+  const handledSpellCheckJumpNonce = useRef<number | null>(null);
   const handledSearchRequest = useRef(0);
   const onSearchRequestHandledRef = useRef(onSearchRequestHandled);
   onSearchRequestHandledRef.current = onSearchRequestHandled;
@@ -222,6 +227,7 @@ export function LatexEditor({
   const nativeSpellIgnoresExtension = useMemo(() => nativeSpellCheck
     ? browserSpellCheckIgnores(isLatexEditorFile(filePath), dictionaryWords ?? []) : [], [nativeSpellCheck, filePath, dictionaryWords]);
   const appliedNativeSpellIgnores = useRef<{ view: EditorView; extension: Extension } | null>(null);
+  const appliedComments = useRef<{ view: EditorView; comments: Comment[]; filePath: string } | null>(null);
   const referenceNavigation = useRef(new Compartment());
   const mathHover = useRef(new Compartment());
   const citationHover = useRef(new Compartment());
@@ -249,6 +255,8 @@ export function LatexEditor({
   onReferenceNavigateRef.current = onReferenceNavigate;
   onCursorRef.current = onCursor;
   spellCheckIssuesRef.current = spellCheckIssues;
+  spellCheckRevisionRef.current = spellCheckRevision;
+  liveDocumentRevisionRefProp.current = liveDocumentRevisionRef;
   completionIndexRef.current = completionIndex;
 
   // Tooltips (hover previews, completion, diagnostics) render in a layer in
@@ -289,7 +297,11 @@ export function LatexEditor({
         ...(isBibtexFile ? [] : [bracketMatching(), ...(isLatexFile ? [Prec.high(EditorView.inputHandler.of(latexAutoPairInput)), latexSkippedBracePair] : [])]),
         closeBrackets(), indentOnInput(), sourceCommentDecorations({
           label: t("editor.openSourceComment"), onOpen: (id, toggle) => onCommentClickRef.current(id, toggle)
-        }), spellCheckIssueMarks.init((state) => buildSpellCheckIssueDecorations(spellCheckIssuesRef.current, state.doc.length)),
+        }), spellCheckIssueMarks.init((state) => {
+          const live = liveDocumentRevisionRefProp.current;
+          if (live && live.current !== spellCheckRevisionRef.current) return Decoration.none;
+          return buildSpellCheckIssueDecorations(spellCheckIssuesRef.current, state.doc.length);
+        }),
         activeSpellCheckIssueMarks, agentChangeMarks,
         referenceNavigation.current.of(isLatexFile ? referenceNavigationSettings.of(referenceNavigationOptions(t, preferences.citationHover)) : []),
         ...(isLatexFile ? [latexReferenceMarks, latexReferenceHover] : []),
@@ -396,6 +408,7 @@ export function LatexEditor({
     };
     if (positionWriter) editor.scrollDOM.addEventListener("scroll", onScroll, { passive: true });
     editor.dispatch({ effects: setSourceComments.of(sourceCommentMarksForFile(comments, filePath)) });
+    appliedComments.current = { view: editor, comments, filePath };
     return () => {
       vimStatusCleanup.current?.();
       vimStatusCleanup.current = null;
@@ -405,6 +418,7 @@ export function LatexEditor({
       editor.destroy();
       view.current = null;
       appliedNativeSpellIgnores.current = null;
+      appliedComments.current = null;
       restoredCursorView.current = null;
       pendingViewportRestore.current = null;
     };
@@ -496,8 +510,10 @@ export function LatexEditor({
   useEffect(() => {
     const editor = view.current;
     if (!editor) return;
+    if (liveDocumentRevisionRef && liveDocumentRevisionRef.current !== spellCheckRevision) return;
+    if (spellCheckIssues.length === 0 && editor.state.field(spellCheckIssueMarks).size === 0) return;
     editor.dispatch({ effects: setSpellCheckIssues.of(spellCheckIssues) });
-  }, [spellCheckIssues]);
+  }, [spellCheckIssues, spellCheckRevision, liveDocumentRevisionRef]);
 
   useEffect(() => {
     setSpellSuggestionMenu(null);
@@ -540,7 +556,12 @@ export function LatexEditor({
   }, [value, collaboration]);
 
   useEffect(() => {
-    view.current?.dispatch({ effects: setSourceComments.of(sourceCommentMarksForFile(comments, filePath)) });
+    const editor = view.current;
+    if (!editor) return;
+    if (appliedComments.current?.view === editor && appliedComments.current.comments === comments
+      && appliedComments.current.filePath === filePath) return;
+    appliedComments.current = { view: editor, comments, filePath };
+    editor.dispatch({ effects: setSourceComments.of(sourceCommentMarksForFile(comments, filePath)) });
   }, [comments, filePath]);
 
   // Agent ranges are only placed on the exact revision they were computed
@@ -656,10 +677,15 @@ export function LatexEditor({
     const editor = view.current;
     if (!editor) return;
     if (!spellCheckJump) {
-      editor.dispatch({ effects: setActiveSpellCheckIssue.of(null) });
+      if (editor.state.field(activeSpellCheckIssueMarks).size > 0) {
+        editor.dispatch({ effects: setActiveSpellCheckIssue.of(null) });
+      }
       return;
     }
     if (!cursorSourceReady) return;
+    if (handledSpellCheckJumpNonce.current === spellCheckJump.nonce) return;
+    if (liveDocumentRevisionRefProp.current && liveDocumentRevisionRefProp.current.current !== spellCheckRevisionRef.current) return;
+    handledSpellCheckJumpNonce.current = spellCheckJump.nonce;
     pendingViewportRestore.current = null;
     const from = Math.max(0, Math.min(spellCheckJump.from, editor.state.doc.length));
     const to = Math.max(from, Math.min(spellCheckJump.to, editor.state.doc.length));

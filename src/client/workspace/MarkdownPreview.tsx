@@ -35,8 +35,17 @@ export default function MarkdownPreview({ ref, projectId, path, source, reveal =
   const scroller = useRef<HTMLDivElement>(null);
   // Typing re-renders the preview at low priority so the editor stays responsive.
   const deferredSource = useDeferredValue(source);
+  const lastRevealedNonce = useRef<number | null>(null);
+  const highlightReset = useRef<{ timer: number; target: Element } | null>(null);
   const callbacks = useRef({ onOpenPath, onJumpToLine });
   callbacks.current = { onOpenPath, onJumpToLine };
+
+  useEffect(() => () => {
+    if (highlightReset.current) {
+      window.clearTimeout(highlightReset.current.timer);
+      highlightReset.current = null;
+    }
+  }, []);
 
   useImperativeHandle(ref, () => ({
     visibleLine() {
@@ -54,7 +63,16 @@ export default function MarkdownPreview({ ref, projectId, path, source, reveal =
 
   useEffect(() => {
     const container = scroller.current;
-    if (!reveal || !container) return;
+    if (!reveal) {
+      lastRevealedNonce.current = null;
+      return;
+    }
+    if (!container) return;
+    // Wait until the deferred render catches up to the latest source so an
+    // explicit source-to-preview jump after typing never resolves against stale DOM.
+    if (deferredSource !== source) return;
+    if (lastRevealedNonce.current === reveal.nonce) return;
+    lastRevealedNonce.current = reveal.nonce;
     let target: Element | null = null;
     for (const block of container.querySelectorAll("[data-source-line]")) {
       if (lineOf(block) > reveal.line) break;
@@ -62,13 +80,21 @@ export default function MarkdownPreview({ ref, projectId, path, source, reveal =
     }
     if (!target) return;
     container.scrollTop += target.getBoundingClientRect().top - container.getBoundingClientRect().top - 16;
+    if (highlightReset.current) {
+      window.clearTimeout(highlightReset.current.timer);
+      highlightReset.current.target.classList.remove("markdown-source-target");
+      highlightReset.current = null;
+    }
     target.classList.remove("markdown-source-target");
     // Restart the highlight when the same block is revealed again.
     void (target as HTMLElement).offsetWidth;
     target.classList.add("markdown-source-target");
-    const timer = window.setTimeout(() => target.classList.remove("markdown-source-target"), 1600);
-    return () => window.clearTimeout(timer);
-  }, [reveal?.nonce]);
+    const timer = window.setTimeout(() => {
+      target.classList.remove("markdown-source-target");
+      if (highlightReset.current?.timer === timer) highlightReset.current = null;
+    }, 1600);
+    highlightReset.current = { timer, target };
+  }, [reveal?.nonce, reveal?.line, deferredSource, source]);
 
   const components = useMemo<Components>(() => ({
     a: ({ node: _node, href = "", children, ...props }) => {

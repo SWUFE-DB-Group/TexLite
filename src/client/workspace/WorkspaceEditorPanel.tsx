@@ -1,4 +1,4 @@
-import { lazy, Suspense, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { lazy, Suspense, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { AlignLeft, LoaderCircle, Search } from "lucide-react";
 import { EditorTabs } from "./EditorTabs";
 import { TikzCompileButton } from "./TikzCompileButton";
@@ -64,6 +64,8 @@ export interface WorkspaceEditorPanelProps {
   nativeSpellCheck: boolean;
   dictionaryWords?: readonly string[];
   spellCheckIssues: SpellCheckIssue[];
+  spellCheckRevision?: number;
+  liveDocumentRevisionRef?: { readonly current: number };
   spellCheckJump: SpellCheckJump | null;
   sourceJump: SourceJump | null;
   onSourceJumpHandled: (nonce: number) => void;
@@ -94,7 +96,7 @@ export interface WorkspaceEditorPanelProps {
 
 export function WorkspaceEditorPanel({
   project, projectId, activeFile, mainFile, openTabs, content, loadedFile, readOnly, comments, focusComment,
-  editorPreferences, onVimActiveFileChange, completionIndex, nativeSpellCheck, dictionaryWords, spellCheckIssues, spellCheckJump, sourceJump, onSourceJumpHandled,
+  editorPreferences, onVimActiveFileChange, completionIndex, nativeSpellCheck, dictionaryWords, spellCheckIssues, spellCheckRevision = 0, liveDocumentRevisionRef, spellCheckJump, sourceJump, onSourceJumpHandled,
   collaborativeText, collaborationAwareness, undoManager, editorNotice, activateTab, closeTab,
   handleTabKeyDown, reorderTab, updateEditorContent, setSelection, onAddComment, onSelectionHistory, onCommentClick, onSpellCheckReplace, onReferenceNavigate, onCursor, terminal, mobileSync,
   alternativeEditor, figurePdf = null, formatControls = null, agentChanges = null, activeAgentChangeId = null, agentChangeReveal = null, onAgentChangesStale, onOpenAgentChange, cursorMemory
@@ -106,7 +108,7 @@ export function WorkspaceEditorPanel({
   // Comment offsets are meaningful only for the source document which
   // produced them. Keep a late response or cross-file review selection from
   // decorating the newly mounted editor tab.
-  const editorComments = commentsForEditorFile(comments, activeFile);
+  const editorComments = useMemo(() => commentsForEditorFile(comments, activeFile), [comments, activeFile]);
   const editorFocusComment = focusCommentForEditorFile(focusComment, activeFile, loadedFile);
   // A permission change can replace the undo binding. A temporary disconnect
   // changes only readOnly, so it keeps the same editor and history.
@@ -160,7 +162,7 @@ export function WorkspaceEditorPanel({
         {showContextBar && <div className="figure-pdf-bar">{!showTabs && editorContextActions}{figurePdf && <TikzCompileButton {...figurePdf} />}</div>}
         <div className="editor-content-fill">
         <Suspense fallback={<div className="preview-empty"><LoaderCircle className="spin" size={22} /><span>{t("common.loading")}</span></div>}>
-          <LatexEditor key={editorKey} value={content} projectId={projectId} filePath={activeFile} mainFile={mainFile} readOnly={readOnly} comments={editorComments} focusComment={editorFocusComment} preferences={editorPreferences} nativeSpellCheck={nativeSpellCheck} dictionaryWords={dictionaryWords} completionIndex={completionIndex} spellCheckIssues={spellCheckIssues} spellCheckJump={spellCheckJump} jumpTo={loadedFile === activeFile && sourceJump?.path === activeFile ? sourceJump : null} searchRequest={activeSearchRequest} onSearchRequestHandled={(nonce) => setPendingSearch((current) => current?.nonce === nonce ? null : current)} collaboration={collaboration} onChange={updateEditorContent} onSelection={setSelection} onAddComment={onAddComment} onSelectionHistory={onSelectionHistory} onCommentClick={onCommentClick} onSpellCheckReplace={onSpellCheckReplace} onReferenceNavigate={onReferenceNavigate} onCursor={onCursor}
+          <LatexEditor key={editorKey} value={content} projectId={projectId} filePath={activeFile} mainFile={mainFile} readOnly={readOnly} comments={editorComments} focusComment={editorFocusComment} preferences={editorPreferences} nativeSpellCheck={nativeSpellCheck} dictionaryWords={dictionaryWords} completionIndex={completionIndex} spellCheckIssues={spellCheckIssues} spellCheckRevision={spellCheckRevision} liveDocumentRevisionRef={liveDocumentRevisionRef} spellCheckJump={spellCheckJump} jumpTo={loadedFile === activeFile && sourceJump?.path === activeFile ? sourceJump : null} searchRequest={activeSearchRequest} onSearchRequestHandled={(nonce) => setPendingSearch((current) => current?.nonce === nonce ? null : current)} collaboration={collaboration} onChange={updateEditorContent} onSelection={setSelection} onAddComment={onAddComment} onSelectionHistory={onSelectionHistory} onCommentClick={onCommentClick} onSpellCheckReplace={onSpellCheckReplace} onReferenceNavigate={onReferenceNavigate} onCursor={onCursor}
             onSourceJumpHandled={onSourceJumpHandled}
             cursorMemory={cursorMemory} cursorSourceReady={loadedFile === activeFile}
             onVimActiveFileChange={onVimActiveFileChange}

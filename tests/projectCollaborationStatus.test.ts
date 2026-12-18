@@ -276,6 +276,46 @@ describe("workspace collaboration connection status", () => {
       expect(listeners.size).toBe(0);
     }
   });
+
+  it("ignores awareness cursor changes that do not alter active session metadata", async () => {
+    const makeSession = (filePath = "main.tex", editing = true) => ({
+      clientId: 1, userId: "alice", username: "alice", name: "Alice", avatarStyle: "initials",
+      color: "#2563eb", colorLight: "#dbeafe", permission: "edit" as const, filePath, editing, local: true
+    });
+    let filePath = "main.tex";
+    let editing = true;
+    collaboration.sessions.mockImplementation(() => [makeSession(filePath, editing)]);
+
+    let renders = 0;
+    function CountingHarness() {
+      renders += 1;
+      current = useProjectCollaboration(collaboration.client, "main.tex", "edit", true);
+      return null;
+    }
+    await act(async () => { root.render(createElement(CountingHarness)); });
+    await connect();
+
+    const initialSessions = current.activeSessions;
+    const rendersAfterConnect = renders;
+    expect(initialSessions).toHaveLength(1);
+
+    await act(async () => {
+      collaboration.awareness.emit("change");
+      collaboration.awareness.emit("change");
+      collaboration.awareness.emit("change");
+    });
+    expect(current.activeSessions).toBe(initialSessions);
+    expect(renders).toBe(rendersAfterConnect);
+
+    filePath = "other.tex";
+    editing = false;
+    await act(async () => {
+      collaboration.awareness.emit("change");
+    });
+    expect(current.activeSessions).not.toBe(initialSessions);
+    expect(current.activeSessions[0]).toMatchObject({ filePath: "other.tex", editing: false });
+    expect(renders).toBe(rendersAfterConnect + 1);
+  });
 });
 
 describe("connection labels over save progress", () => {

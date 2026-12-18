@@ -11,6 +11,9 @@ import { FileFormatConfirmation, useFileFormatConfirmation } from "../src/client
 import { createSourceCursorMemory } from "../src/client/workspace/sourceCursorMemory";
 import { MAX_BROWSER_SPELLCHECK_IGNORE_LENGTH } from "../src/client/browserSpellCheck";
 import * as latexSpellMask from "../src/shared/latexSpellMask";
+import * as sourceCommentDecorations from "../src/client/sourceCommentDecorations";
+import { sourceHash } from "../src/client/sourceHash";
+import type { Comment } from "../src/client/types";
 import i18n from "../src/client/i18n";
 
 vi.mock("react-resizable-panels", async (original) => ({
@@ -481,6 +484,117 @@ describe("workspace source navigation", () => {
     expect(view().state.selection.main).toMatchObject({ from: 3, to: 3 });
     await render(false, { sourceJump: { path: "main.tex", line: 1, column: 10, matchText: "obsolete", nonce: 2 } });
     expect(view().state.selection.main).toMatchObject({ from: 9, to: 9 });
+  });
+
+  it("skips stale spellcheck issues when liveDocumentRevisionRef is ahead, and restores them when revision catches up", async () => {
+    const issue = { from: 9, to: 15, word: "source", kind: "grammar" as const, message: "Use a clearer word.", suggestions: ["text"] };
+    const issues = [issue];
+    const liveDocumentRevisionRef = { current: 1 };
+    await render(false, { spellCheckIssues: issues, spellCheckRevision: 1, liveDocumentRevisionRef });
+    await act(async () => vi.dynamicImportSettled());
+    expect(view().contentDOM.querySelector("[data-spell-error]")?.textContent).toBe("source");
+
+    liveDocumentRevisionRef.current = 2;
+    await act(async () => {
+      view().dispatch({ changes: { from: 0, insert: "X" } });
+    });
+    expect(view().contentDOM.querySelector("[data-spell-error]")).toBeNull();
+
+    // Even if a fresh issues array or jump arrives for revision 1 while live text is at revision 2, do not paint stale offsets or move the caret.
+    await act(async () => view().dispatch({ selection: { anchor: 1 } }));
+    await render(false, {
+      spellCheckIssues: [{ ...issue }],
+      spellCheckRevision: 1,
+      liveDocumentRevisionRef,
+      spellCheckJump: { from: issue.from, to: issue.to, nonce: 1 }
+    });
+    expect(view().contentDOM.querySelector("[data-spell-error]")).toBeNull();
+    expect(view().contentDOM.querySelector(".cm-spell-error-active")).toBeNull();
+    expect(view().state.selection.main.head).toBe(1);
+
+    // Undo back to original text and let revision catch up to 3 -> marks restore cleanly and a current jump works.
+    liveDocumentRevisionRef.current = 3;
+    await act(async () => {
+      view().dispatch({ changes: { from: 0, to: 1, insert: "" } });
+    });
+    await render(false, {
+      spellCheckIssues: issues,
+      spellCheckRevision: 3,
+      liveDocumentRevisionRef,
+      spellCheckJump: { from: issue.from, to: issue.to, nonce: 2 }
+    });
+    expect(view().contentDOM.querySelector("[data-spell-error]")?.textContent).toBe("source");
+    expect(view().contentDOM.querySelector(".cm-spell-error-active")?.textContent).toBe("source");
+    expect(view().state.selection.main.head).toBe(issue.from);
+
+    // Move the caret elsewhere, edit and undo within debounce (causing jump to briefly drop to null and reappear with the same nonce):
+    // the caret must stay where the user placed it rather than snapping back to the previously handled jump.
+    await act(async () => view().dispatch({ selection: { anchor: 2 } }));
+    expect(view().state.selection.main.head).toBe(2);
+    liveDocumentRevisionRef.current = 4;
+    await act(async () => {
+      view().dispatch({ changes: { from: 0, insert: "Y" } });
+    });
+    await render(false, {
+      spellCheckIssues: issues,
+      spellCheckRevision: 3,
+      liveDocumentRevisionRef,
+      spellCheckJump: null
+    });
+    liveDocumentRevisionRef.current = 5;
+    await act(async () => {
+      view().dispatch({ changes: { from: 0, to: 1, insert: "" } });
+    });
+    await render(false, {
+      spellCheckIssues: issues,
+      spellCheckRevision: 5,
+      liveDocumentRevisionRef,
+      spellCheckJump: { from: issue.from, to: issue.to, nonce: 2 }
+    });
+    expect(view().contentDOM.querySelector("[data-spell-error]")?.textContent).toBe("source");
+    expect(view().state.selection.main.head).toBe(2);
+
+    // An explicit new locate/next click produces a new nonce and still jumps.
+    await render(false, {
+      spellCheckIssues: issues,
+      spellCheckRevision: 5,
+      liveDocumentRevisionRef,
+      spellCheckJump: { from: issue.from, to: issue.to, nonce: 3 }
+    });
+    expect(view().state.selection.main.head).toBe(issue.from);
+  });
+
+  it("avoids re-dispatching source comments on mount and unrelated workspace re-renders", async () => {
+    const baseComment: Comment = {
+      id: "c1", filePath: "main.tex", authorId: "u1", authorUsername: "alice", authorDisplayName: "Alice",
+      selectedText: "Original", startOffset: 0, endOffset: 8, startLine: 1, endLine: 1,
+      anchorSourceHash: sourceHash(initial),
+      content: "Clarify opening", resolved: false, orphaned: false, createdAt: "2026-01-01T00:00:00Z",
+      resolvedById: null, resolvedByUsername: null, resolvedByDisplayName: null, resolvedAt: null,
+      updatedAt: "2026-01-01T00:00:00Z", editedAt: null, replies: []
+    };
+    const comments = [baseComment];
+    const marksSpy = vi.spyOn(sourceCommentDecorations, "sourceCommentMarksForFile");
+    try {
+      await render(false, { comments });
+      await act(async () => vi.dynamicImportSettled());
+      expect(marksSpy).toHaveBeenCalledTimes(1);
+      expect(view().contentDOM.querySelector('[data-source-comment-id="c1"]')).not.toBeNull();
+
+      await act(async () => {
+        view().dispatch({ changes: { from: view().state.doc.length, insert: "More text" } });
+      });
+      await render(false, { comments, editorNotice: "Updated notice" });
+      await render(false, { comments, editorNotice: "" });
+      expect(marksSpy).toHaveBeenCalledTimes(1);
+      expect(view().contentDOM.querySelector('[data-source-comment-id="c1"]')).not.toBeNull();
+
+      await render(false, { comments: [{ ...baseComment, resolved: true }] });
+      expect(marksSpy).toHaveBeenCalledTimes(2);
+      expect(view().contentDOM.querySelector('[data-source-comment-id="c1"]')).toBeNull();
+    } finally {
+      marksSpy.mockRestore();
+    }
   });
 
   it("selects an exact multiline search hit even when the server returns CRLF", async () => {

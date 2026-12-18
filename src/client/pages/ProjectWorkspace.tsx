@@ -77,9 +77,15 @@ const DrawioEditor = lazy(loadDrawioEditor);
 interface FormatterRecovery { target: FormattingTarget; kind: TexFmtFailureKind; detail: string }
 interface FormattedSource { formatted: string }
 interface LoadOptions { signal?: AbortSignal; isCurrent?: () => boolean }
-// Main-document detection and the main-file fallback outline scan source text
-// only after it has settled. They do not need to run on every keystroke.
+// Main-document detection, standalone TikZ detection, and the main-file
+// fallback outline scan source text only after it has settled.
 const SOURCE_ANALYSIS_DEBOUNCE_MS = 300;
+// CodeMirror reads live edits straight from Y.Text via yCollab; defer React
+// `content` materialization during bursts of typing so the full workspace does
+// not re-render or flatten Y.Text on every keystroke, while bounding staleness
+// during sustained typing (for example while Markdown preview is visible).
+const CONTENT_SYNC_DEBOUNCE_MS = 180;
+const CONTENT_SYNC_MAX_WAIT_MS = 450;
 
 interface ProjectWorkspaceProps {
   site: SiteConfig;
@@ -138,6 +144,9 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
   const drawioEditor = useRef<DrawioEditorHandle>(null);
   const [activeMainFile, setActiveMainFile] = useState("");
   const [content, setContent] = useState("");
+  const liveDocumentRevisionRef = useRef(0);
+  const [contentDocumentRevision, setContentDocumentRevision] = useState(0);
+  const flushContentSyncRef = useRef<() => void>(() => undefined);
   const [analysisSource, setAnalysisSource] = useState<OutlineSourceSnapshot>({ filePath: "", content: "" });
   const [rootIncludeState, setRootIncludeState] = useState<{ path: string; hasIncludes: boolean }>({ path: "", hasIncludes: false });
   const [loadedFile, setLoadedFile] = useState("");
@@ -172,8 +181,10 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
   const previewSurface = displayedPreviewSurface(previewTab, markdownActive, markdownPreferred);
   /** A tab chosen in the preview header, which also records the Markdown preference. */
   const choosePreviewSurface = (next: PreviewTab | PreviewSurface): void => {
-    if (next === "markdown") setMarkdownPreferred(true);
-    else if (next === "pdf" && markdownActive) setMarkdownPreferred(false);
+    if (next === "markdown") {
+      flushContentSyncRef.current();
+      setMarkdownPreferred(true);
+    } else if (next === "pdf" && markdownActive) setMarkdownPreferred(false);
     selectPreviewTab(next === "markdown" ? "pdf" : next);
   };
   const [markdownReveal, setMarkdownReveal] = useState<{ line: number; nonce: number } | null>(null);
@@ -187,7 +198,12 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
     if (current.selectedText === next.selectedText
       && current.startOffset === next.startOffset
       && current.endOffset === next.endOffset) return;
+    const wasCollapsed = !current.selectedText && current.startOffset === current.endOffset;
+    const isCollapsed = !next.selectedText && next.startOffset === next.endOffset;
     selectionRef.current = next;
+    // Moving a collapsed caret does not change any workspace selection UI;
+    // cursor position is tracked separately in sourceCursorStore.
+    if (wasCollapsed && isCollapsed) return;
     setSelectionState(next);
   };
   const [sidePanel, setSidePanel] = useState<"comments" | "settings" | null>(null);
@@ -396,7 +412,9 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
     active: chktexActive,
     projectId,
     activeFile,
-    content
+    content,
+    contentRevision: contentDocumentRevision,
+    liveRevisionRef: liveDocumentRevisionRef
   });
 
   const spellCheck = useSpellCheck({
@@ -405,6 +423,8 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
     projectId,
     activeFile,
     content,
+    contentRevision: contentDocumentRevision,
+    liveRevisionRef: liveDocumentRevisionRef,
     dictionaryWords,
     chktex
   });
@@ -713,18 +733,59 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
       .finally(() => { if (refreshRequest.current === controller) refreshRequest.current = null; });
   }, [filesEvent?.revision]);
 
+  const autosaveTimerRef = useRef<number | null>(null);
+  const clearAutosaveTimer = () => {
+    if (autosaveTimerRef.current !== null) {
+      window.clearTimeout(autosaveTimerRef.current);
+      autosaveTimerRef.current = null;
+    }
+  };
+  const scheduleAutosaveRef = useRef<() => void>(() => undefined);
+
   useEffect(() => {
     collaboration.setActiveFile(activeFile);
+    liveDocumentRevisionRef.current += 1;
+    flushContentSyncRef.current = () => undefined;
     if (!activeFile) return;
     setLoadedFile(""); setSaveState("editor.loading");
     const sharedText = collaboration.getText(activeFile);
-    const updateContent = (_event?: unknown, transaction?: { local: boolean }) => {
+    let initialized = false;
+    let contentSyncTimer: number | null = null;
+    let contentSyncDeadline = 0;
+    const flushContentSync = () => {
+      if (contentSyncTimer !== null) {
+        window.clearTimeout(contentSyncTimer);
+        contentSyncTimer = null;
+      }
+      contentSyncDeadline = 0;
+      const revision = liveDocumentRevisionRef.current;
       updateEditorContent(sharedText.toString());
+      setContentDocumentRevision(revision);
+    };
+    const syncContentNow = () => {
+      flushContentSync();
       setLoadedFile(activeFile);
+    };
+    flushContentSyncRef.current = () => {
+      if (contentSyncTimer !== null) flushContentSync();
+    };
+    const updateContent = (_event?: unknown, transaction?: { local: boolean }) => {
+      if (transaction) liveDocumentRevisionRef.current += 1;
+      if (!initialized || !transaction) {
+        initialized = true;
+        syncContentNow();
+      } else {
+        const now = Date.now();
+        if (contentSyncDeadline === 0) contentSyncDeadline = now + CONTENT_SYNC_MAX_WAIT_MS;
+        const delay = Math.max(0, Math.min(CONTENT_SYNC_DEBOUNCE_MS, contentSyncDeadline - now));
+        if (contentSyncTimer !== null) window.clearTimeout(contentSyncTimer);
+        contentSyncTimer = window.setTimeout(flushContentSync, delay);
+      }
       if (transaction?.local && project?.permission !== "read") {
         localEditSequence.current += 1;
         setDirty(true);
         setSaveState("editor.pending");
+        scheduleAutosaveRef.current();
       } else if (localEditSequence.current <= persistedEditSequence.current) {
         setSaveState(lastSavedAtRef.current ? "editor.savedAt" : "editor.saved");
       }
@@ -732,6 +793,8 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
     sharedText.observe(updateContent);
     if (collaborationSynced || localDraftReady) updateContent();
     return () => {
+      flushContentSyncRef.current = () => undefined;
+      if (contentSyncTimer !== null) window.clearTimeout(contentSyncTimer);
       sharedText.unobserve(updateContent);
     };
   }, [activeFile, collaboration, collaborationSynced, localDraftReady, project?.permission]);
@@ -744,26 +807,38 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
     setLastSavedAt(receipt.persistedAt);
     if (/\.tex$/i.test(activeFileRef.current)) void loadProjectOutline();
     if (localEditSequence.current === sequence) {
+      clearAutosaveTimer();
       setDirty(false);
       setSaveState("editor.savedAt");
     } else {
       setSaveState("editor.pending");
+      if (autosaveTimerRef.current === null) scheduleAutosaveRef.current();
     }
     return receipt;
   };
 
-  useEffect(() => {
-    if ((!dirty && !collaboration.hasRecoveredWritableDraft) || !activeFile) return;
-    if (!collaborationSynced || collaborationPermission === "read") return;
+  scheduleAutosaveRef.current = () => {
+    clearAutosaveTimer();
+    if (!activeFile || !collaborationSynced || collaborationPermission === "read") return;
     setSaveState("editor.pending");
-    const timer = window.setTimeout(() => {
+    autosaveTimerRef.current = window.setTimeout(() => {
+      autosaveTimerRef.current = null;
       setSaveState("editor.saving");
       void persistPendingEdits().catch(() => {
         setSaveState("editor.saveFailed");
       });
     }, 750);
-    return () => window.clearTimeout(timer);
-  }, [content, dirty, activeFile, collaborationSynced, collaborationPermission, collaboration, localDraftReady]);
+  };
+
+  useEffect(() => {
+    if ((!dirty && !collaboration.hasRecoveredWritableDraft) || !activeFile
+      || !collaborationSynced || collaborationPermission === "read") {
+      clearAutosaveTimer();
+      return;
+    }
+    scheduleAutosaveRef.current();
+    return clearAutosaveTimer;
+  }, [dirty, activeFile, collaborationSynced, collaborationPermission, collaboration, localDraftReady]);
 
   const save = async (): Promise<boolean> => {
     if (!project || project.permission === "read" || !collaborationSynced || !activeFile) return false;
@@ -796,7 +871,8 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
       setWordCountPath(filePath);
       setWordCountResult(null);
       setWordCountError("");
-      setWordCountPlainResult(countPlainText(mode === "full" ? content : selectedText));
+      const sourceText = mode === "full" ? collaboration.getText(filePath).toString() : selectedText;
+      setWordCountPlainResult(countPlainText(sourceText));
       setWordCountOpen(true);
       return;
     }
@@ -1303,7 +1379,8 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
     onPdfChanged: clearPdfViewport
   });
   const tikzPdf = useTikzFigurePdf({ projectId, userId: user.id, projectEngine: project?.engine, allowedEngines: site.allowedEngines, compile, onError: setError });
-  const standaloneFigure = useMemo(() => loadedFile === activeFile && /\.tex$/i.test(activeFile) && isStandaloneTikz(content), [activeFile, loadedFile, content]);
+  const standaloneFigure = useMemo(() => loadedFile === activeFile && analysisSource.filePath === activeFile
+    && /\.tex$/i.test(activeFile) && isStandaloneTikz(analysisSource.content), [activeFile, loadedFile, analysisSource]);
   useEffect(() => listenForWorkspaceNavigation(openQuickOpenInMode), [openQuickOpenInMode]);
   const updateEditorPreferences = (next: EditorPreferences) => {
     saveEditorPreferences(user.id, projectId, next); setEditorPreferences(next);
@@ -1554,6 +1631,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
     onCompile: () => void tikzPdf.run(activeFile)
   } : null;
   const showCursorInMarkdown = () => {
+    flushContentSyncRef.current();
     choosePreviewSurface("markdown");
     if (phone) setWorkspaceLayout("pdf-only");
     setMarkdownReveal((current) => ({ line: sourceCursorStore.getCursor().line, nonce: (current?.nonce ?? 0) + 1 }));
@@ -1833,6 +1911,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
         content={content} loadedFile={loadedFile} readOnly={readOnly} comments={comments}
         focusComment={focusComment} editorPreferences={editorPreferences} onVimActiveFileChange={setVimActiveFile} completionIndex={completionIndex}
         nativeSpellCheck={spellingActive && (!harperActive || spellCheck.nativeFallback)} dictionaryWords={dictionaryWords} spellCheckIssues={spellCheck.issues}
+        spellCheckRevision={contentDocumentRevision} liveDocumentRevisionRef={liveDocumentRevisionRef}
         spellCheckJump={spellCheck.jump} sourceJump={sourceJump} onSourceJumpHandled={finishSourceJump} collaborativeText={collaborativeText}
         collaborationAwareness={collaboration.awareness} undoManager={activeFile && canTrackUndo ? collaboration.getUndoManager(activeFile) : undefined}
         editorNotice={editorNotice} activateTab={activateTab} closeTab={closeTab}
@@ -1905,7 +1984,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
         jumpToSource(path, line, column, matchText);
       }}
       user={user} project={project} projectId={projectId} activeFile={activeFile}
-      content={content} maxCitationBibtexBytes={site.maxCitationBibtexBytes} files={files} directoryEntries={directoryEntries} readOnly={readOnly}
+      content={citationLibraryOpen && activeFile ? collaboration.getText(activeFile).toString() : content} maxCitationBibtexBytes={site.maxCitationBibtexBytes} files={files} directoryEntries={directoryEntries} readOnly={readOnly}
       resourcePreview={resourcePreview} resourcePreviewLoading={resourcePreviewLoading}
       setResourcePreview={setResourcePreview} setResourcePreviewLoading={setResourcePreviewLoading}
       uploadConflict={uploadConflict} setUploadConflict={setUploadConflict} dismissUploadFeedback={dismissUploadFeedback} uploadFiles={uploadFiles}

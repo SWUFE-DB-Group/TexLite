@@ -10,6 +10,9 @@ interface UseSpellCheckOptions {
   projectId: string;
   activeFile: string;
   content: string;
+  /** Document revision matching `content`; used with `liveRevisionRef` to discard stale responses. */
+  contentRevision?: number;
+  liveRevisionRef?: { readonly current: number };
   dictionaryWords: string[];
   chktex?: WritingCheckResult;
 }
@@ -22,18 +25,21 @@ interface HarperResult {
   issues: SpellCheckIssue[];
 }
 
-export function useSpellCheck({ active, harperEnabled = true, projectId, activeFile, content, dictionaryWords, chktex }: UseSpellCheckOptions) {
+export function useSpellCheck({ active, harperEnabled = true, projectId, activeFile, content, contentRevision = 0, liveRevisionRef, dictionaryWords, chktex }: UseSpellCheckOptions) {
   const [result, setResult] = useState<HarperResult | null>(null);
   const [navigation, setNavigation] = useState<{ key: string; jump: SpellCheckJump } | null>(null);
   const [failed, setFailed] = useState(false);
   const request = useRef(0);
   const contentRef = useRef(content);
   const activeFileRef = useRef(activeFile);
+  const resultRef = useRef<HarperResult | null>(null);
   const jumpNonce = useRef(0);
   contentRef.current = content;
   activeFileRef.current = activeFile;
+  resultRef.current = result;
 
   useEffect(() => {
+    resultRef.current = null;
     setResult(null);
     // A failure is scoped to one file/dictionary request. Do not carry a
     // transient Harper/network failure into the next file or dictionary
@@ -48,17 +54,27 @@ export function useSpellCheck({ active, harperEnabled = true, projectId, activeF
   useEffect(() => {
     const currentRequest = ++request.current;
     if (!active || !activeFile || !harperEnabled || failed) {
+      resultRef.current = null;
       setResult(null);
+      return;
+    }
+    if (liveRevisionRef !== undefined && liveRevisionRef.current !== contentRevision) return;
+    if (resultRef.current && resultRef.current.projectId === projectId && resultRef.current.file === activeFile
+      && resultRef.current.source === content && resultRef.current.dictionaryWords === dictionaryWords) {
       return;
     }
     const source = content;
     const file = activeFile;
+    const expectedRevision = contentRevision;
     let cancelled = false;
+    const isStale = () => cancelled || currentRequest !== request.current
+      || contentRef.current !== source || activeFileRef.current !== file
+      || (liveRevisionRef !== undefined && liveRevisionRef.current !== expectedRevision);
     const timer = window.setTimeout(() => {
       void (async () => {
         try {
           const { lintLatex, isHarperLintSupersededError } = await import("../spellCheck");
-          if (cancelled || currentRequest !== request.current || contentRef.current !== source || activeFileRef.current !== file) return;
+          if (isStale()) return;
           let nextIssues: SpellCheckIssue[];
           try {
             nextIssues = await lintLatex(projectId, file, source, dictionaryWords);
@@ -66,10 +82,10 @@ export function useSpellCheck({ active, harperEnabled = true, projectId, activeF
             if (isHarperLintSupersededError(error)) return;
             throw error;
           }
-          if (cancelled || currentRequest !== request.current || contentRef.current !== source || activeFileRef.current !== file) return;
+          if (isStale()) return;
           setResult({ projectId, file, source, dictionaryWords, issues: nextIssues });
         } catch {
-          if (cancelled || currentRequest !== request.current || contentRef.current !== source || activeFileRef.current !== file) return;
+          if (isStale()) return;
           setResult(null);
           setFailed(true);
         }
@@ -79,7 +95,7 @@ export function useSpellCheck({ active, harperEnabled = true, projectId, activeF
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [active, harperEnabled, projectId, activeFile, content, dictionaryWords, failed]);
+  }, [active, harperEnabled, projectId, activeFile, content, contentRevision, liveRevisionRef, dictionaryWords, failed]);
 
   useEffect(() => {
     if (!failed || !active || !harperEnabled) return;
@@ -121,17 +137,19 @@ export function useSpellCheck({ active, harperEnabled = true, projectId, activeF
 
   const jumpToIssue = (requestedIndex: number) => {
     if (!visibleIssues.length) return;
+    if (liveRevisionRef !== undefined && liveRevisionRef.current !== contentRevision) return;
     const nextIndex = Math.max(0, Math.min(requestedIndex, visibleIssues.length - 1));
     const issue = visibleIssues[nextIndex];
     setNavigation({ key: writingIssueKey(issue), jump: { from: issue.from, to: issue.to, nonce: ++jumpNonce.current } });
   };
 
+  const revisionCurrent = liveRevisionRef === undefined || liveRevisionRef.current === contentRevision;
   const overview: WritingCheckOverview = {
     statuses: { harper: harperStatus, chktex: chktexStatus }, summary, index, currentIssue, jumpToIssue
   };
   return {
     issues: visibleIssues,
-    jump: currentIssue ? navigation?.jump ?? null : null,
+    jump: currentIssue && revisionCurrent ? navigation?.jump ?? null : null,
     overview,
     nativeFallback: active && harperEnabled && failed
   };

@@ -24,6 +24,20 @@ function isFilesEvent(value: unknown): value is FilesEvent {
     && typeof event.revision === "string";
 }
 
+function sameActiveSessions(current: readonly ActiveSession[], next: readonly ActiveSession[]): boolean {
+  if (current.length !== next.length) return false;
+  for (let index = 0; index < current.length; index += 1) {
+    const a = current[index];
+    const b = next[index];
+    if (a.clientId !== b.clientId || a.userId !== b.userId || a.username !== b.username || a.name !== b.name
+      || a.avatarStyle !== b.avatarStyle || a.color !== b.color || a.colorLight !== b.colorLight
+      || a.permission !== b.permission || a.filePath !== b.filePath || a.editing !== b.editing || a.local !== b.local) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function useProjectCollaboration(
   collaboration: ProjectCollaboration,
   activeMainFile: string,
@@ -32,7 +46,13 @@ export function useProjectCollaboration(
 ) {
   const [transportStatus, setTransportStatus] = useState<Exclude<CollaborationStatus, "syncing">>("connecting");
   const [synced, setSynced] = useState(false);
-  const [activeSessions, setActiveSessions] = useState<ActiveSession[]>([]);
+  const [activeSessions, setActiveSessionsState] = useState<ActiveSession[]>([]);
+  const activeSessionsRef = useRef<ActiveSession[]>([]);
+  const updateActiveSessions = (next: ActiveSession[]) => {
+    if (sameActiveSessions(activeSessionsRef.current, next)) return;
+    activeSessionsRef.current = next;
+    setActiveSessionsState(next);
+  };
   const [compileState, setCompileState] = useState<SharedCompileState | null>(null);
   const [filesEvent, setFilesEvent] = useState<FilesEvent | null>(null);
   const [persistedSourceSizes, setPersistedSourceSizes] = useState<ReadonlyMap<string, PersistedSourceSize>>(() => new Map());
@@ -58,10 +78,10 @@ export function useProjectCollaboration(
 
   useEffect(() => {
     setPersistedSourceSizes(new Map());
-    const refreshSessions = () => setActiveSessions(collaboration.sessions());
+    const refreshSessions = () => updateActiveSessions(collaboration.sessions());
     const clearConnectionState = () => {
       setSynced(false);
-      setActiveSessions([]);
+      updateActiveSessions([]);
       setCompileState(null);
       setFilesEvent(null);
       setCommentsRevision("");
@@ -253,7 +273,7 @@ export function useProjectCollaboration(
     if (protocolUpgradeRequired) return;
     setTransportStatus("connecting");
     setSynced(false);
-    setActiveSessions([]);
+    updateActiveSessions([]);
     setCompileState(null);
     setFormatLeaseStates([]);
     collaboration.reconnect();

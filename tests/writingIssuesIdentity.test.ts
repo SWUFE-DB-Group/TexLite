@@ -30,13 +30,19 @@ describe("writing issue identity", () => {
   const issue: SpellCheckIssue = { from: 5, to: 10, word: "paper", kind: "spelling", message: "Check spelling.", suggestions: [] };
   const earlier: SpellCheckIssue = { from: 0, to: 4, word: "This", kind: "latex", message: "Check spacing.", suggestions: [] };
   let check: ReturnType<typeof useSpellCheck>;
-  const Probe = ({ chktexEnabled, content }: { chktexEnabled: boolean; content: string }) => {
-    const source = { projectId: "p", activeFile: "main.tex", content };
+  const Probe = ({ chktexEnabled, content, contentRevision = 0, liveRevisionRef }: {
+    chktexEnabled: boolean;
+    content: string;
+    contentRevision?: number;
+    liveRevisionRef?: { readonly current: number };
+  }) => {
+    const source = { projectId: "p", activeFile: "main.tex", content, contentRevision, liveRevisionRef };
     const chktex = useChktex({ ...source, active: chktexEnabled });
     check = useSpellCheck({ ...source, active: true, dictionaryWords, chktex });
     return createElement(WritingCheckResults, { checks: check.overview });
   };
-  const render = (chktexEnabled: boolean, content = "This paper") => act(async () => root.render(createElement(Probe, { chktexEnabled, content })));
+  const render = (chktexEnabled: boolean, content = "This paper", contentRevision = 0, liveRevisionRef?: { readonly current: number }) =>
+    act(async () => root.render(createElement(Probe, { chktexEnabled, content, contentRevision, liveRevisionRef })));
   const advance = (milliseconds: number) => act(async () => {
     await vi.advanceTimersByTimeAsync(milliseconds);
     await vi.dynamicImportSettled();
@@ -134,5 +140,118 @@ describe("writing issue identity", () => {
     await render(true, "Edited source");
     expect(check.jump).toBeNull();
     expect(check.overview.summary).toBeNull();
+  });
+
+  it("discards in-flight Harper and ChkTeX results when liveRevisionRef advances during debounce", async () => {
+    let resolveHarper!: (issues: SpellCheckIssue[]) => void;
+    let resolveChktex!: (issues: SpellCheckIssue[]) => void;
+    vi.mocked(lintLatex)
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveHarper = resolve; }))
+      .mockResolvedValueOnce([{ ...issue, from: 12, to: 17 }]);
+    vi.mocked(lintChktex)
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveChktex = resolve; }))
+      .mockResolvedValueOnce([earlier]);
+
+    const liveRevisionRef = { current: 1 };
+    await render(true, "This paper", 1, liveRevisionRef);
+    await advance(2_000);
+    expect(lintLatex).toHaveBeenCalledTimes(1);
+    expect(lintChktex).toHaveBeenCalledTimes(1);
+
+    // The live Y.Text changed before the 180ms content sync fired.
+    liveRevisionRef.current = 2;
+    await act(async () => {
+      resolveHarper([issue]);
+      resolveChktex([earlier]);
+      await Promise.resolve();
+    });
+    expect(check.issues).toEqual([]);
+    expect(check.overview.statuses).toEqual({ harper: "checking", chktex: "checking" });
+
+    // Once debounced content catches up to revision 2, fresh checks succeed.
+    await render(true, "This edited paper", 2, liveRevisionRef);
+    await advance(2_000);
+    expect(lintLatex).toHaveBeenCalledTimes(2);
+    expect(lintChktex).toHaveBeenCalledTimes(2);
+    expect(check.overview.statuses).toEqual({ harper: "ready", chktex: "ready" });
+    expect(check.issues).toHaveLength(2);
+  });
+
+  it("re-runs invalidated checks after a fast edit-and-undo, while preserving completed results", async () => {
+    let resolveStaleHarper!: (issues: SpellCheckIssue[]) => void;
+    vi.mocked(lintLatex)
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveStaleHarper = resolve; }))
+      .mockResolvedValueOnce([issue]);
+
+    const liveRevisionRef = { current: 1 };
+    await render(false, "This paper", 1, liveRevisionRef);
+    await advance(700);
+    expect(lintLatex).toHaveBeenCalledTimes(1);
+
+    // Edit then undo before debounce finishes: rev 1 -> 2 -> 3, text back to "This paper".
+    liveRevisionRef.current = 3;
+    await act(async () => {
+      resolveStaleHarper([issue]);
+      await Promise.resolve();
+    });
+    expect(check.issues).toEqual([]);
+
+    // Content stayed "This paper", but contentRevision catches up to 3 -> must re-check.
+    await render(false, "This paper", 3, liveRevisionRef);
+    await advance(700);
+    expect(lintLatex).toHaveBeenCalledTimes(2);
+    expect(check.issues).toEqual([issue]);
+
+    // A subsequent edit+undo after results are already ready keeps the cached result.
+    liveRevisionRef.current = 5;
+    await render(false, "This paper", 5, liveRevisionRef);
+    await advance(700);
+    expect(lintLatex).toHaveBeenCalledTimes(2);
+    expect(check.issues).toEqual([issue]);
+  });
+
+  it("blocks spell-check navigation jumps while liveRevisionRef is ahead of debounced content", async () => {
+    vi.mocked(lintLatex).mockResolvedValueOnce([issue]);
+    const liveRevisionRef = { current: 1 };
+    await render(false, "This paper", 1, liveRevisionRef);
+    await advance(700);
+    expect(check.issues).toEqual([issue]);
+
+    // User inserted text at the start of the document during the 180ms debounce window.
+    liveRevisionRef.current = 2;
+    await act(async () => next().click());
+    expect(check.jump).toBeNull();
+    expect(check.overview.index).toBe(-1);
+
+    // Once debounced content catches up (e.g. after undo), jumping succeeds again.
+    await render(false, "This paper", 2, liveRevisionRef);
+    await act(async () => next().click());
+    expect(check.jump).toEqual({ from: issue.from, to: issue.to, nonce: 1 });
+
+    // A live edit invalidates the previously returned jump immediately on re-render.
+    liveRevisionRef.current = 3;
+    await render(false, "This paper", 2, liveRevisionRef);
+    expect(check.jump).toBeNull();
+  });
+
+  it("does not cache failed ChkTeX results across an edit-and-undo back to the same source", async () => {
+    vi.mocked(lintLatex).mockResolvedValue([issue]);
+    vi.mocked(lintChktex)
+      .mockRejectedValueOnce(new Error("temporary failure"))
+      .mockResolvedValueOnce([earlier]);
+
+    const liveRevisionRef = { current: 1 };
+    await render(true, "This paper", 1, liveRevisionRef);
+    await advance(2_000);
+    expect(lintChktex).toHaveBeenCalledTimes(1);
+    expect(check.overview.statuses.chktex).toBe("failed");
+
+    // Edit then undo back to "This paper" before the edit's check runs: rev 1 -> 3.
+    liveRevisionRef.current = 3;
+    await render(true, "This paper", 3, liveRevisionRef);
+    await advance(2_000);
+    expect(lintChktex).toHaveBeenCalledTimes(2);
+    expect(check.overview.statuses.chktex).toBe("ready");
+    expect(check.issues).toContainEqual(earlier);
   });
 });

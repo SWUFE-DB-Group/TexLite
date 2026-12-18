@@ -110,6 +110,18 @@ function currentReferenceKey(source: string, start: number, keyList: boolean): {
   return { from, query: source.slice(from) };
 }
 
+/** Return the active key range for one already-identified command in `source`. */
+export function findLatexReferenceCompletionForCommand(
+  source: string,
+  commandEnd: number,
+  commandName: string
+): { from: number; query: string } | null {
+  const spec = classifyLatexReferenceCommand(commandName);
+  if (!spec) return null;
+  const active = unfinishedReferenceArgument(source, commandEnd, spec);
+  return active === null ? null : currentReferenceKey(source, active, spec.keyList);
+}
+
 /** Return the active key range using the same classification as navigation. */
 export function findLatexReferenceCompletion(
   source: string,

@@ -4,7 +4,7 @@ import type { SyntaxNode, Tree } from "@lezer/common";
 import { parser } from "./latex.mjs";
 import { classifyLatexReferenceCommand, isLatexReferenceKind, type LatexReferenceKind } from "../../shared/latexReferenceCommands";
 import { maskLatexComments } from "../../shared/latexLiterals";
-import { findLatexReferenceCompletion } from "../../shared/latexReferences";
+import { findLatexReferenceCompletionForCommand } from "../../shared/latexReferences";
 import { isLatexEscaped, readLatexBalancedArgument, skipLatexTrivia } from "../../shared/latexScanner";
 import { isDrawingLibraryCommand } from "../../shared/latexDrawingLibraries";
 
@@ -181,36 +181,73 @@ function typedArgumentAt(state: EditorState, position: number, ancestors: readon
   return null;
 }
 
-function argumentAt(state: EditorState, position: number, tree: Tree): LatexCursorArgument | null {
-  const commands: Array<{ from: number; to: number; command: string; kind: LatexArgumentKind }> = [];
-  const from = Math.max(0, position - MAX_LATEX_CONTEXT_LENGTH);
-  tree.iterate({ from, to: position, enter(node) {
-    if (node.from < from || node.to > position || !commandToken.test(node.name)) return;
-    const command = state.sliceDoc(node.from + 1, node.to);
-    const kind = commandKind(command);
-    if (kind) commands.push({ from: node.from, to: node.to, command, kind });
-  } });
-  for (const command of commands.reverse()) {
-    const source = state.sliceDoc(command.from, position);
-    let result: { from: number; query: string } | null;
-    if (isLatexReferenceKind(command.kind)) result = findLatexReferenceCompletion(source, command.kind);
-    else {
-      const tokenEnd = command.to - command.from + (source[command.to - command.from] === "*" ? 1 : 0);
-      const first = secondArgumentCommands.has(command.command) ? completedFirstArgument(source, tokenEnd) : null;
-      const start = secondArgumentCommands.has(command.command) && !first
-        ? null : unfinishedMandatoryArgument(source, first?.to ?? tokenEnd, !first && command.kind !== "environment");
-      result = start === null ? null : command.kind === "package" || command.kind === "drawingLibrary" || command.command === "bibliography" ? listItem(source, start)
-        : { from: start, query: source.slice(start), ...(first ? { firstArgument: first.content } : {}) };
-    }
-    if (result) return { ...result, from: result.from + command.from, kind: command.kind, command: command.command, commandFrom: command.from };
+function commandTokenOf(node: SyntaxNode | null): SyntaxNode | null {
+  let current = node;
+  for (let depth = 0; current && depth < 4; depth += 1) {
+    if (commandToken.test(current.name)) return current;
+    current = current.firstChild;
   }
   return null;
 }
 
-function followsRecoveredEnvironment(ancestors: readonly SyntaxNode[], position: number): boolean {
+function directCommandOwner(node: SyntaxNode): SyntaxNode | null {
+  for (let current = node.parent; current; current = current.parent) {
+    const first = current.firstChild;
+    if (first && commandToken.test(first.name)) return first;
+    // Argument wrappers such as BibliographyStyleArgument share the inner
+    // argument's start offset; stop once we leave into prose/document nodes.
+    if (current.from !== node.from) return null;
+  }
+  return null;
+}
+
+const skippableArgumentSiblings = new Set([
+  "Whitespace", "NewLine", "Comment", "Group", "NonEmptyGroup", "OptionalArgument"
+]);
+
+function precedingCommandToken(state: EditorState, node: SyntaxNode, position: number): SyntaxNode | null {
+  let current: SyntaxNode | null = node;
+  let bracketDepth = 0;
+  for (;;) {
+    while (current && !current.prevSibling && current.parent && current.parent.from === current.from) {
+      current = current.parent;
+    }
+    const previous: SyntaxNode | null = current?.prevSibling ?? null;
+    if (!previous || position - previous.from > MAX_LATEX_CONTEXT_LENGTH) return null;
+    current = previous;
+    if (previous.name === "CloseBracket") {
+      bracketDepth += 1;
+      continue;
+    }
+    if (previous.name === "OpenBracket") {
+      if (bracketDepth === 0) return null;
+      bracketDepth -= 1;
+      continue;
+    }
+    if (bracketDepth > 0 || skippableArgumentSiblings.has(previous.name)) continue;
+    // Starred commands whose grammar rules do not absorb `*` emit a standalone
+    // Normal (in text) or MathSpecialChar (in math) node directly after the
+    // control sequence.
+    if ((previous.name === "Normal" || previous.name === "MathSpecialChar")
+      && state.sliceDoc(previous.from, previous.from + 1) === "*") {
+      let beforeStar: SyntaxNode | null = previous;
+      while (beforeStar && !beforeStar.prevSibling && beforeStar.parent && beforeStar.parent.from === beforeStar.from) {
+        beforeStar = beforeStar.parent;
+      }
+      const token = commandTokenOf(beforeStar?.prevSibling ?? null);
+      if (token && token.to === previous.from && state.sliceDoc(previous.from + 1, previous.to).trim() === "") {
+        return token;
+      }
+      return null;
+    }
+    return commandTokenOf(previous);
+  }
+}
+
+function recoveredEnvironmentCommand(ancestors: readonly SyntaxNode[], position: number): SyntaxNode | null {
   // In a specialized environment, an unfinished end name can be recovered
-  // as the next Normal node instead of remaining inside EnvNameGroup. Only
-  // that adjacent recovery permits the bounded argument fallback in prose.
+  // as the next Normal node instead of remaining inside EnvNameGroup. Return
+  // that exact Begin/End command token directly without rescanning the prefix.
   for (const node of ancestors) {
     let previous = node.prevSibling;
     while (previous && ["Whitespace", "NewLine"].includes(previous.name)) previous = previous.prevSibling;
@@ -219,11 +256,43 @@ function followsRecoveredEnvironment(ancestors: readonly SyntaxNode[], position:
       const group = tail.getChild("EnvNameGroup");
       const close = group?.lastChild;
       if (group && (!close || close.name !== "CloseBrace" || close.from === close.to)
-        && position >= tail.to && position - tail.from <= MAX_LATEX_CONTEXT_LENGTH) return true;
+        && position >= tail.to && position - tail.from <= MAX_LATEX_CONTEXT_LENGTH) {
+        return commandTokenOf(tail);
+      }
       break;
     }
   }
-  return false;
+  return null;
+}
+
+function evaluateCommandArgument(state: EditorState, token: SyntaxNode, position: number): LatexCursorArgument | null {
+  if (token.from < 0 || token.to > position || position - token.from > MAX_LATEX_CONTEXT_LENGTH) return null;
+  const command = state.sliceDoc(token.from + 1, token.to);
+  const kind = commandKind(command);
+  if (!kind) return null;
+  const source = state.sliceDoc(token.from, position);
+  const tokenEnd = token.to - token.from + (source[token.to - token.from] === "*" ? 1 : 0);
+  let result: { from: number; query: string; firstArgument?: string } | null;
+  if (isLatexReferenceKind(kind)) {
+    result = findLatexReferenceCompletionForCommand(source, tokenEnd, command);
+  } else {
+    const first = secondArgumentCommands.has(command) ? completedFirstArgument(source, tokenEnd) : null;
+    const start = secondArgumentCommands.has(command) && !first
+      ? null : unfinishedMandatoryArgument(source, first?.to ?? tokenEnd, !first && kind !== "environment");
+    result = start === null ? null : kind === "package" || kind === "drawingLibrary" || command === "bibliography"
+      ? listItem(source, start)
+      : { from: start, query: source.slice(start), ...(first ? { firstArgument: first.content } : {}) };
+  }
+  return result ? { ...result, from: result.from + token.from, kind, command, commandFrom: token.from } : null;
+}
+
+function argumentAt(state: EditorState, position: number, ancestors: readonly SyntaxNode[]): LatexCursorArgument | null {
+  const recovered = recoveredEnvironmentCommand(ancestors, position);
+  if (recovered) return evaluateCommandArgument(state, recovered, position);
+  const argumentNode = ancestors.find((node) => argumentNodes.has(node.name));
+  if (!argumentNode || position - argumentNode.from > MAX_LATEX_CONTEXT_LENGTH) return null;
+  const owner = directCommandOwner(argumentNode) ?? precedingCommandToken(state, argumentNode, position);
+  return owner ? evaluateCommandArgument(state, owner, position) : null;
 }
 
 /** One cursor-local query for editor features; no source-wide symbol scan. */
@@ -235,8 +304,6 @@ export function latexContextAt(state: EditorState, position: number): LatexCurso
   for (let node: SyntaxNode | null = tree.resolveInner(position, -1); node; node = node.parent) ancestors.push(node);
   const region = regionAt(state, position, ancestors);
   if (region === "literal" || region === "comment") return { available: true, region, argument: null };
-  const argument = typedArgumentAt(state, position, ancestors)
-    ?? (ancestors.some((node) => argumentNodes.has(node.name)) || followsRecoveredEnvironment(ancestors, position)
-      ? argumentAt(state, position, tree) : null);
+  const argument = typedArgumentAt(state, position, ancestors) ?? argumentAt(state, position, ancestors);
   return { available: true, region, argument };
 }

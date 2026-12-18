@@ -116,6 +116,36 @@ describe("Markdown preview", () => {
     expect(scroller.scrollTop).toBe(tops.get(item)! - 100 - 16);
   });
 
+  it("reveals newly appended Markdown lines only after the updated source has rendered and keeps highlight cleanup intact", async () => {
+    vi.useFakeTimers();
+    try {
+      const initial = "# Title\n\nIntro paragraph.";
+      await render({ source: initial });
+      const scroller = host.querySelector<HTMLElement>(".markdown-preview")!;
+      vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+        if (this === scroller) return { top: 100 } as DOMRect;
+        const line = Number(this.getAttribute("data-source-line") ?? "0");
+        return { top: 100 + line * 40 } as DOMRect;
+      });
+
+      const updated = `${initial}\n\n## Added heading\n\nNewly typed line.`;
+      await render({ source: updated, reveal: { line: 7, nonce: 1 } });
+      const addedParagraph = host.querySelector<HTMLElement>('[data-source-line="7"]')!;
+      expect(addedParagraph.textContent).toBe("Newly typed line.");
+      expect(addedParagraph.classList.contains("markdown-source-target")).toBe(true);
+      expect(scroller.scrollTop).toBe(100 + 7 * 40 - 100 - 16);
+
+      // Subsequent typing must neither re-scroll nor drop the highlight cleanup timer.
+      scroller.scrollTop = 42;
+      await render({ source: `${updated}\n\nMore typing.`, reveal: { line: 7, nonce: 1 } });
+      expect(scroller.scrollTop).toBe(42);
+      await act(async () => { vi.advanceTimersByTime(1_600); });
+      expect(host.querySelector('[data-source-line="7"]')?.classList.contains("markdown-source-target")).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("renders five GitHub alerts without losing Markdown or source navigation", async () => {
     const { onJumpToLine } = await render({ source: [
       "> [!NOTE]", "> See **this** [file](setup.md).", ">", "> - One item", "",

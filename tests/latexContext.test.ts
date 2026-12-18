@@ -22,11 +22,24 @@ describe("LaTeX cursor context", () => {
   it.each([
     [String.raw`\citep[see][p. 5]{one, tw▮}`, "citation", "tw"],
     [String.raw`\cites[see]{first}[p. 2]{seco▮}`, "citation", "seco"],
+    [String.raw`\cites[see]{first}[p. 2]{second}[p. 3]{th▮}`, "citation", "th"],
+    [String.raw`\cites*[see]{first}[p. 2]{seco▮}`, "citation", "seco"],
+    [String.raw`\textbf{\cites[see]{first}[p. 2]{seco▮}}`, "citation", "seco"],
     [String.raw`\smartcite{pa▮}`, "citation", "pa"],
+    [String.raw`\smartcite*{fi▮}`, "citation", "fi"],
+    [String.raw`\cite*{fi▮}`, "citation", "fi"],
     [String.raw`\ref{a,b▮}`, "label", "a,b"],
+    [String.raw`\ref*{fi▮}`, "label", "fi"],
     [String.raw`\cref{a,b▮}`, "label", "b"],
+    [String.raw`\cref*{fi▮}`, "label", "fi"],
+    [String.raw`\autoref*{fig:se▮}`, "label", "fig:se"],
     [String.raw`\crefrange{fig:first}{fig:se▮}`, "label", "fig:se"],
+    [String.raw`\caption{\crefrange{fig:a}{fig:b▮}}`, "label", "fig:b"],
     [String.raw`\hyperref[fig:se▮]{caption}`, "label", "fig:se"],
+    [String.raw`\usetikzlibrary{arrows, pos▮}`, "drawingLibrary", "pos"],
+    [String.raw`\import{chapters/}{intro▮}`, "file", "intro"],
+    [String.raw`\import*{chapters/}{intro▮}`, "file", "intro"],
+    [String.raw`\bibliographystyle{pla▮}`, "bibliographyStyle", "pla"],
     [String.raw`\begin { fig▮}`, "environment", " fig"],
     [String.raw`\end{fig▮}`, "environment", "fig"],
     ["\\begin{figure}\nText\n\\end{fig▮}", "environment", "fig"],
@@ -36,6 +49,15 @@ describe("LaTeX cursor context", () => {
     ["\\begin{figure}\nText\n\\end{fi▮", "environment", "fi"],
     [String.raw`\begin{verbatim▮}`, "environment", "verbatim"],
     [String.raw`\includegraphics[width={0.4\textwidth}]{fi▮}`, "file", "fi"],
+    [String.raw`\includegraphics*{fi▮}`, "file", "fi"],
+    [String.raw`\includegraphics*[width=3cm]{fi▮}`, "file", "fi"],
+    [String.raw`$\includegraphics*{fi▮}$`, "file", "fi"],
+    [String.raw`\[\includegraphics*{fi▮}\]`, "file", "fi"],
+    [String.raw`$\includegraphics*[width=3cm]{fi▮}$`, "file", "fi"],
+    [String.raw`$\smartcite*{fi▮}$`, "citation", "fi"],
+    [String.raw`$\cites*[see]{first}[p. 2]{seco▮}$`, "citation", "seco"],
+    [String.raw`\begin{equation}\autoref*{fig:se▮}\end{equation}`, "label", "fig:se"],
+    ["\\includegraphics* % note\n{fi▮}", "file", "fi"],
     ["\\includegraphics[width={0.4\\textwidth}]\n{fi▮}", "file", "fi"],
     ["\\includegraphics[width={0.4\\textwidth}] % note\n  {fi▮}", "file", "fi"],
     [String.raw`\addbibresource[location=local]{ref▮}`, "file", "ref"],
@@ -81,6 +103,9 @@ describe("LaTeX cursor context", () => {
 
   it.each([
     String.raw`\\cite{paper▮}`, String.raw`\cite{first} {ordinary▮}`,
+    String.raw`\cite{first}*{ordinary▮}`, String.raw`\cite{first} * {ordinary▮}`,
+    String.raw`\textbf*{ordinary▮}`, String.raw`\includegraphics * {ordinary▮}`,
+    String.raw`$\cite{first}*{ordinary▮}$`, String.raw`$\includegraphics**{fi▮}$`, String.raw`$\includegraphics*+{fi▮}$`,
     String.raw`\cite{first} \textbf{ordinary▮}`, String.raw`\setcitestyle{round▮}`,
     String.raw`\usepackage{nested{value▮}}`, String.raw`\documentclass{article} {ordinary▮}`,
     String.raw`\includegraphics[width={0.4\textwidth▮}]{figure.png}`,
@@ -117,6 +142,18 @@ describe("LaTeX cursor context", () => {
     const slice = vi.spyOn(state, "sliceDoc");
     expect(latexContextAt(state, position)).toMatchObject({ available: true, region: "text", argument: null });
     expect(slice).not.toHaveBeenCalled();
+  });
+
+  it("does not rescan preceding reference commands when typing inside an ordinary command argument", () => {
+    const denseReferences = Array.from({ length: 200 }, (_, i) => `\\cite{paper${i}} \\ref{fig:${i}}`).join(" ");
+    for (const tail of [String.raw`\caption{Detailed figure prose▮}`, String.raw`\textbf{Emphasized prose▮}`]) {
+      const { state, position } = fixture(`${denseReferences}\n${tail}`);
+      const slice = vi.spyOn(state, "sliceDoc");
+      expect(latexContextAt(state, position)).toMatchObject({ available: true, region: "text", argument: null });
+      expect(slice.mock.calls.length).toBeLessThanOrEqual(1);
+      expect(slice.mock.calls.every(([from = 0, to = state.doc.length]) => to - from <= 32)).toBe(true);
+      slice.mockRestore();
+    }
   });
 
   it("defers oversized standalone input instead of guessing its unparsed literal context", () => {
