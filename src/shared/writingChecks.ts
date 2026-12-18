@@ -7,3 +7,7 @@ export function supportsWritingChecks(path: string): boolean {
 export function supportsChktexChecks(path: string): boolean {
   return /\.(?:tex|sty|cls)$/i.test(path.trim());
 }
+
+export function projectDictionaryKey(word: string): string {
+  return word.trim().toLocaleLowerCase("en-US");
+}

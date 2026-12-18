@@ -1,6 +1,6 @@
 import { ApiError, api } from "./api";
 import { clientUuid } from "./uuid";
-import { supportsWritingChecks } from "../shared/writingChecks";
+import { projectDictionaryKey, supportsWritingChecks } from "../shared/writingChecks";
 import { mergeWritingIssues } from "./writingIssues";
 
 export interface RawHarperLint {
@@ -148,9 +148,9 @@ export async function mapLatexLints(source: string, customWords: string[], lints
   const cached = cachedLintResult(path, source, dictionary);
   if (cached) return cached;
   const offsets = scalarOffsets(source);
-  const projectWords = new Set(customWords.map((word) => word.trim().toLocaleLowerCase("en-US")).filter(Boolean));
+  const projectWords = new Set(customWords.map(projectDictionaryKey).filter(Boolean));
   const issues = mergeWritingIssues(lints.map((lint) => mapLint(source, lint, offsets)).filter((issue): issue is SpellCheckIssue =>
-    Boolean(issue && (issue.kind !== "spelling" || !projectWords.has(issue.word.trim().toLocaleLowerCase("en-US"))))));
+    Boolean(issue && (issue.kind !== "spelling" || !projectWords.has(projectDictionaryKey(issue.word))))));
   cacheLintResult(path, source, dictionary, issues);
   return issues;
 }

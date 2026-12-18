@@ -40,6 +40,7 @@ import type { LatexReference } from "../shared/latexReferences";
 import { isLatexReferenceKind } from "../shared/latexReferenceCommands";
 import { latexReferenceMarks, referenceNavigationSettings, type ReferenceNavigationSettings } from "./latexReferenceMarks";
 import type { SpellCheckIssue } from "./spellCheck";
+import { browserSpellCheckIgnores } from "./browserSpellCheck";
 import { SpellSuggestionsMenu, type WritingSuggestionAnchor } from "./SpellSuggestionsMenu";
 import type { AgentChange } from "../shared/agentProtocol";
 import { agentChangeMarks, agentChangeStart, setAgentChangeMarks } from "./agents/agentChangeMarks";
@@ -58,6 +59,7 @@ interface Props {
   focusComment: Comment | null;
   preferences: EditorPreferences;
   nativeSpellCheck: boolean;
+  dictionaryWords?: readonly string[];
   completionIndex: LatexCompletionIndex | null;
   spellCheckIssues: SpellCheckIssue[];
   spellCheckJump: SpellCheckJump | null;
@@ -191,7 +193,7 @@ function readSourceViewport(editor: EditorView): SourceViewport {
 
 export function LatexEditor({
   value, projectId, filePath, mainFile, readOnly, comments, focusComment, preferences, completionIndex, jumpTo, onSourceJumpHandled, searchRequest, onSearchRequestHandled,
-  nativeSpellCheck, spellCheckIssues, spellCheckJump, collaboration, onChange, onSelection, onAddComment, onSelectionHistory, onCommentClick, onSpellCheckReplace, onReferenceNavigate, onCursor,
+  nativeSpellCheck, dictionaryWords, spellCheckIssues, spellCheckJump, collaboration, onChange, onSelection, onAddComment, onSelectionHistory, onCommentClick, onSpellCheckReplace, onReferenceNavigate, onCursor,
   agentChanges = null, activeAgentChangeId = null, agentChangeReveal = null, onAgentChangesStale, onOpenAgentChange, onVimActiveFileChange,
   cursorMemory, cursorSourceReady = true
 }: Props) {
@@ -216,6 +218,9 @@ export function LatexEditor({
   onSearchRequestHandledRef.current = onSearchRequestHandled;
   const completionIndexRef = useRef(completionIndex);
   const appearance = useRef(new Compartment());
+  const nativeSpellIgnores = useRef(new Compartment());
+  const nativeSpellIgnoresExtension = useMemo(() => nativeSpellCheck
+    ? browserSpellCheckIgnores(isLatexEditorFile(filePath), dictionaryWords ?? []) : [], [nativeSpellCheck, filePath, dictionaryWords]);
   const referenceNavigation = useRef(new Compartment());
   const mathHover = useRef(new Compartment());
   const citationHover = useRef(new Compartment());
@@ -308,6 +313,7 @@ export function LatexEditor({
           ...defaultKeymap, indentWithTab, ...(collaboration ? [] : historyKeymap)]),
         ...(collaboration ? [yCollab(collaboration.text, collaboration.awareness, { undoManager: undoManager ?? false })] : []),
         editability.current.of(editabilityExtensions(readOnly, Boolean(undoManager))), appearance.current.of(editorAppearance(preferences, nativeSpellCheck, theme)),
+        nativeSpellIgnores.current.of(nativeSpellIgnoresExtension),
         EditorView.domEventHandlers({
           mousedown(event, editor) {
             const reference = referenceFromElement(event.target);
@@ -436,6 +442,10 @@ export function LatexEditor({
       }) : [])
     ] });
   }, [preferences, nativeSpellCheck, projectId, filePath, mainFile, i18n.resolvedLanguage, theme]);
+
+  useEffect(() => {
+    view.current?.dispatch({ effects: nativeSpellIgnores.current.reconfigure(nativeSpellIgnoresExtension) });
+  }, [nativeSpellIgnoresExtension]);
 
   // Appearance changes must not reinstall Vim or reset Insert/Visual mode.
   // Async results belong to one editor instance and one enable attempt.

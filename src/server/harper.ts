@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { maskLatexSource } from "./latexSpellMask.js";
+import { maskLatexSource } from "../shared/latexSpellMask.js";
 
 export interface RawHarperLint {
   start: number;

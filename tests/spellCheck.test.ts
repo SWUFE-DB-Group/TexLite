@@ -6,7 +6,7 @@ import {
   HarperUnavailableError,
   parseHarperCliOutput
 } from "../src/server/harper";
-import { maskLatexSource } from "../src/server/latexSpellMask";
+import { maskLatexSource } from "../src/shared/latexSpellMask";
 import { HarperLintSupersededError, lintLatex, mapLatexLints, type RawHarperLint } from "../src/client/spellCheck";
 import { supportsChktexChecks, supportsWritingChecks } from "../src/shared/writingChecks";
 

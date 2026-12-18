@@ -1832,7 +1832,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
         project={project} projectId={projectId} activeFile={activeFile} mainFile={activeMainFile} openTabs={openTabs}
         content={content} loadedFile={loadedFile} readOnly={readOnly} comments={comments}
         focusComment={focusComment} editorPreferences={editorPreferences} onVimActiveFileChange={setVimActiveFile} completionIndex={completionIndex}
-        nativeSpellCheck={spellingActive && (!harperActive || spellCheck.nativeFallback)} spellCheckIssues={spellCheck.issues}
+        nativeSpellCheck={spellingActive && (!harperActive || spellCheck.nativeFallback)} dictionaryWords={dictionaryWords} spellCheckIssues={spellCheck.issues}
         spellCheckJump={spellCheck.jump} sourceJump={sourceJump} onSourceJumpHandled={finishSourceJump} collaborativeText={collaborativeText}
         collaborationAwareness={collaboration.awareness} undoManager={activeFile && canTrackUndo ? collaboration.getUndoManager(activeFile) : undefined}
         editorNotice={editorNotice} activateTab={activateTab} closeTab={closeTab}

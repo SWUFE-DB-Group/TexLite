@@ -145,6 +145,52 @@ describe("workspace formatting confirmation", () => {
 });
 
 describe("workspace writing diagnostics", () => {
+  const spellcheckAt = (needle: string): string | null => {
+    const editor = view();
+    const position = editor.state.doc.toString().indexOf(needle);
+    expect(position).toBeGreaterThanOrEqual(0);
+    const { node } = editor.domAtPos(position + 1, 1);
+    const element = node instanceof Element ? node : node.parentElement;
+    return element?.closest("[spellcheck]")?.getAttribute("spellcheck") ?? null;
+  };
+
+  it("excludes LaTeX syntax and project words without disabling spellcheck in prose", async () => {
+    const source = "😀 \\textbf{recieve} \\cite{paperkey} $varname$ Projectword ProjectwordTail\n"
+      + "\\begin{equation}\nmathword\n\\end{equation}\nMore prose.";
+    text.delete(0, text.length);
+    text.insert(0, source);
+    await render(false, { nativeSpellCheck: true, dictionaryWords: ["projectword"], content: source });
+    await act(async () => vi.dynamicImportSettled());
+    for (const ignored of ["textbf", "paperkey", "varname", "Projectword", "mathword"]) {
+      expect(spellcheckAt(ignored)).toBe("false");
+    }
+    for (const prose of ["recieve", "ProjectwordTail", "prose"]) expect(spellcheckAt(prose)).toBe("true");
+    expect(view().state.doc.toString()).toBe(source);
+
+    await render(false, { nativeSpellCheck: true, dictionaryWords: [], content: source });
+    expect(spellcheckAt("Projectword")).toBe("true");
+    expect(spellcheckAt("paperkey")).toBe("false");
+  });
+
+  it("applies project words to plain text and refreshes exclusions after edits", async () => {
+    const source = "Plain text \\textbf and DomainWord.";
+    text.delete(0, text.length);
+    text.insert(0, source);
+    await render(false, { activeFile: "notes.txt", loadedFile: "notes.txt", nativeSpellCheck: true, dictionaryWords: ["domainword"], content: source });
+    await act(async () => vi.dynamicImportSettled());
+    expect(spellcheckAt("textbf")).toBe("true");
+    expect(spellcheckAt("DomainWord")).toBe("false");
+    vi.useFakeTimers();
+    try {
+      await act(async () => {
+        view().dispatch({ changes: { from: view().state.doc.length, insert: "\nDOMAINWORD again." } });
+        vi.advanceTimersByTime(250);
+      });
+      expect(spellcheckAt("DOMAINWORD")).toBe("false");
+      expect(spellcheckAt("again")).toBe("true");
+    } finally { vi.useRealTimers(); }
+  });
+
   it("preserves existing marks and right-click suggestions when changing the editor language", async () => {
     const language = i18n.language;
     const issue = { from: 9, to: 15, word: "source", kind: "grammar" as const, message: "Use a clearer word.", suggestions: ["text"] };

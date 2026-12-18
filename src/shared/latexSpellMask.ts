@@ -1,4 +1,4 @@
-import { literalEnvironmentNames } from "../shared/latexLiterals.js";
+import { literalEnvironmentNames } from "./latexLiterals.js";
 
 interface Span {
   from: number;

@@ -1480,7 +1480,7 @@
     "fontSize": "字型大小",
     "lineHeight": "行間距",
     "dictionary": "專案字典",
-    "dictionaryDescription": "Harper 會忽略這些單字的拼字問題。專案成員共用此字典。",
+    "dictionaryDescription": "Harper 和瀏覽器的拼字檢查會略過這些字詞。專案成員共用此字典。",
     "dictionaryPlaceholder": "新增自訂單字",
     "addWord": "新增單字",
     "dictionaryEmpty": "尚未新增自訂單字。",

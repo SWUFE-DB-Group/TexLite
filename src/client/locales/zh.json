@@ -672,7 +672,7 @@
     "spellCheckLocateCurrent": "定位当前写作问题",
     "noIssuesFromCompletedChecks": "已完成的检查未发现问题。",
     "fontFamily": "英文字体", "fontSize": "字体大小", "lineHeight": "行间距",
-    "dictionary": "项目词典", "dictionaryDescription": "Harper 会忽略这些单词的拼写问题。项目成员共享此词典。", "dictionaryPlaceholder": "添加自定义词", "addWord": "添加词", "dictionaryEmpty": "暂未添加自定义词。",
+    "dictionary": "项目词典", "dictionaryDescription": "Harper 和浏览器拼写检查会跳过这些词。项目成员共享此词典。", "dictionaryPlaceholder": "添加自定义词", "addWord": "添加词", "dictionaryEmpty": "暂未添加自定义词。",
     "harperCliStatus": { "checking": "检测中", "available": "可用", "unavailable": "不可用", "error": "状态未知" }, "harperCliRetry": "重新检测 Harper CLI",
     "showTooltips": "显示界面悬停提示",
     "joinParagraphLines": "格式化时合并段内换行",

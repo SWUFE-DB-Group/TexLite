@@ -683,7 +683,7 @@
     "spellCheckLocateCurrent": "Locate current writing issue",
     "noIssuesFromCompletedChecks": "No issues from completed checks.",
     "fontFamily": "English font", "fontSize": "Font size", "lineHeight": "Line spacing",
-    "dictionary": "Project dictionary", "dictionaryDescription": "Ignore Harper spelling issues for these words. Shared with project members.", "dictionaryPlaceholder": "Add a custom word", "addWord": "Add word", "dictionaryEmpty": "No custom words yet.",
+    "dictionary": "Project dictionary", "dictionaryDescription": "Skip these words in Harper and browser spellchecking. Shared with project members.", "dictionaryPlaceholder": "Add a custom word", "addWord": "Add word", "dictionaryEmpty": "No custom words yet.",
     "harperCliStatus": { "checking": "Checking", "available": "Available", "unavailable": "Unavailable", "error": "Status unknown" }, "harperCliRetry": "Recheck Harper CLI",
     "showTooltips": "Show interface tooltips",
     "joinParagraphLines": "Join paragraph lines when formatting",
