@@ -1,4 +1,6 @@
 import { spawnSync } from "node:child_process";
+import { access, rm } from "node:fs/promises";
+import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   HarperLintSupersededError as ServerHarperLintSupersededError,
@@ -32,6 +34,8 @@ function deferred(): { promise: Promise<void>; resolve: () => void } {
 class DelayedHarperService extends HarperService {
   probeRunCount = 0;
   readonly firstLintStarted = deferred();
+  readonly lintArgs: string[][] = [];
+  readonly lintSignals: Array<AbortSignal | undefined> = [];
   private readonly releaseFirstLint = deferred();
   private lintRuns = 0;
 
@@ -43,15 +47,30 @@ class DelayedHarperService extends HarperService {
     this.releaseFirstLint.resolve();
   }
 
-  protected override async runCommand(args: string[], _timeoutMs: number, _outputLimit: number): Promise<{ code: number | null; stdout: string; stderr: string }> {
+  protected override async runCommand(
+    args: string[],
+    _timeoutMs: number,
+    _outputLimit: number,
+    signal?: AbortSignal
+  ): Promise<{ code: number | null; stdout: string; stderr: string }> {
     if (args[0] === "--version") {
       this.probeRunCount += 1;
       return { code: 0, stdout: "harper-cli test", stderr: "" };
     }
     this.lintRuns += 1;
+    this.lintArgs.push(args);
+    this.lintSignals.push(signal);
     if (this.lintRuns === 1) {
       this.firstLintStarted.resolve();
-      await this.releaseFirstLint.promise;
+      await new Promise<void>((resolve, reject) => {
+        const onAbort = () => reject(Object.assign(new Error("Aborted"), { name: "AbortError" }));
+        if (signal?.aborted) return onAbort();
+        signal?.addEventListener("abort", onAbort, { once: true });
+        void this.releaseFirstLint.promise.then(() => {
+          signal?.removeEventListener("abort", onAbort);
+          resolve();
+        });
+      });
     }
     return { code: 0, stdout: "[]", stderr: "" };
   }
@@ -693,6 +712,123 @@ Visible wrng prose.`;
     } finally {
       await harper.dispose();
     }
+  });
+
+  it("runs distinct browser lanes concurrently without blocking behind a slow check", async () => {
+    const harper = new DelayedHarperService();
+    try {
+      const slowLane = harper.lint("Slow lane document.", "main.tex", "project\0user-a\0tab-1\0main.tex", 1);
+      await harper.firstLintStarted.promise;
+
+      // Another user/tab completes immediately even while the first lane is still blocked.
+      await expect(harper.lint("Fast lane document.", "main.tex", "project\0user-b\0tab-2\0main.tex", 1)).resolves.toEqual([]);
+      expect(harper.lintRunCount).toBe(2);
+
+      harper.releaseFirstLintRun();
+      await expect(slowLane).resolves.toEqual([]);
+    } finally {
+      await harper.dispose();
+    }
+  });
+
+  it("aborts a running Harper check only when all waiting callers abort and reuses its scratch dir", async () => {
+    const harper = new DelayedHarperService();
+    let scratchDir = "";
+    try {
+      const firstController = new AbortController();
+      const secondController = new AbortController();
+      const first = harper.lint("Abortable shared doc.", "main.tex", "project\0user\0tab-a\0main.tex", 1, firstController.signal);
+      await harper.firstLintStarted.promise;
+      const second = harper.lint("Abortable shared doc.", "main.tex", "project\0user\0tab-b\0main.tex", 1, secondController.signal);
+
+      // Aborting one tab keeps the shared run alive for the surviving tab.
+      firstController.abort();
+      await expect(first).rejects.toMatchObject({ name: "AbortError" });
+      expect(harper.lintSignals[0]?.aborted).toBe(false);
+
+      // Aborting the last tab cancels the running subprocess immediately.
+      secondController.abort();
+      await expect(second).rejects.toMatchObject({ name: "AbortError" });
+      expect(harper.lintSignals[0]?.aborted).toBe(true);
+
+      // Consecutive checks reuse the same private scratch directory and recover if pruned.
+      await expect(harper.lint("First scratch check.", "main.tex", "project\0user\0tab-c\0main.tex", 1)).resolves.toEqual([]);
+      await expect(harper.lint("Second scratch check.", "main.tex", "project\0user\0tab-c\0main.tex", 2)).resolves.toEqual([]);
+      const firstInput = harper.lintArgs[1]?.at(-1) ?? "";
+      const secondInput = harper.lintArgs[2]?.at(-1) ?? "";
+      scratchDir = path.dirname(firstInput);
+      expect(path.dirname(secondInput)).toBe(scratchDir);
+      expect(firstInput).not.toBe(secondInput);
+      await expect(access(firstInput)).rejects.toThrow();
+
+      // Simulate an external temp-dir cleaner deleting the scratch dir while
+      // three concurrent checks run across distinct lanes: all three must share
+      // one recreated directory instead of leaving orphan directories behind.
+      await rm(scratchDir, { recursive: true, force: true });
+      await expect(Promise.all([
+        harper.lint("Recovered concurrent 1.", "main.tex", "project\0user\0tab-c\0main.tex", 3),
+        harper.lint("Recovered concurrent 2.", "main.tex", "project\0user\0tab-d\0main.tex", 1),
+        harper.lint("Recovered concurrent 3.", "main.tex", "project\0user\0tab-e\0main.tex", 1)
+      ])).resolves.toEqual([[], [], []]);
+      const recoveredDirs = new Set(harper.lintArgs.slice(3, 6).map((args) => path.dirname(args.at(-1) ?? "")));
+      expect(recoveredDirs.size).toBe(1);
+      const [recoveredDir] = [...recoveredDirs];
+      expect(recoveredDir).not.toBe(scratchDir);
+      scratchDir = recoveredDir;
+    } finally {
+      harper.releaseFirstLintRun();
+      await harper.dispose();
+    }
+    if (scratchDir) await expect(access(scratchDir)).rejects.toThrow();
+  });
+
+  it("starts a shared queued Harper check as soon as an idle lane joins, without unbinding the busy lane", async () => {
+    const harper = new DelayedHarperService();
+    try {
+      const laneA = "project\0user-a\0shared-order\0main.tex";
+      const laneB = "project\0user-b\0shared-order\0main.tex";
+      const runningX = harper.lint("Doc X slow", "main.tex", laneA, 1);
+      await harper.firstLintStarted.promise;
+
+      // Lane A queues Doc Y behind its busy Doc X; then idle Lane B joins Doc Y.
+      const queuedByA = harper.lint("Doc Y shared", "main.tex", laneA, 2);
+      const sharedByB = harper.lint("Doc Y shared", "main.tex", laneB, 1);
+
+      // Doc Y must run immediately for idle Lane B without waiting for Doc X or A cancelling Y.
+      await expect(Promise.all([queuedByA, sharedByB])).resolves.toEqual([[], []]);
+      expect(harper.lintRunCount).toBe(2);
+
+      // Lane A is still bound to running Doc X, so a later Doc Z waits behind Doc X
+      // and can still be superseded by Doc W before Doc X finishes.
+      const obsoleteZ = harper.lint("Doc Z obsolete", "main.tex", laneA, 3);
+      const obsoleteExpectation = expect(obsoleteZ).rejects.toBeInstanceOf(ServerHarperLintSupersededError);
+      const latestW = harper.lint("Doc W latest", "main.tex", laneA, 4);
+      await obsoleteExpectation;
+      expect(harper.lintRunCount).toBe(2);
+
+      harper.releaseFirstLintRun();
+      await expect(Promise.all([runningX, latestW])).resolves.toEqual([[], []]);
+      expect(harper.lintRunCount).toBe(3);
+    } finally {
+      harper.releaseFirstLintRun();
+      await harper.dispose();
+    }
+  });
+
+  it("forwards AbortSignal from lintLatex and rejects already-aborted requests without fetching", async () => {
+    const fetch = vi.fn(async (_url: RequestInfo | URL, _options?: RequestInit) => Response.json({ lints: [] }));
+    vi.stubGlobal("fetch", fetch);
+
+    const activeController = new AbortController();
+    await expect(lintLatex("project", "main.tex", "Abort signal probe.", [], activeController.signal)).resolves.toEqual([]);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetch.mock.calls[0]?.[1]?.signal).toBe(activeController.signal);
+
+    const aborted = new AbortController();
+    aborted.abort();
+    await expect(lintLatex("project", "main.tex", "Uncached aborted probe.", [], aborted.signal))
+      .rejects.toMatchObject({ name: "AbortError" });
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 
   it("maps Unicode scalar offsets and preserves grammar suggestions", async () => {

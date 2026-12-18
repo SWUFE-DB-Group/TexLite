@@ -410,6 +410,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
   const harperActive = writingSourceReady && spellingActive && spellingProvider === "harper" && harperAvailable;
   const chktex = useChktex({
     active: chktexActive,
+    enabled: Boolean(project?.chktexEnabled),
     projectId,
     activeFile,
     content,

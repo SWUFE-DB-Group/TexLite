@@ -446,17 +446,46 @@ export function ignoredLatexRanges(source: string): Span[] {
 /** Replace syntax with spaces while retaining Unicode-scalar offsets and line breaks. */
 export function maskLatexSource(source: string): string {
   const ranges = ignoredLatexRanges(source);
-  const chars: string[] = [];
-  let offset = 0;
-  let rangeIndex = 0;
-  for (const character of source) {
-    while (rangeIndex < ranges.length && ranges[rangeIndex].to <= offset) rangeIndex += 1;
-    const range = ranges[rangeIndex];
-    const masked = range && range.from <= offset && offset < range.to && character !== "\n" && character !== "\r";
+  if (!ranges.length) return source;
+  const chunks: string[] = [];
+  let cursor = 0;
+  for (const range of ranges) {
+    const start = Math.max(cursor, range.from);
+    const end = Math.min(source.length, range.to);
+    if (end <= start) continue;
+    if (start > cursor) chunks.push(source.slice(cursor, start));
     // `harper-cli` reports Unicode scalar positions. One space for every
-    // source scalar keeps diagnostics aligned after masked astral characters.
-    chars.push(masked ? " " : character);
-    offset += character.length;
+    // masked source scalar (while keeping `\n` and `\r` verbatim) keeps
+    // diagnostics aligned after masked astral characters.
+    let spaces = 0;
+    let index = start;
+    while (index < end) {
+      const code = source.charCodeAt(index);
+      if (code === 10 /* \n */ || code === 13 /* \r */) {
+        if (spaces > 0) {
+          chunks.push(" ".repeat(spaces));
+          spaces = 0;
+        }
+        const breakStart = index;
+        do {
+          index += 1;
+        } while (index < end && (source.charCodeAt(index) === 10 || source.charCodeAt(index) === 13));
+        chunks.push(source.slice(breakStart, index));
+        continue;
+      }
+      spaces += 1;
+      if (code >= 0xd800 && code <= 0xdbff && index + 1 < source.length) {
+        const next = source.charCodeAt(index + 1);
+        if (next >= 0xdc00 && next <= 0xdfff) {
+          index += 2;
+          continue;
+        }
+      }
+      index += 1;
+    }
+    if (spaces > 0) chunks.push(" ".repeat(spaces));
+    cursor = index;
   }
-  return chars.join("");
+  if (cursor < source.length) chunks.push(source.slice(cursor));
+  return chunks.join("");
 }

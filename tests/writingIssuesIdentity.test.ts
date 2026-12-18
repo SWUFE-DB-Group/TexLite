@@ -3,14 +3,14 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { lintLatex, type SpellCheckIssue } from "../src/client/spellCheck";
-import { lintChktex } from "../src/client/chktex";
+import { clearChktexCache, lintChktex } from "../src/client/chktex";
 import { useChktex } from "../src/client/workspace/useChktex";
 import { useSpellCheck } from "../src/client/workspace/useSpellCheck";
 import { WritingCheckResults } from "../src/client/workspace/WritingCheckResults";
 import i18n from "../src/client/i18n";
 
 vi.mock("../src/client/spellCheck", async (original) => ({ ...await original<typeof import("../src/client/spellCheck")>(), lintLatex: vi.fn() }));
-vi.mock("../src/client/chktex", async (original) => ({ ...await original<typeof import("../src/client/chktex")>(), lintChktex: vi.fn() }));
+vi.mock("../src/client/chktex", async (original) => ({ ...await original<typeof import("../src/client/chktex")>(), lintChktex: vi.fn(), clearChktexCache: vi.fn() }));
 
 describe("writing issue identity", () => {
   let host: HTMLDivElement;
@@ -21,6 +21,7 @@ describe("writing issue identity", () => {
     vi.useFakeTimers();
     vi.mocked(lintLatex).mockReset();
     vi.mocked(lintChktex).mockReset();
+    vi.mocked(clearChktexCache).mockReset();
     host = document.createElement("div");
     root = createRoot(host);
   });
@@ -253,5 +254,64 @@ describe("writing issue identity", () => {
     expect(lintChktex).toHaveBeenCalledTimes(2);
     expect(check.overview.statuses.chktex).toBe("ready");
     expect(check.issues).toContainEqual(earlier);
+  });
+
+  it("aborts in-flight Harper and ChkTeX requests on edit without marking them failed", async () => {
+    const harperSignals: Array<AbortSignal | undefined> = [];
+    const chktexSignals: Array<AbortSignal | undefined> = [];
+    const abortablePending = (signals: Array<AbortSignal | undefined>) =>
+      (_project: string, _path: string, _source: string, ...rest: unknown[]) => {
+        const signal = rest.find((arg): arg is AbortSignal => arg instanceof AbortSignal);
+        signals.push(signal);
+        return new Promise<SpellCheckIssue[]>((_resolve, reject) => {
+          const onAbort = () => reject(Object.assign(new Error("Aborted"), { name: "AbortError" }));
+          if (signal?.aborted) return onAbort();
+          signal?.addEventListener("abort", onAbort, { once: true });
+        });
+      };
+    vi.mocked(lintLatex)
+      .mockImplementationOnce(abortablePending(harperSignals) as never)
+      .mockResolvedValueOnce([issue]);
+    vi.mocked(lintChktex)
+      .mockImplementationOnce(abortablePending(chktexSignals) as never)
+      .mockResolvedValueOnce([earlier]);
+
+    await render(true, "First draft");
+    await advance(2_000);
+    expect(harperSignals).toHaveLength(1);
+    expect(chktexSignals).toHaveLength(1);
+    expect(harperSignals[0]?.aborted).toBe(false);
+    expect(chktexSignals[0]?.aborted).toBe(false);
+
+    // Editing immediately aborts both in-flight requests without triggering failure/fallback.
+    await render(true, "Second draft");
+    expect(harperSignals[0]?.aborted).toBe(true);
+    expect(chktexSignals[0]?.aborted).toBe(true);
+    expect(check.nativeFallback).toBe(false);
+    expect(check.overview.statuses).toEqual({ harper: "checking", chktex: "checking" });
+
+    // Once the new edit settles, both checks succeed cleanly.
+    await advance(2_000);
+    expect(check.overview.statuses).toEqual({ harper: "ready", chktex: "ready" });
+    expect(check.issues).toHaveLength(2);
+  });
+
+  it("clears the project ChkTeX cache when the project setting toggles, not on file switches", async () => {
+    vi.mocked(lintChktex).mockResolvedValue([earlier]);
+    const ToggleProbe = ({ enabled, active, file }: { enabled: boolean; active: boolean; file: string }) => {
+      useChktex({ active, enabled, projectId: "proj-toggle", activeFile: file, content: "Word -- word." });
+      return null;
+    };
+
+    await act(async () => root.render(createElement(ToggleProbe, { enabled: true, active: true, file: "main.tex" })));
+    await act(async () => root.render(createElement(ToggleProbe, { enabled: true, active: false, file: "refs.bib" })));
+    await act(async () => root.render(createElement(ToggleProbe, { enabled: true, active: true, file: "main.tex" })));
+    await act(async () => { await vi.dynamicImportSettled(); });
+    expect(clearChktexCache).not.toHaveBeenCalled();
+
+    // Disabling and re-enabling the project setting invalidates the project cache.
+    await act(async () => root.render(createElement(ToggleProbe, { enabled: false, active: false, file: "main.tex" })));
+    await act(async () => { await vi.dynamicImportSettled(); });
+    expect(clearChktexCache).toHaveBeenCalledWith("proj-toggle");
   });
 });

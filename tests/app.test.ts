@@ -447,7 +447,7 @@ describe("texLite application", () => {
       payload: { path: "main.tex", source: "\\documentclass{article}\n", clientId: randomUUID(), sequence: 1 }
     });
     expect(disabled.statusCode).toBe(200);
-    expect(disabled.json()).toEqual({ issues: [] });
+    expect(disabled.json()).toEqual({ issues: [], disabled: true });
     const enabled = await app.inject({ method: "PATCH", url: `/api/projects/${projectId}`, headers: { cookie }, payload: { chktexEnabled: true } });
     expect(enabled.statusCode).toBe(200);
     const checked = await app.inject({
@@ -484,7 +484,7 @@ describe("texLite application", () => {
       method: "POST", url, headers: { cookie }, payload: { ...source, clientId: randomUUID(), sequence: 1 }
     });
     expect(current.statusCode).toBe(200);
-    expect(current.json()).toEqual(endpoint === "spellcheck" ? { lints: [] } : { issues: [] });
+    expect(current.json()).toEqual(endpoint === "spellcheck" ? { lints: [] } : { issues: [], disabled: true });
   });
 
   it.each(["spellcheck", "chktex"] as const)("rejects malformed %s identifiers rather than creating a fallback session lane", async (endpoint) => {

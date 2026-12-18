@@ -542,9 +542,14 @@ export function registerProjectCatalogRoutes(app: FastifyInstance, context: Proj
     // with the page-local client ID so each new editor can replace only its
     // own obsolete waiting work.
     const lane = `${id}\0${user.id}\0${clientId}\0${filePath}`;
+    const controller = new AbortController();
+    const disconnect = () => { if (!reply.raw.writableEnded) controller.abort(); };
+    reply.raw.once("close", disconnect);
+    if (reply.raw.destroyed) disconnect();
     try {
-      return { lints: await harper.lint(source, filePath, lane, sequence) };
+      return { lints: await harper.lint(source, filePath, lane, sequence, controller.signal) };
     } catch (error) {
+      if (controller.signal.aborted) return reply.hijack();
       if (error instanceof HarperLintSupersededError) {
         return apiError(reply, 409, "SPELLCHECK_SUPERSEDED");
       }
@@ -553,6 +558,8 @@ export function registerProjectCatalogRoutes(app: FastifyInstance, context: Proj
       if (error instanceof HarperUnavailableError) request.log.debug({ projectId: id }, "Host Harper CLI unavailable; using browser fallback");
       else request.log.error({ err: error, projectId: id }, "Harper writing check failed");
       return apiError(reply, 503, "HARPER_UNAVAILABLE");
+    } finally {
+      reply.raw.off("close", disconnect);
     }
   });
 
@@ -573,7 +580,7 @@ export function registerProjectCatalogRoutes(app: FastifyInstance, context: Proj
       || typeof sequence !== "number" || !Number.isSafeInteger(sequence) || sequence <= 0) {
       return apiError(reply, 400, "CHK_TEX_SOURCE_INVALID");
     }
-    if (!project.chktex_enabled) return { issues: [] };
+    if (!project.chktex_enabled) return { issues: [], disabled: true };
     if (Buffer.byteLength(source, "utf8") > maxCollaborativeFileBytes(config)) {
       return apiError(reply, 413, "CHK_TEX_SOURCE_TOO_LARGE");
     }
@@ -585,9 +592,14 @@ export function registerProjectCatalogRoutes(app: FastifyInstance, context: Proj
     }
     if (!supportsChktexChecks(filePath)) return { issues: [] };
     const lane = `${id}\0${user.id}\0${clientId}\0${filePath}`;
+    const controller = new AbortController();
+    const disconnect = () => { if (!reply.raw.writableEnded) controller.abort(); };
+    reply.raw.once("close", disconnect);
+    if (reply.raw.destroyed) disconnect();
     try {
-      return { issues: await chktex.lint(source, filePath, lane, sequence) };
+      return { issues: await chktex.lint(source, filePath, lane, sequence, controller.signal) };
     } catch (error) {
+      if (controller.signal.aborted) return reply.hijack();
       if (error instanceof ChktexLintSupersededError) return apiError(reply, 409, "CHK_TEX_SUPERSEDED");
       if (error instanceof ChktexUnavailableError) {
         request.log.debug({ projectId: id }, "Optional ChkTeX command unavailable");
@@ -595,6 +607,8 @@ export function registerProjectCatalogRoutes(app: FastifyInstance, context: Proj
         request.log.error({ err: error, projectId: id }, "ChkTeX writing check failed");
       }
       return apiError(reply, 503, "CHK_TEX_UNAVAILABLE");
+    } finally {
+      reply.raw.off("close", disconnect);
     }
   });
 

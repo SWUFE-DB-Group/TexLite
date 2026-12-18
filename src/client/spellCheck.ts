@@ -50,11 +50,38 @@ export function isHarperLintSupersededError(error: unknown): error is HarperLint
   return error instanceof HarperLintSupersededError;
 }
 
-function scalarOffsets(source: string): number[] {
+function abortError(signal?: AbortSignal): Error {
+  if (signal?.reason instanceof Error) return signal.reason;
+  const error = new Error("The operation was aborted.");
+  error.name = "AbortError";
+  return error;
+}
+
+function hasSurrogatePair(source: string): boolean {
+  for (let index = 0; index < source.length - 1; index += 1) {
+    const code = source.charCodeAt(index);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = source.charCodeAt(index + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) return true;
+    }
+  }
+  return false;
+}
+
+function scalarOffsets(source: string, maxScalar: number): number[] {
   const offsets = [0];
   let offset = 0;
-  for (const character of source) {
-    offset += character.length;
+  while (offset < source.length && offsets.length <= maxScalar) {
+    const code = source.charCodeAt(offset);
+    if (code >= 0xd800 && code <= 0xdbff && offset + 1 < source.length) {
+      const next = source.charCodeAt(offset + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        offset += 2;
+        offsets.push(offset);
+        continue;
+      }
+    }
+    offset += 1;
     offsets.push(offset);
   }
   return offsets;
@@ -64,11 +91,18 @@ function dictionaryKey(words: string[]): string {
   return [...new Set(words.map((word) => word.trim()).filter(Boolean))].sort((left, right) => left.localeCompare(right)).join("\u0000");
 }
 
-async function requestHarperLints(projectId: string, path: string, source: string, sequence: number): Promise<RawHarperLint[]> {
+async function requestHarperLints(
+  projectId: string,
+  path: string,
+  source: string,
+  sequence: number,
+  signal?: AbortSignal
+): Promise<RawHarperLint[]> {
   try {
     const result = await api<{ lints: RawHarperLint[] }>(`/api/projects/${projectId}/spellcheck`, {
       method: "POST",
-      body: JSON.stringify({ path, source, clientId: writingCheckClientId, sequence })
+      body: JSON.stringify({ path, source, clientId: writingCheckClientId, sequence }),
+      signal
     });
     return result.lints;
   } catch (error) {
@@ -82,27 +116,30 @@ async function requestHarperLints(projectId: string, path: string, source: strin
   }
 }
 
-function resolveLintSpan(source: string, lint: RawHarperLint, scalarOffsetsMap: number[]): Span | null {
+function resolveLintSpan(source: string, lint: RawHarperLint, scalarOffsetsMap: number[] | null): Span | null {
   if (!lint.problem) return null;
   const direct = { from: lint.start, to: lint.end };
-  const scalar = {
-    from: scalarOffsetsMap[lint.start] ?? -1,
-    to: scalarOffsetsMap[lint.end] ?? -1
-  };
-  const valid = (candidate: Span): boolean => candidate.from >= 0 && candidate.to > candidate.from && candidate.to <= source.length;
+  const valid = (candidate: Span): boolean => Number.isInteger(candidate.from) && Number.isInteger(candidate.to)
+    && candidate.from >= 0 && candidate.to > candidate.from && candidate.to <= source.length;
   const matches = (candidate: Span): boolean => valid(candidate) && source.slice(candidate.from, candidate.to) === lint.problem;
 
-  // `harper-cli` reports Unicode scalar positions. The server-side mask keeps
-  // that coordinate system intact even when it hides an astral character.
-  if (matches(scalar)) return scalar;
-  // Retain a narrow compatibility fallback for a CLI release that may report
-  // UTF-16 offsets, but never accept an unverified range. A mismatch means
-  // Harper linted masked LaTeX syntax rather than source prose.
+  if (scalarOffsetsMap) {
+    const scalar = {
+      from: scalarOffsetsMap[lint.start] ?? -1,
+      to: scalarOffsetsMap[lint.end] ?? -1
+    };
+    // `harper-cli` reports Unicode scalar positions. The server-side mask keeps
+    // that coordinate system intact even when it hides an astral character.
+    if (matches(scalar)) return scalar;
+  }
+  // When the document has no surrogate pairs, scalar positions equal UTF-16
+  // offsets directly. Also retain a narrow compatibility fallback for a CLI
+  // release that may report UTF-16 offsets, never accepting an unverified range.
   if (matches(direct)) return direct;
   return null;
 }
 
-function mapLint(source: string, lint: RawHarperLint, offsets: number[]): SpellCheckIssue | null {
+function mapLint(source: string, lint: RawHarperLint, offsets: number[] | null): SpellCheckIssue | null {
   const resolved = resolveLintSpan(source, lint, offsets);
   if (!resolved) return null;
   const { from, to } = resolved;
@@ -147,7 +184,19 @@ export async function mapLatexLints(source: string, customWords: string[], lints
   const dictionary = dictionaryKey(customWords);
   const cached = cachedLintResult(path, source, dictionary);
   if (cached) return cached;
-  const offsets = scalarOffsets(source);
+  if (!lints.length) {
+    const empty: SpellCheckIssue[] = [];
+    cacheLintResult(path, source, dictionary, empty);
+    return empty;
+  }
+  let offsets: number[] | null = null;
+  if (hasSurrogatePair(source)) {
+    let maxScalar = 0;
+    for (const lint of lints) {
+      if (Number.isInteger(lint.end) && lint.end > maxScalar) maxScalar = lint.end;
+    }
+    offsets = scalarOffsets(source, maxScalar);
+  }
   const projectWords = new Set(customWords.map(projectDictionaryKey).filter(Boolean));
   const issues = mergeWritingIssues(lints.map((lint) => mapLint(source, lint, offsets)).filter((issue): issue is SpellCheckIssue =>
     Boolean(issue && (issue.kind !== "spelling" || !projectWords.has(projectDictionaryKey(issue.word))))));
@@ -155,11 +204,18 @@ export async function mapLatexLints(source: string, customWords: string[], lints
   return issues;
 }
 
-async function lintLatexNow(projectId: string, path: string, source: string, customWords: string[]): Promise<SpellCheckIssue[]> {
+async function lintLatexNow(
+  projectId: string,
+  path: string,
+  source: string,
+  customWords: string[],
+  signal?: AbortSignal
+): Promise<SpellCheckIssue[]> {
+  if (signal?.aborted) throw abortError(signal);
   const dictionary = dictionaryKey(customWords);
   const cached = cachedLintResult(path, source, dictionary);
   if (cached) return cached;
-  const lints = await requestHarperLints(projectId, path, source, ++writingCheckSequence);
+  const lints = await requestHarperLints(projectId, path, source, ++writingCheckSequence, signal);
   return mapLatexLints(source, customWords, lints, path);
 }
 
@@ -167,7 +223,13 @@ async function lintLatexNow(projectId: string, path: string, source: string, cus
  * Submit every debounced revision promptly. The server owns per-tab queue
  * supersession, while the workspace hook ignores results for stale content.
  */
-export function lintLatex(projectId: string, path: string, source: string, customWords: string[] = []): Promise<SpellCheckIssue[]> {
+export function lintLatex(
+  projectId: string,
+  path: string,
+  source: string,
+  customWords: string[] = [],
+  signal?: AbortSignal
+): Promise<SpellCheckIssue[]> {
   if (!supportsWritingChecks(path)) return Promise.resolve([]);
-  return lintLatexNow(projectId, path, source, customWords);
+  return lintLatexNow(projectId, path, source, customWords, signal);
 }

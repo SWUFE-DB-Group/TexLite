@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { isAbortError } from "../api";
 import type { SpellCheckJump } from "../LatexEditor";
 import type { SpellCheckIssue } from "../spellCheck";
 import { mergeWritingIssues, writingIssueKey, type WritingCheckOverview, type WritingCheckResult, type WritingCheckStatus } from "../writingIssues";
@@ -67,6 +68,7 @@ export function useSpellCheck({ active, harperEnabled = true, projectId, activeF
     const file = activeFile;
     const expectedRevision = contentRevision;
     let cancelled = false;
+    const controller = new AbortController();
     const isStale = () => cancelled || currentRequest !== request.current
       || contentRef.current !== source || activeFileRef.current !== file
       || (liveRevisionRef !== undefined && liveRevisionRef.current !== expectedRevision);
@@ -77,15 +79,15 @@ export function useSpellCheck({ active, harperEnabled = true, projectId, activeF
           if (isStale()) return;
           let nextIssues: SpellCheckIssue[];
           try {
-            nextIssues = await lintLatex(projectId, file, source, dictionaryWords);
+            nextIssues = await lintLatex(projectId, file, source, dictionaryWords, controller.signal);
           } catch (error) {
-            if (isHarperLintSupersededError(error)) return;
+            if (isAbortError(error) || isHarperLintSupersededError(error)) return;
             throw error;
           }
           if (isStale()) return;
           setResult({ projectId, file, source, dictionaryWords, issues: nextIssues });
-        } catch {
-          if (isStale()) return;
+        } catch (error) {
+          if (isAbortError(error) || isStale()) return;
           setResult(null);
           setFailed(true);
         }
@@ -94,6 +96,7 @@ export function useSpellCheck({ active, harperEnabled = true, projectId, activeF
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
+      controller.abort();
     };
   }, [active, harperEnabled, projectId, activeFile, content, contentRevision, liveRevisionRef, dictionaryWords, failed]);
 
