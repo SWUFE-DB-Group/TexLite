@@ -1,7 +1,9 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import http from "node:http";
 import { randomUUID } from "node:crypto";
+import { PassThrough } from "node:stream";
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import type { FastifyInstance } from "fastify";
 import * as Y from "yjs";
@@ -408,5 +410,337 @@ describe("anonymous project reading", () => {
     });
     expect(await closed).toBe(1008); expect(connect).not.toHaveBeenCalled(); doc.destroy();
     expect(fs.readFileSync(path.join(sourceRoot(config, projectId), "main.tex"), "utf8")).toBe(source);
+  });
+
+  it("releases the project queue and collaboration snapshot barrier before streaming /resource", async () => {
+    const link = await create(), { url } = parts(link), cookie = await grant(link);
+    const figurePath = path.join(sourceRoot(config, projectId), "figure.pdf");
+    const originalBytes = "%PDF-1.4\n" + "0123456789".repeat(512);
+    fs.writeFileSync(figurePath, originalBytes);
+
+    let activeBarriers = 0;
+    const origBegin = CollaborationService.prototype.beginSnapshotBarrier;
+    const origEnd = CollaborationService.prototype.endSnapshotBarrier;
+    vi.spyOn(CollaborationService.prototype, "beginSnapshotBarrier").mockImplementation(function (this: CollaborationService, id) {
+      if (id === projectId) activeBarriers += 1;
+      return origBegin.call(this, id);
+    });
+    vi.spyOn(CollaborationService.prototype, "endSnapshotBarrier").mockImplementation(function (this: CollaborationService, id) {
+      if (id === projectId) activeBarriers -= 1;
+      return origEnd.call(this, id);
+    });
+
+    let streamStarted!: () => void;
+    const started = new Promise<void>((resolve) => { streamStarted = resolve; });
+    let releaseStream!: () => void;
+    const gate = new Promise<void>((resolve) => { releaseStream = resolve; });
+    let barriersAtStreamStart = -1;
+    let handleClosed = false;
+
+    const origOpen = fs.promises.open.bind(fs.promises);
+    vi.spyOn(fs.promises, "open").mockImplementation(async (target, flags, mode) => {
+      const handle = await origOpen(target, flags, mode);
+      if (path.resolve(String(target)) !== path.resolve(figurePath)) return handle;
+      const origClose = handle.close.bind(handle);
+      handle.close = async () => { await origClose(); handleClosed = true; };
+      const origCreateReadStream = handle.createReadStream.bind(handle);
+      handle.createReadStream = ((options?: Parameters<fs.promises.FileHandle["createReadStream"]>[0]) => {
+        barriersAtStreamStart = activeBarriers;
+        const inner = origCreateReadStream(options);
+        inner.once("close", () => { handleClosed = true; });
+        const gated = new PassThrough();
+        gated.once("close", () => { inner.destroy(); });
+        streamStarted();
+        void gate.then(() => inner.pipe(gated));
+        return gated as unknown as fs.ReadStream;
+      }) as typeof handle.createReadStream;
+      return handle;
+    });
+
+    const resourceRequest = call("GET", `${url}/resource?path=figure.pdf`, cookie);
+    await started;
+
+    // Both the collaboration snapshot barrier and project queue must already be
+    // released while the anonymous resource stream is still in flight.
+    expect(barriersAtStreamStart).toBe(0);
+    expect(activeBarriers).toBe(0);
+    const updatedSource = "\\documentclass{article}\n\\begin{document}Updated during slow download.\\end{document}\n";
+    const writeResult = await call("PUT", `${prefix}/api/projects/${projectId}/file`, sessions.get("writer"), {
+      path: "main.tex",
+      content: updatedSource
+    });
+    expect(writeResult.statusCode, writeResult.body).toBe(200);
+    expect(fs.readFileSync(path.join(sourceRoot(config, projectId), "main.tex"), "utf8")).toBe(updatedSource);
+    const listResult = await call("GET", `${prefix}/api/projects/${projectId}/files`, sessions.get("writer"));
+    expect(listResult.statusCode, listResult.body).toBe(200);
+
+    if (process.platform !== "win32") {
+      // Atomic replacement (or deletion) of the same resource succeeds immediately
+      // while the open descriptor keeps serving the original inode bytes.
+      const deleteResult = await call("DELETE", `${prefix}/api/projects/${projectId}/file?path=figure.pdf`, sessions.get("writer"));
+      expect(deleteResult.statusCode, deleteResult.body).toBe(200);
+    }
+
+    releaseStream();
+    const resourceResponse = await resourceRequest;
+    expect(resourceResponse.statusCode).toBe(200);
+    expect(resourceResponse.headers["content-type"]).toBe("application/pdf");
+    expect(resourceResponse.headers["content-security-policy"]).toContain("sandbox");
+    expect(resourceResponse.body).toBe(originalBytes);
+    await vi.waitFor(() => expect(handleClosed).toBe(true));
+  });
+
+  it("closes the opened /resource descriptor when barrier release fails or the grant is revoked before streaming", async () => {
+    const link = await create(), { url } = parts(link), cookie = await grant(link);
+    const imagePath = path.join(sourceRoot(config, projectId), "diagram.svg");
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10"/></svg>';
+    fs.writeFileSync(imagePath, svg);
+
+    const closedFlags: boolean[] = [];
+    const origOpen = fs.promises.open.bind(fs.promises);
+    vi.spyOn(fs.promises, "open").mockImplementation(async (target, flags, mode) => {
+      const handle = await origOpen(target, flags, mode);
+      if (path.resolve(String(target)) === path.resolve(imagePath)) {
+        const index = closedFlags.push(false) - 1;
+        const origClose = handle.close.bind(handle);
+        handle.close = async () => { await origClose(); closedFlags[index] = true; };
+      }
+      return handle;
+    });
+
+    // Case 1: endSnapshotBarrier fails with a non-ok receipt after openResource succeeded.
+    const origEnd = CollaborationService.prototype.endSnapshotBarrier;
+    const endSpy = vi.spyOn(CollaborationService.prototype, "endSnapshotBarrier").mockImplementationOnce(function (this: CollaborationService, id) {
+      origEnd.call(this, id);
+      return { ok: false, revision: 0, persistedAt: new Date().toISOString(), failedPaths: ["main.tex"] };
+    });
+    const failedBarrier = await call("GET", `${url}/resource?path=diagram.svg`, cookie);
+    expect(failedBarrier.statusCode).toBe(409);
+    expect(failedBarrier.body).not.toContain("<svg");
+    await vi.waitFor(() => expect(closedFlags[0]).toBe(true));
+    endSpy.mockRestore();
+
+    // Case 2: Link is revoked right as the read barrier completes, before streaming begins.
+    vi.spyOn(CollaborationService.prototype, "endSnapshotBarrier").mockImplementationOnce(function (this: CollaborationService, id) {
+      const receipt = origEnd.call(this, id);
+      db.prepare("DELETE FROM project_view_links WHERE id = ?").run(link.link.id);
+      return receipt;
+    });
+    const revoked = await call("GET", `${url}/resource?path=diagram.svg`, cookie);
+    expect(revoked.statusCode).toBe(410);
+    expect(revoked.body).not.toContain("<svg");
+    expect(revoked.headers["content-security-policy"]).toBeUndefined();
+    await vi.waitFor(() => expect(closedFlags[1]).toBe(true));
+  });
+
+  it("handles empty resources, bounds in-place appends, and fails on in-place truncation", async () => {
+    const link = await create(), { url } = parts(link), cookie = await grant(link);
+    const dir = sourceRoot(config, projectId);
+
+    // Empty 0-byte resource returns 200 with Content-Length: 0 and valid 416 on Range.
+    fs.writeFileSync(path.join(dir, "empty.png"), Buffer.alloc(0));
+    const empty = await call("GET", `${url}/resource?path=empty.png`, cookie);
+    expect(empty.statusCode).toBe(200);
+    expect(empty.headers["content-type"]).toBe("image/png");
+    expect(empty.headers["content-length"]).toBe("0");
+    expect(empty.rawPayload.length).toBe(0);
+    const emptyRange = await app.inject({ url: `${url}/resource?path=empty.png`, headers: { cookie, range: "bytes=0-0" } });
+    expect(emptyRange.statusCode).toBe(416);
+
+    // In-place append after stat() must stay bounded to the declared Content-Length.
+    const appendedPath = path.join(dir, "appended.pdf");
+    fs.writeFileSync(appendedPath, "0123456789");
+    const origOpen = fs.promises.open.bind(fs.promises);
+    const openSpy = vi.spyOn(fs.promises, "open").mockImplementation(async (target, flags, mode) => {
+      const handle = await origOpen(target, flags, mode);
+      if (path.resolve(String(target)) !== path.resolve(appendedPath)) return handle;
+      const origCreate = handle.createReadStream.bind(handle);
+      handle.createReadStream = ((options?: Parameters<fs.promises.FileHandle["createReadStream"]>[0]) => {
+        fs.appendFileSync(appendedPath, "EXTRA");
+        return origCreate(options);
+      }) as typeof handle.createReadStream;
+      return handle;
+    });
+    const appended = await call("GET", `${url}/resource?path=appended.pdf`, cookie);
+    openSpy.mockRestore();
+    expect(appended.statusCode).toBe(200);
+    expect(appended.headers["content-length"]).toBe("10");
+    expect(appended.body).toBe("0123456789");
+
+    // In-place truncation after stat() must abort the response stream instead of
+    // silently delivering a shorter body than Content-Length, and close the handle.
+    const truncatedPath = path.join(dir, "truncated.pdf");
+    fs.writeFileSync(truncatedPath, "0123456789");
+    let truncatedHandleClosed = false;
+    const truncateSpy = vi.spyOn(fs.promises, "open").mockImplementation(async (target, flags, mode) => {
+      const handle = await origOpen(target, flags, mode);
+      if (path.resolve(String(target)) !== path.resolve(truncatedPath)) return handle;
+      const origCreate = handle.createReadStream.bind(handle);
+      handle.createReadStream = ((options?: Parameters<fs.promises.FileHandle["createReadStream"]>[0]) => {
+        fs.truncateSync(truncatedPath, 3);
+        const inner = origCreate(options);
+        inner.once("close", () => { truncatedHandleClosed = true; });
+        return inner;
+      }) as typeof handle.createReadStream;
+      return handle;
+    });
+    try {
+      await expect(call("GET", `${url}/resource?path=truncated.pdf`, cookie)).rejects.toThrow(/destroyed|truncated/i);
+      await vi.waitFor(() => expect(truncatedHandleClosed).toBe(true));
+    } finally {
+      truncateSpy.mockRestore();
+    }
+  });
+
+  it("returns clean JSON SERVER_ERROR without resource headers on pre-first-byte truncation or premature source close", async () => {
+    const link = await create(), { url } = parts(link), cookie = await grant(link);
+    const dir = sourceRoot(config, projectId);
+    const targetPath = path.join(dir, "vanished.pdf");
+    const address = await app.listen({ port: 0, host: "127.0.0.1" });
+    const httpGet = (requestPath: string, headers: Record<string, string>) => new Promise<{
+      statusCode: number;
+      headers: http.IncomingHttpHeaders;
+      body: string;
+    }>((resolve, reject) => {
+      const req = http.get(`${address}${requestPath}`, { headers }, (res) => {
+        const chunks: Buffer[] = [];
+        res.on("data", (chunk: Buffer) => chunks.push(chunk));
+        res.on("end", () => resolve({ statusCode: res.statusCode ?? 0, headers: res.headers, body: Buffer.concat(chunks).toString("utf8") }));
+        res.on("error", reject);
+      });
+      req.on("error", reject);
+    });
+
+    const origOpen = fs.promises.open.bind(fs.promises);
+
+    // Case 1 & 2: Truncated to 0 bytes before first byte on both full GET and Range GET.
+    for (const extraHeaders of [{}, { range: "bytes=5-7" }] as Record<string, string>[]) {
+      fs.writeFileSync(targetPath, "0123456789");
+      const spy = vi.spyOn(fs.promises, "open").mockImplementation(async (target, flags, mode) => {
+        const handle = await origOpen(target, flags, mode);
+        if (path.resolve(String(target)) !== path.resolve(targetPath)) return handle;
+        const origCreate = handle.createReadStream.bind(handle);
+        handle.createReadStream = ((options?: Parameters<fs.promises.FileHandle["createReadStream"]>[0]) => {
+          fs.truncateSync(targetPath, 0);
+          return origCreate(options);
+        }) as typeof handle.createReadStream;
+        return handle;
+      });
+      try {
+        const response = await httpGet(`${url}/resource?path=vanished.pdf`, { cookie, ...extraHeaders });
+        expect(response.statusCode).toBe(500);
+        expect(response.headers["content-type"]).toContain("application/json");
+        expect(response.headers["content-range"]).toBeUndefined();
+        expect(response.headers["content-disposition"]).toBeUndefined();
+        expect(response.headers["accept-ranges"]).toBeUndefined();
+        expect(response.headers["cache-control"]).toBe("private, no-store");
+        expect(response.headers["x-content-type-options"]).toBe("nosniff");
+        expect(JSON.parse(response.body)).toMatchObject({ code: "SERVER_ERROR" });
+      } finally {
+        spy.mockRestore();
+      }
+    }
+
+    // Case 3: Source stream destroyed prematurely without emitting an error must not hang.
+    fs.writeFileSync(targetPath, "0123456789");
+    let prematureClosed = false;
+    const prematureSpy = vi.spyOn(fs.promises, "open").mockImplementation(async (target, flags, mode) => {
+      const handle = await origOpen(target, flags, mode);
+      if (path.resolve(String(target)) !== path.resolve(targetPath)) return handle;
+      handle.createReadStream = (() => {
+        const fake = new PassThrough();
+        fake.once("close", () => {
+          prematureClosed = true;
+          void handle.close().catch(() => undefined);
+        });
+        queueMicrotask(() => fake.destroy());
+        return fake as unknown as fs.ReadStream;
+      }) as typeof handle.createReadStream;
+      return handle;
+    });
+    try {
+      const response = await httpGet(`${url}/resource?path=vanished.pdf`, { cookie });
+      expect(response.statusCode).toBe(500);
+      expect(response.headers["content-type"]).toContain("application/json");
+      expect(JSON.parse(response.body)).toMatchObject({ code: "SERVER_ERROR" });
+      await vi.waitFor(() => expect(prematureClosed).toBe(true));
+    } finally {
+      prematureSpy.mockRestore();
+    }
+  });
+
+  it("preserves exact Content-Length on HEAD and ignores Range headers on HEAD per RFC 9110", async () => {
+    const link = await create(), { url } = parts(link), cookie = await grant(link);
+    fs.writeFileSync(path.join(sourceRoot(config, projectId), "figure.pdf"), "0123456789");
+    const run = await publish("0123456789");
+    const address = await app.listen({ port: 0, host: "127.0.0.1" });
+    const httpHead = (requestPath: string, headers: Record<string, string>) => new Promise<{
+      statusCode: number;
+      headers: http.IncomingHttpHeaders;
+      body: string;
+    }>((resolve, reject) => {
+      const req = http.request(`${address}${requestPath}`, { method: "HEAD", headers }, (res) => {
+        const chunks: Buffer[] = [];
+        res.on("data", (chunk: Buffer) => chunks.push(chunk));
+        res.on("end", () => resolve({ statusCode: res.statusCode ?? 0, headers: res.headers, body: Buffer.concat(chunks).toString("utf8") }));
+        res.on("error", reject);
+      });
+      req.on("error", reject);
+      req.end();
+    });
+
+    for (const endpoint of [`${url}/resource?path=figure.pdf`, `${url}/pdf?version=${run}`]) {
+      for (const extraHeaders of [{}, { range: "bytes=2-7" }, { range: "bytes=900-1000" }] as Record<string, string>[]) {
+        const head = await httpHead(endpoint, { cookie, ...extraHeaders });
+        expect(head.statusCode).toBe(200);
+        expect(head.headers["content-length"]).toBe("10");
+        expect(head.headers["content-range"]).toBeUndefined();
+        expect(head.body).toBe("");
+      }
+    }
+  });
+
+  it("handles If-Range preconditions, case-insensitive bytes units, and unknown Range units per RFC 9110", async () => {
+    const link = await create(), { url } = parts(link), cookie = await grant(link);
+    fs.writeFileSync(path.join(sourceRoot(config, projectId), "figure.pdf"), "0123456789");
+    fs.writeFileSync(path.join(sourceRoot(config, projectId), "empty.pdf"), "");
+    const run = await publish("0123456789");
+
+    for (const endpoint of [`${url}/resource?path=figure.pdf`, `${url}/pdf?version=${run}`]) {
+      for (const range of ["bytes=2-4", "Bytes=2-4", "BYTES=2-4"]) {
+        const partial = await app.inject({ url: endpoint, headers: { cookie, range } });
+        expect(partial.statusCode).toBe(206);
+        expect(partial.headers["content-range"]).toBe("bytes 2-4/10");
+        expect(partial.headers["content-length"]).toBe("3");
+        expect(partial.body).toBe("234");
+      }
+
+      const unknownUnit = await app.inject({ url: endpoint, headers: { cookie, range: "items=0-1" } });
+      expect(unknownUnit.statusCode).toBe(200);
+      expect(unknownUnit.headers["content-range"]).toBeUndefined();
+      expect(unknownUnit.headers["content-length"]).toBe("10");
+      expect(unknownUnit.body).toBe("0123456789");
+
+      for (const headers of [
+        { range: "bytes=2-4", "if-range": '"old-tag"' },
+        { range: "bytes=2-4", "if-range": "Wed, 21 Oct 2015 07:28:00 GMT" },
+        { range: "bytes=900-1000", "if-range": '"old-tag"' }
+      ]) {
+        const full = await app.inject({ url: endpoint, headers: { cookie, ...headers } });
+        expect(full.statusCode).toBe(200);
+        expect(full.headers["content-range"]).toBeUndefined();
+        expect(full.headers["content-length"]).toBe("10");
+        expect(full.body).toBe("0123456789");
+      }
+    }
+
+    const emptyUnknownUnit = await app.inject({ url: `${url}/resource?path=empty.pdf`, headers: { cookie, range: "items=0-0" } });
+    expect(emptyUnknownUnit.statusCode).toBe(200);
+    expect(emptyUnknownUnit.headers["content-length"]).toBe("0");
+    expect(emptyUnknownUnit.body).toBe("");
+
+    const emptyUpperBytes = await app.inject({ url: `${url}/resource?path=empty.pdf`, headers: { cookie, range: "Bytes=0-0" } });
+    expect(emptyUpperBytes.statusCode).toBe(416);
+    expect(emptyUpperBytes.headers["content-range"]).toBe("bytes */0");
   });
 });

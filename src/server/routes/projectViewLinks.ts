@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
+import { pipeline, Transform } from "node:stream";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Config } from "../config.js";
 import type { DatabaseConnection } from "../db.js";
@@ -15,7 +16,7 @@ import { listProjectFilesAsync, resolveSourcePath, safeRelativePath } from "../f
 import { isTextContent, MAX_TEXT_EDITOR_BYTES, resourceFileKind } from "../../shared/fileTypes.js";
 import { availablePdf, compiledPdfEngine, pdfLoadingMode } from "../compileArtifacts.js";
 import { withBasePath } from "../../shared/basePath.js";
-import { parseByteRange } from "../byteRange.js";
+import { ifRangeMatches, parseByteRange } from "../byteRange.js";
 import type { SharedProjectData } from "../../shared/projectViewLinks.js";
 import type { ProjectOutlineService } from "../projectOutline.js";
 
@@ -162,28 +163,71 @@ export function registerProjectViewLinkRoutes(app: FastifyInstance, { db, config
       }, { preflight: () => { requireViewLink(db, request); } });
     });
 
-    guest.get("/:linkId/resource", async (request, reply) => {
-      const row = requireViewLink(db, request);
-      const relative = safeRelativePath((request.query as { path?: string }).path ?? "");
-      const kind = resourceFileKind(relative);
-      if (kind !== "image" && kind !== "pdf") throw httpError(400, "FILE_CONTENT_INVALID");
-      return projectMutations.runFilesystemRead(row.project_id, async () => {
-        const absolute = resolveSourcePath(config, row.project_id, relative);
+    // Register GET and HEAD explicitly with exposeHeadRoute: false so Fastify's
+    // automatic HEAD onSend hook does not overwrite Content-Length with 0.
+    guest.route({
+      method: ["GET", "HEAD"],
+      url: "/:linkId/resource",
+      exposeHeadRoute: false,
+      handler: async (request, reply) => {
+        const row = requireViewLink(db, request);
+        const relative = safeRelativePath((request.query as { path?: string }).path ?? "");
+        const kind = resourceFileKind(relative);
+        if (kind !== "image" && kind !== "pdf") throw httpError(400, "FILE_CONTENT_INVALID");
+        let opened: OpenedResource | null = null;
+        try {
+          // Resolve and open the descriptor under the short read barrier, then
+          // release the project queue and collaboration snapshot barrier before
+          // streaming so a slow client cannot block edits, saves or compiles.
+          opened = await projectMutations.runFilesystemRead(row.project_id, async () => {
+            const absolute = resolveSourcePath(config, row.project_id, relative);
+            opened = await openResource(absolute, () => { requireViewLink(db, request); });
+            return opened;
+          }, { preflight: () => { requireViewLink(db, request); } });
+        } catch (error) {
+          if (opened) await (opened as OpenedResource).handle.close().catch(() => undefined);
+          throw error;
+        }
+        try {
+          if (reply.raw.destroyed) {
+            await opened.handle.close().catch(() => undefined);
+            return;
+          }
+          requireViewLink(db, request);
+        } catch (error) {
+          await opened.handle.close().catch(() => undefined);
+          throw error;
+        }
         // An uploaded SVG is an image, never an executable same-origin document.
         reply.header("Content-Security-Policy", "sandbox; default-src 'none'; style-src 'unsafe-inline'");
-        return sendResource(request, reply, absolute, kind === "pdf" ? "application/pdf" : imageTypes[path.extname(relative).toLowerCase()],
-          path.basename(relative), () => { requireViewLink(db, request); });
-      }, { preflight: () => { requireViewLink(db, request); } });
+        return sendOpenedResource(
+          request,
+          reply,
+          opened,
+          kind === "pdf" ? "application/pdf" : imageTypes[path.extname(relative).toLowerCase()],
+          path.basename(relative)
+        );
+      }
     });
-    guest.get("/:linkId/pdf", async (request, reply) => {
-      const row = requireViewLink(db, request);
-      const project = db.prepare("SELECT name, main_file FROM projects WHERE id = ?").get(row.project_id) as { name: string; main_file: string };
-      const pdf = availablePdf(config, row.project_id, project.main_file);
-      // Do not expose compile history or mix bytes from two versions in Range requests.
-      if (!pdf || (request.query as { version?: string }).version !== pdf.version) throw httpError(404, "PDF_NOT_FOUND");
-      return sendResource(request, reply, pdf.path, "application/pdf", `${project.name}.pdf`, () => { requireViewLink(db, request); });
+    guest.route({
+      method: ["GET", "HEAD"],
+      url: "/:linkId/pdf",
+      exposeHeadRoute: false,
+      handler: async (request, reply) => {
+        const row = requireViewLink(db, request);
+        const project = db.prepare("SELECT name, main_file FROM projects WHERE id = ?").get(row.project_id) as { name: string; main_file: string };
+        const pdf = availablePdf(config, row.project_id, project.main_file);
+        // Do not expose compile history or mix bytes from two versions in Range requests.
+        if (!pdf || (request.query as { version?: string }).version !== pdf.version) throw httpError(404, "PDF_NOT_FOUND");
+        return sendResource(request, reply, pdf.path, "application/pdf", `${project.name}.pdf`, () => { requireViewLink(db, request); });
+      }
     });
   }, { prefix: "/api/shared" });
+}
+
+interface OpenedResource {
+  handle: fs.promises.FileHandle;
+  size: number;
 }
 
 function missingFile(error: unknown): boolean {
@@ -193,24 +237,100 @@ async function openFile(file: string) {
   try { return await fs.promises.open(file, "r"); }
   catch (error) { if (missingFile(error)) throw httpError(404, "FILE_NOT_FOUND"); throw error; }
 }
-async function sendResource(request: FastifyRequest, reply: FastifyReply, file: string, type: string, filename: string, validate: () => void) {
+async function openResource(file: string, validate: () => void): Promise<OpenedResource> {
   const handle = await openFile(file);
   try {
     const stat = await handle.stat();
     if (!stat.isFile()) throw httpError(404, "FILE_NOT_FOUND");
     validate();
+    return { handle, size: stat.size };
+  } catch (error) {
+    await handle.close().catch(() => undefined);
+    throw error;
+  }
+}
+const RESOURCE_HEADERS = ["content-type", "content-disposition", "accept-ranges", "content-range", "content-length"] as const;
+
+async function sendOpenedResource(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  { handle, size }: OpenedResource,
+  type: string,
+  filename: string
+) {
+  let stream: fs.ReadStream | null = null;
+  const clearResourceHeaders = () => {
+    if (reply.raw.headersSent) return;
+    for (const header of RESOURCE_HEADERS) {
+      reply.removeHeader(header);
+      reply.raw.removeHeader(header);
+    }
+  };
+  try {
     reply.header("Content-Type", type);
     reply.header("Content-Disposition", contentDisposition(filename, (request.query as { download?: string }).download === "1" ? "attachment" : "inline"));
     reply.header("Accept-Ranges", "bytes");
-    const range = parseByteRange(request.headers.range, stat.size);
+    // RFC 9110 §14.2 & §13.1.5: Range is only defined for GET, and without
+    // ETag/Last-Modified validators any If-Range precondition fails.
+    const range = request.method === "GET" && ifRangeMatches(request.headers["if-range"])
+      ? parseByteRange(request.headers.range, size)
+      : null;
     if (range === "invalid") {
       await handle.close();
-      return reply.header("Content-Range", `bytes */${stat.size}`).code(416).send();
+      return reply.header("Content-Range", `bytes */${size}`).code(416).send();
     }
-    if (range) reply.header("Content-Range", `bytes ${range.start}-${range.end}/${stat.size}`);
-    reply.header("Content-Length", range ? range.end - range.start + 1 : stat.size);
-    if (request.method === "HEAD") { await handle.close(); return reply.code(range ? 206 : 200).send(); }
+    const readRange = range ?? (size > 0 ? { start: 0, end: size - 1 } : null);
+    const expectedLength = readRange ? readRange.end - readRange.start + 1 : 0;
+    if (range) reply.header("Content-Range", `bytes ${range.start}-${range.end}/${size}`);
+    reply.header("Content-Length", expectedLength);
+    if (request.method === "HEAD") {
+      await handle.close();
+      return reply.code(200).send();
+    }
+    if (!readRange) {
+      await handle.close();
+      return reply.code(200).send(Buffer.alloc(0));
+    }
     // The open descriptor pins this file even if a source-tree operation replaces it.
-    return reply.code(range ? 206 : 200).send(handle.createReadStream(range ?? {}));
-  } catch (error) { await handle.close(); throw error; }
+    // Bounding full reads to [0, size - 1] prevents an in-place append from
+    // exceeding Content-Length, and verifying total bytes fails fast on truncation.
+    stream = handle.createReadStream(readRange);
+    const checked = verifyStreamLength(stream, expectedLength);
+    // Clear resource-specific headers before Fastify's error handler runs if the
+    // stream fails prior to sending headers, so JSON error serialization works.
+    checked.prependListener("error", clearResourceHeaders);
+    return reply.code(range ? 206 : 200).send(checked);
+  } catch (error) {
+    clearResourceHeaders();
+    if (stream) stream.destroy();
+    else await handle.close().catch(() => undefined);
+    throw error;
+  }
+}
+
+function verifyStreamLength(source: fs.ReadStream, expectedLength: number): Transform {
+  let bytesRead = 0;
+  const checked = new Transform({
+    transform(chunk: Buffer, _encoding, callback) {
+      bytesRead += chunk.length;
+      if (bytesRead > expectedLength) {
+        callback(new Error("Resource grew beyond declared Content-Length while streaming"));
+        return;
+      }
+      callback(null, chunk);
+    },
+    flush(callback) {
+      if (bytesRead < expectedLength) {
+        callback(new Error("Resource truncated before reaching declared Content-Length"));
+        return;
+      }
+      callback();
+    }
+  });
+  pipeline(source, checked, () => undefined);
+  return checked;
+}
+async function sendResource(request: FastifyRequest, reply: FastifyReply, file: string, type: string, filename: string, validate: () => void) {
+  const opened = await openResource(file, validate);
+  return sendOpenedResource(request, reply, opened, type, filename);
 }

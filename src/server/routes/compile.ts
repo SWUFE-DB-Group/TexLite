@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import { parseByteRange } from "../byteRange.js";
+import { ifRangeMatches, parseByteRange } from "../byteRange.js";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
@@ -916,13 +916,21 @@ export function registerCompileRoutes(app: FastifyInstance, context: CompileRout
           ? "private, max-age=31536000, immutable"
           : "private, max-age=60, must-revalidate"
     );
+    const lastModified = stat.mtime.toUTCString();
     reply.header("Accept-Ranges", "bytes");
     reply.header("ETag", etag);
-    reply.header("Last-Modified", stat.mtime.toUTCString());
+    reply.header("Last-Modified", lastModified);
     if (request.headers["if-none-match"]?.split(",").some((candidate) => candidate.trim() === etag)) {
       return reply.code(304).send();
     }
-    const range = parseByteRange(request.headers.range, stat.size);
+    // RFC 9110 §14.2 & §13.1.5: evaluate Range only on GET when If-Range matches.
+    const range = request.method === "GET" && ifRangeMatches(request.headers["if-range"], {
+      etag,
+      lastModified,
+      lastModifiedStrong: versioned || Math.floor(Date.now() / 1000) > Math.floor(stat.mtimeMs / 1000)
+    })
+      ? parseByteRange(request.headers.range, stat.size)
+      : null;
     if (range === "invalid") {
       reply.header("Content-Range", `bytes */${stat.size}`);
       return reply.code(416).send();

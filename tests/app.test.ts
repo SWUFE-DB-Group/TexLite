@@ -924,6 +924,43 @@ It works.
     expect(partialPdf.statusCode).toBe(206);
     expect(partialPdf.headers["content-range"]).toBe(`bytes 0-7/${pdf.rawPayload.length}`);
     expect(partialPdf.rawPayload).toEqual(pdf.rawPayload.subarray(0, 8));
+    const upperUnitPdf = await app.inject({
+      method: "GET", url: `/api/projects/${project.id}/pdf`, headers: { cookie, range: "Bytes=0-7" }
+    });
+    expect(upperUnitPdf.statusCode).toBe(206);
+    expect(upperUnitPdf.rawPayload).toEqual(pdf.rawPayload.subarray(0, 8));
+    const unknownUnitPdf = await app.inject({
+      method: "GET", url: `/api/projects/${project.id}/pdf`, headers: { cookie, range: "items=0-1" }
+    });
+    expect(unknownUnitPdf.statusCode).toBe(200);
+    expect(unknownUnitPdf.headers["content-range"]).toBeUndefined();
+    expect(unknownUnitPdf.rawPayload).toEqual(pdf.rawPayload);
+    const matchingIfRangePdf = await app.inject({
+      method: "GET", url: `/api/projects/${project.id}/pdf`, headers: { cookie, range: "bytes=0-7", "if-range": pdf.headers.etag! }
+    });
+    expect(matchingIfRangePdf.statusCode).toBe(206);
+    expect(matchingIfRangePdf.rawPayload).toEqual(pdf.rawPayload.subarray(0, 8));
+    const versionedDateIfRangePdf = await app.inject({
+      method: "GET", url: `/api/projects/${project.id}/pdf?mainFile=main.tex&run=${manifest.runId}`,
+      headers: { cookie, range: "bytes=0-7", "if-range": String(versionedPdf.headers["last-modified"]) }
+    });
+    expect(versionedDateIfRangePdf.statusCode).toBe(206);
+    expect(versionedDateIfRangePdf.rawPayload).toEqual(pdf.rawPayload.subarray(0, 8));
+    for (const badIfRange of ['"stale-etag"', `W/${pdf.headers.etag!}`, "Wed, 21 Oct 2015 07:28:00 GMT"]) {
+      const fullFallback = await app.inject({
+        method: "GET", url: `/api/projects/${project.id}/pdf`,
+        headers: { cookie, range: "bytes=0-7", "if-range": badIfRange }
+      });
+      expect(fullFallback.statusCode).toBe(200);
+      expect(fullFallback.headers["content-range"]).toBeUndefined();
+      expect(fullFallback.rawPayload).toEqual(pdf.rawPayload);
+    }
+    const mismatchedUnsatisfiable = await app.inject({
+      method: "GET", url: `/api/projects/${project.id}/pdf`,
+      headers: { cookie, range: "bytes=900000-900010", "if-range": '"stale-etag"' }
+    });
+    expect(mismatchedUnsatisfiable.statusCode).toBe(200);
+    expect(mismatchedUnsatisfiable.rawPayload).toEqual(pdf.rawPayload);
     const downloadedPdf = await app.inject({ method: "GET", url: `/api/projects/${project.id}/pdf?download=1`, headers: { cookie } });
     expect(downloadedPdf.statusCode).toBe(200);
     expect(downloadedPdf.headers["cache-control"]).toBe("private, no-store");
