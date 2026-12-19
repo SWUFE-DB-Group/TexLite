@@ -71,6 +71,8 @@ const HTTP_ORIGIN = Symbol("http");
 const META_ORIGIN = Symbol("meta");
 const SAVE_DELAY_MS = 750;
 const STATE_SAVE_DELAY_MS = 750;
+const SAVE_RETRY_BASE_MS = 2_000;
+const SAVE_RETRY_MAX_MS = 16_000;
 const ROOM_IDLE_MS = 30_000;
 const FORMAT_LEASE_TTL_MS = 45_000;
 const MAX_FORMAT_LEASE_WAITERS = MAX_PROJECT_SESSIONS * 2;
@@ -137,11 +139,17 @@ interface Room {
   pendingCommentSources: Map<string, string>;
   textObservers: Map<string, (event: Y.YTextEvent, transaction: Y.Transaction) => void>;
   saveTimer: NodeJS.Timeout | null;
+  saveRetryCount: number;
   stateSaveTimer: NodeJS.Timeout | null;
+  stateSaveRetryCount: number;
   /** CRDT updates not yet saved to the recovery state file. */
   stateDirty: boolean;
   cleanupTimer: NodeJS.Timeout | null;
   lastModifiedUserId: string | null;
+  /** Project metadata update waiting to retry after a transient SQLite failure. */
+  pendingProjectMetadata: { updatedAt: string; userId: string } | null;
+  /** Completed source writes waiting to emit onPersist after metadata update succeeds. */
+  pendingPersistEvents: CollaborationPersistEvent[];
   epoch: string;
   persistedRevision: number;
   persistedAt: string;
@@ -414,7 +422,7 @@ export class CollaborationService {
     const room = this.rooms.get(projectId);
     if (!room) return;
     room.snapshotBarrierDepth = depth;
-    if (depth === 1 && room.cleanupTimer) {
+    if (room.cleanupTimer) {
       clearTimeout(room.cleanupTimer);
       room.cleanupTimer = null;
     }
@@ -440,18 +448,18 @@ export class CollaborationService {
     const room = this.rooms.get(projectId);
     if (!room) return null;
     room.snapshotBarrierDepth = 0;
-    const shouldFlush = room.snapshotFlushPending || roomHasPendingChanges(room);
-    room.snapshotFlushPending = false;
     let receipt: CollaborationSaveReceipt;
     try {
+      const shouldFlush = room.snapshotFlushPending || this.roomNeedsFlush(room);
+      room.snapshotFlushPending = false;
       receipt = shouldFlush ? this.flushRoom(room) : this.currentReceipt(room);
     } catch (error) {
       // A state-file or source-file I/O failure must still complete any
       // browser flush requests waiting behind the barrier. The caller should
       // receive the original server error, while editors receive a durable
       // negative receipt instead of timing out.
-      receipt = this.currentReceipt(room, false, [...room.dirtyPaths]);
-      if (roomHasPendingChanges(room)) this.scheduleSave(room);
+      receipt = this.currentReceipt(room, false, [...room.dirtyPaths, ...room.rejectedPaths]);
+      room.rejectedPaths.clear();
       this.resolvePendingFlushes(room, receipt);
       this.scheduleRoomCleanup(room);
       throw error;
@@ -1144,10 +1152,14 @@ export class CollaborationService {
       pendingCommentSources: new Map(),
       textObservers: new Map(),
       saveTimer: null,
+      saveRetryCount: 0,
       stateSaveTimer: null,
+      stateSaveRetryCount: 0,
       stateDirty: true,
       cleanupTimer: null,
       lastModifiedUserId: null,
+      pendingProjectMetadata: null,
+      pendingPersistEvents: [],
       epoch: bootstrap.epoch,
       persistedRevision: 0,
       persistedAt: new Date().toISOString(),
@@ -1531,20 +1543,20 @@ export class CollaborationService {
     if (messageType === MESSAGE_FLUSH) {
       const requestId = decoding.readVarString(decoder).slice(0, 128);
       if (!canEdit(current)) return;
-      if (room.snapshotBarrierDepth > 0 || (this.snapshotBarriers.get(room.projectId) ?? 0) > 0) {
+      if (this.hasSnapshotBarrier(room)) {
         // Do not report the intentionally deferred flush as a failure. The
         // request is completed by endSnapshotBarrier() after the source tree
         // is released and the pending edits have been persisted.
         room.pendingFlushes.push({ connection, requestId });
-        room.snapshotFlushPending = room.dirtyPaths.size > 0 || room.snapshotFlushPending;
+        room.snapshotFlushPending = this.roomNeedsRetrySave(room) || room.rejectedPaths.size > 0 || room.snapshotFlushPending;
         return;
       }
       let receipt: CollaborationSaveReceipt;
       try {
         receipt = this.flushRoom(room);
       } catch {
-        receipt = this.currentReceipt(room, false, [...room.dirtyPaths]);
-        if (room.dirtyPaths.size > 0) this.scheduleSave(room);
+        receipt = this.currentReceipt(room, false, [...room.dirtyPaths, ...room.rejectedPaths]);
+        room.rejectedPaths.clear();
       }
       this.sendFlushReceipt(connection, requestId, receipt);
       return;
@@ -1830,33 +1842,99 @@ export class CollaborationService {
     }
   }
 
+  private hasSnapshotBarrier(room: Room): boolean {
+    return room.snapshotBarrierDepth > 0 || (this.snapshotBarriers.get(room.projectId) ?? 0) > 0;
+  }
+
+  private roomNeedsFlush(room: Room): boolean {
+    return this.roomNeedsRetrySave(room)
+      || room.rejectedPaths.size > 0
+      || hasPendingSuggestionApplication(this.db, room.projectId);
+  }
+
+  private roomNeedsRetrySave(room: Room): boolean {
+    return roomHasPendingChanges(room)
+      || room.discardedSuggestionPaths.size > 0
+      || room.pendingProjectMetadata !== null
+      || room.pendingPersistEvents.length > 0;
+  }
+
+  private roomNeedsRetention(room: Room): boolean {
+    return room.connections.size > 0
+      || this.hasSnapshotBarrier(room)
+      || room.snapshotFlushPending
+      || room.stateDirty
+      || room.rejectedPaths.size > 0
+      || this.roomNeedsRetrySave(room);
+  }
+
   private scheduleRoomCleanup(room: Room): void {
+    if (this.closed || this.rooms.get(room.projectId) !== room) return;
+    if (this.hasSnapshotBarrier(room)) return;
     if (room.connections.size === 0 && !room.cleanupTimer) {
-      room.cleanupTimer = setTimeout(() => this.destroyRoom(room), ROOM_IDLE_MS);
+      room.cleanupTimer = setTimeout(() => {
+        room.cleanupTimer = null;
+        this.destroyRoom(room);
+      }, ROOM_IDLE_MS);
     }
   }
 
   private scheduleSave(room: Room): void {
+    if (this.closed) return;
+    room.saveRetryCount = 0;
     if (room.saveTimer) clearTimeout(room.saveTimer);
-    room.saveTimer = setTimeout(() => {
-      try { this.flushRoom(room); }
-      catch { room.saveTimer = null; /* The Yjs state remains durable and the next client flush retries. */ }
-    }, SAVE_DELAY_MS);
+    room.saveTimer = setTimeout(() => this.runScheduledSave(room), SAVE_DELAY_MS);
+  }
+
+  private scheduleSaveRetry(room: Room): void {
+    if (this.closed || this.hasSnapshotBarrier(room)) return;
+    if (room.saveTimer) clearTimeout(room.saveTimer);
+    const delay = Math.min(SAVE_RETRY_MAX_MS, SAVE_RETRY_BASE_MS * (2 ** Math.min(room.saveRetryCount, 4)));
+    room.saveRetryCount = Math.min(room.saveRetryCount + 1, 4);
+    room.saveTimer = setTimeout(() => this.runScheduledSave(room), delay);
+  }
+
+  private runScheduledSave(room: Room): void {
+    room.saveTimer = null;
+    if (this.closed || this.rooms.get(room.projectId) !== room) return;
+    try {
+      this.flushRoom(room);
+    } catch {
+      room.rejectedPaths.clear();
+    }
   }
 
   private scheduleStateSave(room: Room): void {
     room.stateDirty = true;
+    if (this.closed) return;
+    room.stateSaveRetryCount = 0;
     if (room.stateSaveTimer) clearTimeout(room.stateSaveTimer);
-    room.stateSaveTimer = setTimeout(() => {
-      try { this.persistRoomState(room); }
-      catch { room.stateSaveTimer = null; /* A later source flush will retry state persistence. */ }
-    }, STATE_SAVE_DELAY_MS);
+    room.stateSaveTimer = setTimeout(() => this.runScheduledStateSave(room), STATE_SAVE_DELAY_MS);
+  }
+
+  private scheduleStateSaveRetry(room: Room): void {
+    if (this.closed) return;
+    if (room.stateSaveTimer) clearTimeout(room.stateSaveTimer);
+    const delay = Math.min(SAVE_RETRY_MAX_MS, SAVE_RETRY_BASE_MS * (2 ** Math.min(room.stateSaveRetryCount, 4)));
+    room.stateSaveRetryCount = Math.min(room.stateSaveRetryCount + 1, 4);
+    room.stateSaveTimer = setTimeout(() => this.runScheduledStateSave(room), delay);
+  }
+
+  private runScheduledStateSave(room: Room): void {
+    room.stateSaveTimer = null;
+    if (this.closed || this.rooms.get(room.projectId) !== room) return;
+    try {
+      this.persistRoomState(room);
+    } catch {
+      if (this.closed || this.rooms.get(room.projectId) !== room) return;
+      if (room.stateDirty || room.discardedSuggestionPaths.size > 0) this.scheduleStateSaveRetry(room);
+    }
   }
 
   private persistRoomState(room: Room, overrides?: readonly DiskOverride[]): void {
+    this.rejectOversizedTexts(room);
     if (room.stateSaveTimer) clearTimeout(room.stateSaveTimer);
     room.stateSaveTimer = null;
-    this.rejectOversizedTexts(room);
     if (room.discardedSuggestionPaths.size > 0) {
       // Roll back invalidated suggestion journals BEFORE overwriting
       // collaboration.bin so a later DB error cannot lose the discard state.
@@ -1865,10 +1943,14 @@ export class CollaborationService {
       }
       room.discardedSuggestionPaths.clear();
     }
-    if (!room.stateDirty) return;
+    if (!room.stateDirty) {
+      room.stateSaveRetryCount = 0;
+      return;
+    }
     if (overrides?.length) this.recordDiskOverrides(room.projectId, overrides);
     writeCollaborationStateAtomic(collaborationStatePath(this.config, room.projectId), Y.encodeStateAsUpdate(room.doc));
     room.stateDirty = false;
+    room.stateSaveRetryCount = 0;
     this.clearRecoveryRecords(room.projectId);
   }
 
@@ -2089,20 +2171,34 @@ export class CollaborationService {
   }
 
   private flushRoom(room: Room): CollaborationSaveReceipt {
-    if (room.snapshotBarrierDepth > 0 || (this.snapshotBarriers.get(room.projectId) ?? 0) > 0) {
+    if (this.hasSnapshotBarrier(room)) {
       if (room.saveTimer) clearTimeout(room.saveTimer);
       room.saveTimer = null;
-      if (roomHasPendingChanges(room) || room.discardedSuggestionPaths.size > 0 || hasPendingSuggestionApplication(this.db, room.projectId)) {
+      if (this.roomNeedsFlush(room)) {
         room.snapshotFlushPending = true;
       }
       return this.currentReceipt(room);
     }
+    try {
+      return this.flushReleasedRoom(room);
+    } catch (error) {
+      // Project operations can interrupt a pending autosave just like a browser
+      // flush. Keep an existing retry deadline, or replace a cancelled timer.
+      if (!this.closed && this.rooms.get(room.projectId) === room && !room.saveTimer) {
+        if (this.roomNeedsRetrySave(room)) this.scheduleSaveRetry(room);
+        else if (room.stateDirty && !room.stateSaveTimer) this.scheduleStateSaveRetry(room);
+      }
+      throw error;
+    }
+  }
+
+  private flushReleasedRoom(room: Room): CollaborationSaveReceipt {
     this.externalSources.get(room.projectId)?.beforeFlush([...room.dirtyPaths]);
     const startedAt = performance.now();
-    if (room.saveTimer) clearTimeout(room.saveTimer);
-    room.saveTimer = null;
     const rejectedDuringFlush = this.rejectOversizedTexts(room);
     this.persistRoomState(room);
+    if (room.saveTimer) clearTimeout(room.saveTimer);
+    room.saveTimer = null;
     let changed = false;
     const changedPaths: string[] = [];
     const sourceFileSizes: PersistedSourceSize[] = [];
@@ -2183,15 +2279,45 @@ export class CollaborationService {
       room.pendingEditSegments = room.pendingEditSegments.filter((segment) => !finalizedPaths.has(segment.filePath));
     }
     if (changed && room.lastModifiedUserId) {
-      this.db.prepare("UPDATE projects SET updated_at = ?, last_modified_by = ? WHERE id = ?")
-        .run(new Date().toISOString(), room.lastModifiedUserId, room.projectId);
+      room.pendingProjectMetadata = { updatedAt: new Date().toISOString(), userId: room.lastModifiedUserId };
+    }
+    if (changed && this.onPersist) {
+      room.pendingPersistEvents.push({
+        projectId: room.projectId,
+        userId: room.lastModifiedUserId,
+        paths: changedPaths,
+        edits,
+        durationMs: performance.now() - startedAt
+      });
     }
     if (commentsUpdated) this.signalComments(room.projectId);
-    if (changed && this.onPersist) {
-      try { this.onPersist({ projectId: room.projectId, userId: room.lastModifiedUserId, paths: changedPaths, edits, durationMs: performance.now() - startedAt }); }
-      catch { /* Source durability must not depend on optional history bookkeeping. */ }
+    if (room.pendingProjectMetadata) {
+      try {
+        // A member can disappear or another operation can touch the project
+        // while a save is pending. A newer timestamp supersedes this update
+        // but the corresponding history events still need to be delivered.
+        const { updatedAt, userId } = room.pendingProjectMetadata;
+        this.db.prepare(`UPDATE projects SET updated_at = ?, last_modified_by = (SELECT id FROM users WHERE id = ?)
+          WHERE id = ? AND updated_at <= ?`).run(updatedAt, userId, room.projectId, updatedAt);
+        room.pendingProjectMetadata = null;
+      } catch {
+        // Keep metadata and edit-history persistence queued for bounded retry
+        // without aborting notifications for source writes that already landed.
+      }
     }
-    const ok = failedPaths.length === 0 && !roomHasPendingChanges(room);
+    if ((!room.pendingProjectMetadata || this.closed) && room.pendingPersistEvents.length > 0) {
+      const pendingEvents = room.pendingPersistEvents.splice(0);
+      if (this.onPersist) {
+        for (const event of pendingEvents) {
+          try { this.onPersist(event); }
+          catch { /* Source durability must not depend on optional history bookkeeping. */ }
+        }
+      }
+    }
+    const ok = failedPaths.length === 0
+      && !roomHasPendingChanges(room)
+      && room.pendingProjectMetadata === null
+      && room.pendingPersistEvents.length === 0;
     if (ok) {
       if (finishSuggestionApplications(this.db, room.projectId, room.doc, room.discardedSuggestionPaths)) {
         this.signalComments(room.projectId);
@@ -2201,12 +2327,10 @@ export class CollaborationService {
     if (changed) room.persistedRevision += 1;
     if (ok) {
       room.persistedAt = new Date().toISOString();
-    } else if (!room.saveTimer && roomHasPendingChanges(room)) {
-      // Retry failed source or anchor writes even if the user stops typing.
-      room.saveTimer = setTimeout(() => {
-        try { this.flushRoom(room); }
-        catch { room.saveTimer = null; }
-      }, 2000);
+      room.saveRetryCount = 0;
+    } else if (!room.saveTimer && this.roomNeedsRetrySave(room)) {
+      // Retry failed source, anchor, or project metadata writes even if the user stops typing.
+      this.scheduleSaveRetry(room);
     }
     const receipt = this.currentReceipt(room, ok, [...new Set(failedPaths)]);
     if (changedPaths.length) this.externalSources.get(room.projectId)?.written(changedPaths);
@@ -2223,7 +2347,7 @@ export class CollaborationService {
     return {
       revision: room.persistedRevision,
       persistedAt: room.persistedAt,
-      ok: ok && !roomHasPendingChanges(room),
+      ok: ok && !roomHasPendingChanges(room) && room.pendingProjectMetadata === null && room.pendingPersistEvents.length === 0,
       failedPaths: [...new Set([...failedPaths, ...room.pendingCommentSources.keys()])]
     };
   }
@@ -2235,13 +2359,39 @@ export class CollaborationService {
   private destroyRoom(room: Room, persist = true): void {
     if (this.rooms.get(room.projectId) !== room) return;
     if (persist) {
-      try { this.flushRoom(room); }
-      catch { try { this.persistRoomState(room); } catch { /* Keep shutdown best-effort. */ } }
-      if (!this.closed && room.pendingCommentSources.size > 0) {
-        // Idle eviction must not discard an anchor baseline that is still
-        // needed by the normal save retry after a transient database failure.
+      if (!this.closed && (room.connections.size > 0 || this.hasSnapshotBarrier(room))) {
+        // Keep active rooms and barrier-protected rooms in memory; disconnect()
+        // or endSnapshotBarrier() will flush pending edits and re-arm cleanup.
         if (room.cleanupTimer) clearTimeout(room.cleanupTimer);
         room.cleanupTimer = null;
+        if (this.hasSnapshotBarrier(room) && (this.roomNeedsRetrySave(room) || room.rejectedPaths.size > 0)) {
+          room.snapshotFlushPending = true;
+        }
+        return;
+      }
+      try { this.flushRoom(room); }
+      catch { try { this.persistRoomState(room); } catch { /* Keep shutdown best-effort. */ } }
+      if (this.closed && (room.stateDirty || room.discardedSuggestionPaths.size > 0)) {
+        // On shutdown while a snapshot barrier is active, flushRoom() returns
+        // without mutating source files; still persist collaboration.bin best-effort.
+        try { this.persistRoomState(room); } catch { /* Keep shutdown best-effort. */ }
+      }
+      if (this.closed && room.pendingPersistEvents.length > 0 && this.onPersist) {
+        for (const event of room.pendingPersistEvents.splice(0)) {
+          try { this.onPersist(event); } catch { /* Keep shutdown best-effort. */ }
+        }
+      }
+      if (!this.closed && this.roomNeedsRetention(room)) {
+        // Idle eviction must not discard dirty edits, CRDT state, anchor baselines,
+        // or pending metadata/history retries while transient failures remain.
+        if (room.cleanupTimer) clearTimeout(room.cleanupTimer);
+        room.cleanupTimer = null;
+        if (!this.hasSnapshotBarrier(room) && !room.saveTimer && this.roomNeedsRetrySave(room)) {
+          this.scheduleSaveRetry(room);
+        }
+        if (!room.stateSaveTimer && (room.stateDirty || room.discardedSuggestionPaths.size > 0) && !room.saveTimer) {
+          this.scheduleStateSaveRetry(room);
+        }
         this.scheduleRoomCleanup(room);
         return;
       }
@@ -2264,6 +2414,8 @@ export class CollaborationService {
     room.formatLeases.clear();
     room.formatLeaseWaiters.clear();
     room.pendingFlushes.splice(0);
+    room.pendingProjectMetadata = null;
+    room.pendingPersistEvents.splice(0);
     room.rejectedPaths.clear();
     room.discardedSuggestionPaths.clear();
     room.awarenessOwners.clear();
@@ -2283,9 +2435,14 @@ export class CollaborationService {
       if (Buffer.byteLength(diskText(text.toString(), previous, room.pendingCommentEdits.get(filePath)), "utf8") <= limit) continue;
       room.doc.transact(() => replaceText(text, editorText(previous)), DISK_ORIGIN);
       room.dirtyPaths.delete(filePath);
+      if (!room.pendingCommentSources.has(filePath)) room.pendingCommentEdits.delete(filePath);
       room.rejectedPaths.add(filePath);
       room.discardedSuggestionPaths.add(filePath);
       rejected.push(filePath);
+    }
+    if (rejected.length > 0) {
+      const rejectedSet = new Set(rejected);
+      room.pendingEditSegments = room.pendingEditSegments.filter((segment) => !rejectedSet.has(segment.filePath));
     }
     return rejected;
   }

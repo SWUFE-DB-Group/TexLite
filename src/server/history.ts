@@ -209,7 +209,7 @@ export class ProjectHistoryService {
     const id = randomUUID();
     this.db.prepare(`INSERT INTO project_history_versions
       (id, project_id, author_id, reason, has_agent, manifest_json, changed_paths_json, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+      VALUES (?, ?, (SELECT id FROM users WHERE id = ?), ?, ?, ?, ?, ?)`)
       .run(id, projectId, authorId, reason, options.hasAgent ? 1 : 0, JSON.stringify(manifest), JSON.stringify(changedPaths), createdAt);
     this.saveBaseline(projectId, manifest);
     if (!options.deferRetention) this.pruneVersions(projectId);

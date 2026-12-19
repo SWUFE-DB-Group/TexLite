@@ -2,6 +2,7 @@ import { createTestConfig } from "./helpers/testConfig";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { EventEmitter } from "node:events";
 import { createHash, randomUUID } from "node:crypto";
 import type { OutgoingHttpHeaders } from "node:http";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -13,7 +14,9 @@ import * as decoding from "lib0/decoding";
 import * as syncProtocol from "y-protocols/sync";
 import { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate } from "y-protocols/awareness";
 import { buildApp } from "../src/server/app.js";
-import { CollaborationService, collaborationEpochPath, collaborationStatePath, collaborationStateUpdate, maxCollaborativeFileBytes } from "../src/server/collaboration.js";
+import { ProjectEditHistoryService } from "../src/server/editHistory.js";
+import { ProjectHistoryService } from "../src/server/history.js";
+import { CollaborationService, type CollaborationPersistEvent, collaborationEpochPath, collaborationStatePath, collaborationStateUpdate, maxCollaborativeFileBytes } from "../src/server/collaboration.js";
 import type { Config } from "../src/server/config.js";
 import { openDatabase, type DatabaseConnection, type UserRow } from "../src/server/db.js";
 import { digestToken, hashPassword } from "../src/server/security.js";
@@ -1762,7 +1765,541 @@ describe("project collaboration", () => {
       expect(fs.readFileSync(path.join(config.projectsDir, corruptProject, "source", "main.tex"), "utf8")).toBe("clean replacement");
     } finally { corruptPeer.destroy(); }
   });
+
+  it("defers idle room eviction during single and nested snapshot barriers until edits, anchors, and history flush", async () => {
+    const created = await app.inject({
+      method: "POST", url: "/api/projects", headers: { cookie: adminCookie }, payload: { name: "Barrier idle retention" }
+    });
+    const projectId = created.json().project.id as string;
+    const source = "\\documentclass{article}\n\\begin{document}\nWe use large models.\n\\end{document}\n";
+    const start = source.indexOf("large models");
+    const mainPath = path.join(config.projectsDir, projectId, "source", "main.tex");
+    expect((await app.inject({
+      method: "PUT", url: `/api/projects/${projectId}/file`, headers: { cookie: adminCookie },
+      payload: { path: "main.tex", content: source }
+    })).statusCode).toBe(200);
+    const createdComment = await app.inject({
+      method: "POST", url: `/api/projects/${projectId}/comments`, headers: { cookie: adminCookie },
+      payload: { path: "main.tex", startOffset: start, endOffset: start + 12, content: "Review the model" }
+    });
+    expect(createdComment.statusCode).toBe(201);
+    const commentId = createdComment.json().comment.id as string;
+    const adminUser = db.prepare("SELECT * FROM users WHERE id = ?").get(adminId) as UserRow;
+    const persistedEvents: CollaborationPersistEvent[] = [];
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const service = new CollaborationService(config, db, (event) => persistedEvents.push(event));
+    const peer = createFakeSocketPeer();
+    try {
+      await service.connect(peer.socket, projectId, adminUser, sessionId(adminCookie));
+      expect(service.stats()).toMatchObject({ rooms: 1, sessions: 1 });
+
+      service.beginSnapshotBarrier(projectId);
+      service.beginSnapshotBarrier(projectId);
+      const text = peer.doc.getText("source:main.tex");
+      peer.doc.transact(() => {
+        text.insert(start + 5, " language");
+        text.insert(0, "% barrier edit\n");
+      });
+      const expectedText = text.toString();
+      peer.close();
+      expect(service.stats()).toMatchObject({ rooms: 1, sessions: 0, dirtyFiles: 1 });
+
+      // Stay idle well past ROOM_IDLE_MS (30s) while nested barriers are held.
+      vi.advanceTimersByTime(45_000);
+      expect(service.stats()).toMatchObject({ rooms: 1, sessions: 0, dirtyFiles: 1 });
+      expect(fs.readFileSync(mainPath, "utf8")).toBe(source);
+
+      // Defense-in-depth: even a direct destroyRoom() call during a barrier must not evict.
+      const internals = service as unknown as {
+        rooms: Map<string, unknown>;
+        destroyRoom: (room: unknown) => void;
+      };
+      internals.destroyRoom(internals.rooms.get(projectId));
+      expect(service.stats()).toMatchObject({ rooms: 1, dirtyFiles: 1 });
+
+      // Releasing the inner barrier keeps depth=1; room still must stay alive and frozen on disk.
+      service.endSnapshotBarrier(projectId);
+      vi.advanceTimersByTime(45_000);
+      expect(service.stats()).toMatchObject({ rooms: 1, dirtyFiles: 1 });
+      expect(fs.readFileSync(mainPath, "utf8")).toBe(source);
+
+      // Releasing the outermost barrier flushes edits, updates comment anchors, and records history.
+      const receipt = service.endSnapshotBarrier(projectId);
+      expect(receipt?.ok).toBe(true);
+      expect(fs.readFileSync(mainPath, "utf8")).toBe(expectedText);
+      expect(db.prepare("SELECT selected_text, start_offset, end_offset, orphaned FROM comments WHERE id = ?").get(commentId))
+        .toMatchObject({ selected_text: "large language models", start_offset: start + 15, end_offset: start + 15 + 21, orphaned: 0 });
+      expect(persistedEvents).toHaveLength(1);
+      expect(persistedEvents[0]).toMatchObject({ projectId, userId: adminId, paths: ["main.tex"] });
+      expect(persistedEvents[0].edits.length).toBeGreaterThan(0);
+
+      // Idle cleanup resumes normally once the barrier ends.
+      vi.advanceTimersByTime(29_999);
+      expect(service.stats().rooms).toBe(1);
+      vi.advanceTimersByTime(1);
+      expect(service.stats().rooms).toBe(0);
+    } finally {
+      peer.doc.destroy();
+      service.destroy();
+      vi.useRealTimers();
+    }
+  });
+
+  it("retains an idle room across transient source write failures until retries persist dirty edits", async () => {
+    const created = await app.inject({
+      method: "POST", url: "/api/projects", headers: { cookie: adminCookie }, payload: { name: "Idle write retry" }
+    });
+    const projectId = created.json().project.id as string;
+    const source = "\\documentclass{article}\n\\begin{document}\nOriginal.\n\\end{document}\n";
+    const mainPath = path.join(config.projectsDir, projectId, "source", "main.tex");
+    expect((await app.inject({
+      method: "PUT", url: `/api/projects/${projectId}/file`, headers: { cookie: adminCookie },
+      payload: { path: "main.tex", content: source }
+    })).statusCode).toBe(200);
+    const adminUser = db.prepare("SELECT * FROM users WHERE id = ?").get(adminId) as UserRow;
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const service = new CollaborationService(config, db);
+    const peer = createFakeSocketPeer();
+    const origRename = fs.renameSync;
+    const renameSpy = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+      if (path.resolve(String(to)) === path.resolve(mainPath)) {
+        const error = new Error("Simulated transient EPERM") as NodeJS.ErrnoException;
+        error.code = "EPERM";
+        throw error;
+      }
+      return origRename(from, to);
+    });
+    try {
+      await service.connect(peer.socket, projectId, adminUser, sessionId(adminCookie));
+      peer.doc.getText("source:main.tex").insert(0, "% must survive EPERM\n");
+      const expected = peer.doc.getText("source:main.tex").toString();
+      peer.close();
+
+      // Advance past both initial autosave (1s) and idle eviction (30s) while writes fail.
+      vi.advanceTimersByTime(35_000);
+      expect(service.stats()).toMatchObject({ rooms: 1, dirtyFiles: 1 });
+      expect(fs.readFileSync(mainPath, "utf8")).toBe(source);
+
+      // Once disk writes succeed again, the bounded retry persists the edit and idle eviction follows.
+      renameSpy.mockRestore();
+      vi.advanceTimersByTime(16_500);
+      expect(fs.readFileSync(mainPath, "utf8")).toBe(expected);
+      expect(service.stats().dirtyFiles).toBe(0);
+
+      vi.advanceTimersByTime(30_000);
+      expect(service.stats().rooms).toBe(0);
+    } finally {
+      renameSpy.mockRestore();
+      peer.doc.destroy();
+      service.destroy();
+      vi.useRealTimers();
+    }
+  });
+
+  it("persists collaboration.bin on shutdown while a snapshot barrier is active without mutating source files", async () => {
+    const created = await app.inject({
+      method: "POST", url: "/api/projects", headers: { cookie: adminCookie }, payload: { name: "Shutdown under barrier" }
+    });
+    const projectId = created.json().project.id as string;
+    const source = "\\documentclass{article}\n\\begin{document}\nBefore shutdown.\n\\end{document}\n";
+    const mainPath = path.join(config.projectsDir, projectId, "source", "main.tex");
+    expect((await app.inject({
+      method: "PUT", url: `/api/projects/${projectId}/file`, headers: { cookie: adminCookie },
+      payload: { path: "main.tex", content: source }
+    })).statusCode).toBe(200);
+    const adminUser = db.prepare("SELECT * FROM users WHERE id = ?").get(adminId) as UserRow;
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const service = new CollaborationService(config, db);
+    const peer = createFakeSocketPeer();
+    let recovered: CollaborationService | null = null;
+    try {
+      await service.connect(peer.socket, projectId, adminUser, sessionId(adminCookie));
+      service.beginSnapshotBarrier(projectId);
+      peer.doc.getText("source:main.tex").insert(0, "% shutdown draft\n");
+      const expected = peer.doc.getText("source:main.tex").toString();
+
+      // Shut down immediately before the 750ms stateSaveTimer fires and while barrier is held.
+      service.destroy();
+      expect(fs.readFileSync(mainPath, "utf8")).toBe(source);
+      expect(fs.existsSync(collaborationStatePath(config, projectId))).toBe(true);
+
+      // A restarted service must recover the draft from collaboration.bin onto disk.
+      recovered = new CollaborationService(config, db);
+      const internals = recovered as unknown as { initializeRoom: (id: string, generation: number) => Promise<unknown> };
+      await internals.initializeRoom(projectId, 0);
+      expect(fs.readFileSync(mainPath, "utf8")).toBe(expected);
+    } finally {
+      peer.doc.destroy();
+      service.destroy();
+      recovered?.destroy();
+      vi.useRealTimers();
+    }
+  });
+
+  it("retries autosave with bounded backoff after repeated collaboration.bin rename failures while editor stays connected", async () => {
+    const created = await app.inject({
+      method: "POST", url: "/api/projects", headers: { cookie: adminCookie }, payload: { name: "State rename retry" }
+    });
+    const projectId = created.json().project.id as string;
+    const source = "\\documentclass{article}\n\\begin{document}\nInitial.\n\\end{document}\n";
+    const mainPath = path.join(config.projectsDir, projectId, "source", "main.tex");
+    const statePath = collaborationStatePath(config, projectId);
+    expect((await app.inject({
+      method: "PUT", url: `/api/projects/${projectId}/file`, headers: { cookie: adminCookie },
+      payload: { path: "main.tex", content: source }
+    })).statusCode).toBe(200);
+    const adminUser = db.prepare("SELECT * FROM users WHERE id = ?").get(adminId) as UserRow;
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const service = new CollaborationService(config, db);
+    const peer = createFakeSocketPeer();
+    const origRename = fs.renameSync;
+    const renameSpy = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+      if (path.resolve(String(to)) === path.resolve(statePath)) {
+        const error = new Error("Simulated collaboration.bin EPERM") as NodeJS.ErrnoException;
+        error.code = "EPERM";
+        throw error;
+      }
+      return origRename(from, to);
+    });
+    try {
+      await service.connect(peer.socket, projectId, adminUser, sessionId(adminCookie));
+      service.beginSnapshotBarrier(projectId);
+      peer.doc.getText("source:main.tex").insert(0, "% survive repeated state EPERM\n");
+      const expected = peer.doc.getText("source:main.tex").toString();
+
+      // Releasing the barrier fails on collaboration.bin rename; subsequent retry also fails.
+      expect(() => service.endSnapshotBarrier(projectId)).toThrow("Simulated collaboration.bin EPERM");
+      vi.advanceTimersByTime(2_500);
+      expect(fs.readFileSync(mainPath, "utf8")).toBe(source);
+      expect(service.stats()).toMatchObject({ rooms: 1, sessions: 1, dirtyFiles: 1 });
+
+      // A filesystem read or compile can request another flush during backoff.
+      // Its failure must not cancel the only remaining retry.
+      expect(() => service.flushProject(projectId)).toThrow("Simulated collaboration.bin EPERM");
+      // Restore write permissions while the editor remains connected without typing again.
+      renameSpy.mockRestore();
+      vi.advanceTimersByTime(10_000);
+      expect(fs.readFileSync(mainPath, "utf8")).toBe(expected);
+      expect(service.stats().dirtyFiles).toBe(0);
+    } finally {
+      renameSpy.mockRestore();
+      peer.doc.destroy();
+      service.destroy();
+      vi.useRealTimers();
+    }
+  });
+
+  it("retains and retries project metadata and edit-history persistence after a transient projects UPDATE failure without duplicating history", async () => {
+    const created = await app.inject({
+      method: "POST", url: "/api/projects", headers: { cookie: adminCookie }, payload: { name: "Metadata failure history" }
+    });
+    const projectId = created.json().project.id as string;
+    const source = "\\documentclass{article}\n\\begin{document}\nBase text.\n\\end{document}\n";
+    const mainPath = path.join(config.projectsDir, projectId, "source", "main.tex");
+    expect((await app.inject({
+      method: "PUT", url: `/api/projects/${projectId}/file`, headers: { cookie: adminCookie },
+      payload: { path: "main.tex", content: source }
+    })).statusCode).toBe(200);
+    const adminUser = db.prepare("SELECT * FROM users WHERE id = ?").get(adminId) as UserRow;
+    const persistedEvents: CollaborationPersistEvent[] = [];
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const service = new CollaborationService(config, db, (event) => persistedEvents.push(event));
+    const peer = createFakeSocketPeer();
+    db.exec(`CREATE TEMP TRIGGER fail_project_metadata_update BEFORE UPDATE ON projects
+      WHEN OLD.id = '${projectId}' BEGIN SELECT RAISE(ABORT, 'simulated project metadata failure'); END`);
+    try {
+      await service.connect(peer.socket, projectId, adminUser, sessionId(adminCookie));
+      peer.doc.getText("source:main.tex").insert(0, "% history must survive metadata failure\n");
+      const expected = peer.doc.getText("source:main.tex").toString();
+      peer.close();
+
+      // Autosave writes the source file but metadata update fails; history is held for retry.
+      vi.advanceTimersByTime(1_000);
+      expect(fs.readFileSync(mainPath, "utf8")).toBe(expected);
+      expect(persistedEvents).toHaveLength(0);
+
+      // Even past idle timeout while the DB trigger stays active, the room must not be evicted.
+      vi.advanceTimersByTime(35_000);
+      expect(service.stats().rooms).toBe(1);
+      expect(persistedEvents).toHaveLength(0);
+
+      // Dropping the trigger lets the bounded retry update metadata and emit onPersist exactly once.
+      db.exec("DROP TRIGGER fail_project_metadata_update");
+      vi.advanceTimersByTime(17_000);
+      expect(persistedEvents).toHaveLength(1);
+      expect(persistedEvents[0]).toMatchObject({ projectId, userId: adminId, paths: ["main.tex"] });
+      expect(persistedEvents[0].edits.length).toBeGreaterThan(0);
+
+      // A further flush must not duplicate history, and idle eviction now completes cleanly.
+      expect(service.flushProject(projectId)?.ok).toBe(true);
+      expect(persistedEvents).toHaveLength(1);
+      vi.advanceTimersByTime(30_000);
+      expect(service.stats().rooms).toBe(0);
+    } finally {
+      db.exec("DROP TRIGGER IF EXISTS fail_project_metadata_update");
+      peer.doc.destroy();
+      service.destroy();
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(["delete", "demote"] as const)("preserves deferred history when an owner chooses to %s the last editor", async (action) => {
+    const created = await app.inject({
+      method: "POST", url: "/api/projects", headers: { cookie: adminCookie }, payload: { name: "Deferred author " + action }
+    });
+    const projectId = created.json().project.id as string;
+    const username = "deferred-" + action;
+    const writer = await createUser(app, adminCookie, username, "Deferred writer");
+    const cookie = await login(app, username, "reader-password");
+    const membership = (permission: "read" | "edit") => app.inject({
+      method: "PUT", url: `/api/projects/${projectId}/members/${writer.id}`, headers: { cookie: adminCookie },
+      payload: { permission }
+    });
+    expect((await membership("edit")).statusCode).toBe(200);
+    const user = db.prepare("SELECT * FROM users WHERE id = ?").get(writer.id) as UserRow;
+    const metadata = () => db.prepare("SELECT updated_at, last_modified_by FROM projects WHERE id = ?").get(projectId);
+    const edits = new ProjectEditHistoryService(db);
+    const history = new ProjectHistoryService(config, db);
+    const persist = vi.fn((event: CollaborationPersistEvent) => {
+      edits.record(projectId, event.edits);
+      history.record(projectId, event.userId, "autosave", event.paths);
+    });
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    const service = new CollaborationService(config, db, persist);
+    const peer = createFakeSocketPeer();
+    try {
+      await service.connect(peer.socket, projectId, user, sessionId(cookie));
+      service.beginSnapshotBarrier(projectId);
+      peer.doc.getText("source:main.tex").insert(0, "% deferred author\n");
+      peer.close();
+      if (action === "delete") {
+        const deleted = await app.inject({
+          method: "DELETE", url: `/api/admin/users/${writer.id}`, headers: { cookie: adminCookie }
+        });
+        expect(deleted.statusCode).toBe(200);
+        expect(service.endSnapshotBarrier(projectId)?.ok).toBe(true);
+        expect(metadata()).toMatchObject({ last_modified_by: null });
+      } else {
+        db.exec(`CREATE TEMP TRIGGER fail_deferred_metadata BEFORE UPDATE OF updated_at ON projects
+          BEGIN SELECT RAISE(ABORT, 'simulated metadata failure'); END`);
+        expect(service.endSnapshotBarrier(projectId)?.ok).toBe(false);
+        expect(persist).not.toHaveBeenCalled();
+        db.exec("DROP TRIGGER fail_deferred_metadata");
+        vi.advanceTimersByTime(1_000);
+        expect((await membership("read")).statusCode).toBe(200);
+        const newer = metadata();
+        expect(newer).toMatchObject({ last_modified_by: adminId });
+        vi.advanceTimersByTime(2_000);
+        expect(metadata()).toEqual(newer);
+      }
+      expect(service.flushProject(projectId)?.ok).toBe(true);
+      vi.advanceTimersByTime(65_000);
+      expect(service.stats().rooms).toBe(0);
+      expect(persist).toHaveBeenCalledTimes(1);
+      const author = { author_id: action === "delete" ? null : writer.id };
+      expect(db.prepare("SELECT author_id FROM project_edit_segments WHERE project_id = ?").all(projectId)).toEqual([author]);
+      expect(db.prepare("SELECT author_id FROM project_history_versions WHERE project_id = ? AND reason = 'autosave'")
+        .all(projectId)).toEqual([author]);
+    } finally {
+      db.exec("DROP TRIGGER IF EXISTS fail_deferred_metadata");
+      peer.doc.destroy();
+      service.destroy();
+      vi.useRealTimers();
+    }
+  });
+
+  it("reports oversized-edit rejection after stateSaveTimer fires during a snapshot barrier without polluting the next normal edit", async () => {
+    const created = await app.inject({
+      method: "POST", url: "/api/projects", headers: { cookie: adminCookie }, payload: { name: "Barrier oversized rejection" }
+    });
+    const projectId = created.json().project.id as string;
+    const source = "\\documentclass{article}\n\\begin{document}\nClean.\n\\end{document}\n";
+    const mainPath = path.join(config.projectsDir, projectId, "source", "main.tex");
+    expect((await app.inject({
+      method: "PUT", url: `/api/projects/${projectId}/file`, headers: { cookie: adminCookie },
+      payload: { path: "main.tex", content: source }
+    })).statusCode).toBe(200);
+    const adminUser = db.prepare("SELECT * FROM users WHERE id = ?").get(adminId) as UserRow;
+    const persistedEvents: CollaborationPersistEvent[] = [];
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const service = new CollaborationService(config, db, (event) => persistedEvents.push(event));
+    const peer = createFakeSocketPeer();
+    try {
+      await service.connect(peer.socket, projectId, adminUser, sessionId(adminCookie));
+      service.beginSnapshotBarrier(projectId);
+
+      // Insert oversized content and request a flush while the barrier is active.
+      const huge = "X".repeat(maxCollaborativeFileBytes(config) + 64);
+      peer.doc.getText("source:main.tex").insert(0, huge);
+      const deferredFlushId = peer.sendFlush();
+
+      // Advance past STATE_SAVE_DELAY_MS (750ms) so persistRoomState rejects and reverts the edit.
+      vi.advanceTimersByTime(1_000);
+      expect(peer.doc.getText("source:main.tex").toString()).toBe(source);
+
+      // Releasing the barrier must report ok: false for the rejected path both to caller and browser.
+      const barrierReceipt = service.endSnapshotBarrier(projectId);
+      expect(barrierReceipt).toMatchObject({ ok: false, failedPaths: ["main.tex"] });
+      expect(peer.flushReceipts.get(deferredFlushId)).toMatchObject({ ok: false, failedPaths: ["main.tex"] });
+      expect(persistedEvents).toHaveLength(0);
+
+      // The next normal edit must succeed with ok: true and contain no rejected oversized spans.
+      peer.doc.getText("source:main.tex").insert(0, "% normal edit\n");
+      const nextFlushId = peer.sendFlush();
+      expect(peer.flushReceipts.get(nextFlushId)).toMatchObject({ ok: true, failedPaths: [] });
+      expect(fs.readFileSync(mainPath, "utf8")).toBe(`% normal edit\n${source}`);
+      expect(persistedEvents).toHaveLength(1);
+      const allInserted = persistedEvents[0].edits.flatMap((segment) =>
+        segment.steps.flatMap((step) => step.spans.map((span) => span.insertedPreview))
+      ).join("");
+      expect(allInserted).toContain("% normal edit\n");
+      expect(allInserted).not.toContain("XXXX");
+    } finally {
+      peer.doc.destroy();
+      service.destroy();
+      vi.useRealTimers();
+    }
+  });
+
+  it("retains an idle room with state-only CRDT updates across collaboration.bin EPERM failures until persisted", async () => {
+    const created = await app.inject({
+      method: "POST", url: "/api/projects", headers: { cookie: adminCookie }, payload: { name: "State-only idle retention" }
+    });
+    const projectId = created.json().project.id as string;
+    const statePath = collaborationStatePath(config, projectId);
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const service = new CollaborationService(config, db);
+    const internals = service as unknown as {
+      initializeRoom: (id: string, generation: number) => Promise<{ doc: Y.Doc }>;
+      scheduleRoomCleanup: (room: { doc: Y.Doc }) => void;
+    };
+    const origRename = fs.renameSync;
+    const renameSpy = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+      if (path.resolve(String(to)) === path.resolve(statePath)) {
+        const error = new Error("Simulated state-only EPERM") as NodeJS.ErrnoException;
+        error.code = "EPERM";
+        throw error;
+      }
+      return origRename(from, to);
+    });
+    try {
+      const room = await internals.initializeRoom(projectId, 0);
+      // Persist clean initial state before blocking collaboration.bin.
+      renameSpy.mockImplementation(origRename);
+      expect(service.flushProject(projectId)?.ok).toBe(true);
+
+      // Re-enable EPERM, mutate a pure CRDT map (no text file dirty), and arm idle eviction.
+      renameSpy.mockImplementation((from, to) => {
+        if (path.resolve(String(to)) === path.resolve(statePath)) {
+          const error = new Error("Simulated state-only EPERM") as NodeJS.ErrnoException;
+          error.code = "EPERM";
+          throw error;
+        }
+        return origRename(from, to);
+      });
+      room.doc.getMap("test:state-only").set("value", "state-only");
+      internals.scheduleRoomCleanup(room);
+
+      // Wait well past ROOM_IDLE_MS (30s): room must remain alive while stateDirty cannot persist.
+      vi.advanceTimersByTime(45_000);
+      expect(service.stats().rooms).toBe(1);
+
+      // Restore writes: bounded state-save retry persists collaboration.bin, then idle eviction cleans up.
+      renameSpy.mockRestore();
+      vi.advanceTimersByTime(17_000);
+      const decoded = new Y.Doc();
+      try {
+        Y.applyUpdate(decoded, collaborationStateUpdate(fs.readFileSync(statePath)));
+        expect(decoded.getMap("test:state-only").get("value")).toBe("state-only");
+      } finally { decoded.destroy(); }
+
+      vi.advanceTimersByTime(30_000);
+      expect(service.stats().rooms).toBe(0);
+    } finally {
+      renameSpy.mockRestore();
+      service.destroy();
+      vi.useRealTimers();
+    }
+  });
 });
+
+function createFakeSocketPeer(): {
+  socket: WebSocket;
+  doc: Y.Doc;
+  close: () => void;
+  sendFlush: () => string;
+  flushReceipts: Map<string, { ok: boolean; revision: number; failedPaths: string[] }>;
+} {
+  const emitter = new EventEmitter();
+  const doc = new Y.Doc();
+  const flushReceipts = new Map<string, { ok: boolean; revision: number; failedPaths: string[] }>();
+  let readyState: number = WebSocket.OPEN;
+  const socket = Object.assign(emitter, {
+    get readyState() { return readyState; },
+    binaryType: "arraybuffer",
+    send(payload: Uint8Array) {
+      const decoder = decoding.createDecoder(payload);
+      const messageType = decoding.readVarUint(decoder);
+      if (messageType === MESSAGE_PROTOCOL) {
+        const epoch = decoding.readVarString(decoder);
+        const ack = encoding.createEncoder();
+        encoding.writeVarUint(ack, MESSAGE_PROTOCOL);
+        encoding.writeVarString(ack, epoch);
+        encoding.writeVarUint(ack, COLLABORATION_PROTOCOL_VERSION);
+        emitter.emit("message", encoding.toUint8Array(ack));
+        const sync = encoding.createEncoder();
+        encoding.writeVarUint(sync, MESSAGE_SYNC);
+        syncProtocol.writeSyncStep1(sync, doc);
+        emitter.emit("message", encoding.toUint8Array(sync));
+      } else if (messageType === MESSAGE_SYNC) {
+        const reply = encoding.createEncoder();
+        encoding.writeVarUint(reply, MESSAGE_SYNC);
+        syncProtocol.readSyncMessage(decoder, reply, doc, REMOTE_ORIGIN);
+        if (encoding.length(reply) > 1) emitter.emit("message", encoding.toUint8Array(reply));
+      } else if (messageType === MESSAGE_FLUSH) {
+        const requestId = decoding.readVarString(decoder);
+        const ok = decoding.readVarUint(decoder) === 1;
+        const revision = decoding.readVarUint(decoder);
+        decoding.readVarString(decoder); // persistedAt
+        const failedCount = decoding.readVarUint(decoder);
+        const failedPaths: string[] = [];
+        for (let i = 0; i < failedCount; i += 1) failedPaths.push(decoding.readVarString(decoder));
+        flushReceipts.set(requestId, { ok, revision, failedPaths });
+      }
+    },
+    close() {
+      if (readyState === WebSocket.CLOSED) return;
+      readyState = WebSocket.CLOSED;
+      emitter.emit("close");
+    }
+  }) as unknown as WebSocket;
+  doc.on("update", (update, origin) => {
+    if (origin !== REMOTE_ORIGIN && readyState === WebSocket.OPEN) {
+      emitter.emit("message", syncUpdate(update));
+    }
+  });
+  return {
+    socket,
+    doc,
+    close: () => socket.close(),
+    flushReceipts,
+    sendFlush: () => {
+      const requestId = randomUUID();
+      const encoder = encoding.createEncoder();
+      encoding.writeVarUint(encoder, MESSAGE_FLUSH);
+      encoding.writeVarString(encoder, requestId);
+      emitter.emit("message", encoding.toUint8Array(encoder));
+      return requestId;
+    }
+  };
+}
 
 interface PeerUser { id: string; username: string; name: string }
 

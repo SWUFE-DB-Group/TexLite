@@ -268,9 +268,11 @@ export class ProjectEditHistoryService {
       if (stepsBytes > this.maxStorageBytes) skipped.push(segment);
       else segments.push({ segment, stepsJson, stepsBytes });
     }
+    // Resolve each author at insertion, including retries after account deletion.
+    // This matches ON DELETE SET NULL for segments that were already recorded.
     const insert = this.db.prepare(`INSERT INTO project_edit_segments
       (id, project_id, file_path, author_id, kind, has_agent, before_hash, after_hash, steps_json, created_at, updated_at, steps_bytes, agent_review_retired)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+      VALUES (?, ?, ?, (SELECT id FROM users WHERE id = ?), ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
     this.db.transaction(() => {
       for (const { segment, stepsJson, stepsBytes } of segments) {
         insert.run(
