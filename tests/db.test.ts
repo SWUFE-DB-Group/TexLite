@@ -14,13 +14,44 @@ function migrationConfig(root: string, databasePath: string): Config {
 }
 
 describe("database migrations", () => {
+  it("adds collaboration disk overrides on upgrade, preserves rows on reopen and cascades project deletion", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "texlite-disk-overrides-"));
+    const config = migrationConfig(root, path.join(root, "texlite.db"));
+    let database = openDatabase(config);
+    try {
+      database.exec(`DROP TABLE collaboration_pending_moves; DROP TABLE collaboration_disk_overrides;
+        DELETE FROM texlite_schema_migrations WHERE version >= 39;
+        INSERT INTO users (id, username, display_name, password_hash, role, created_at) VALUES
+          ('owner', 'owner', 'Owner', 'hash', 'user', '2026-10-01');
+        INSERT INTO projects (id, owner_id, name, created_at, updated_at) VALUES ('p1', 'owner', 'Paper', '2026-10-01', '2026-10-01');`);
+      database.close(); database = openDatabase(config);
+      const rows = () => database.prepare("SELECT project_id, file_path, is_prefix FROM collaboration_disk_overrides ORDER BY file_path, is_prefix").all();
+      expect(rows()).toEqual([]);
+      database.exec(`INSERT INTO collaboration_disk_overrides (project_id, file_path, is_prefix) VALUES
+        ('p1', 'dest.tex', 0), ('p1', 'dir', 1);
+        INSERT INTO collaboration_pending_moves VALUES ('p1', x'0102')`);
+      const moves = () => database.prepare("SELECT hex(move_update) AS delta FROM collaboration_pending_moves").all();
+      const applied = database.prepare("SELECT * FROM texlite_schema_migrations WHERE version = 40").get();
+      database.close(); database = openDatabase(config);
+      expect(rows()).toEqual([
+        { project_id: "p1", file_path: "dest.tex", is_prefix: 0 },
+        { project_id: "p1", file_path: "dir", is_prefix: 1 }
+      ]);
+      expect(database.prepare("SELECT * FROM texlite_schema_migrations WHERE version = 40").get()).toEqual(applied);
+      expect(moves()).toEqual([{ delta: "0102" }]);
+      database.exec("DELETE FROM projects WHERE id = 'p1'");
+      expect(rows()).toEqual([]);
+      expect(moves()).toEqual([]);
+    } finally { database.close(); fs.rmSync(root, { recursive: true, force: true }); }
+  });
+
   it("adds empty favorites on upgrade, persists them on reopen and cascades both foreign keys", () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "texlite-favorites-"));
     const config = migrationConfig(root, path.join(root, "texlite.db"));
     let database = openDatabase(config);
     try {
       database.exec(`DROP TABLE project_favorites;
-        DELETE FROM texlite_schema_migrations WHERE version = 38;
+        DELETE FROM texlite_schema_migrations WHERE version >= 38;
         INSERT INTO users (id, username, display_name, password_hash, role, created_at) VALUES
           ('owner', 'owner', 'Owner', 'hash', 'user', '2026-10-01'), ('reader', 'reader', 'Reader', 'hash', 'user', '2026-10-01');
         INSERT INTO projects (id, owner_id, name, created_at, updated_at) VALUES ('old', 'owner', 'Old', '2026-10-01', '2026-10-01');`);
@@ -816,7 +847,9 @@ describe("database migrations", () => {
           { version: 35, name: "remove_redundant_history_snapshots" },
           { version: 36, name: "add_project_icon_color" },
           { version: 37, name: "track_comment_anchor_coordinates" },
-          { version: 38, name: "add_project_favorites" }
+          { version: 38, name: "add_project_favorites" },
+          { version: 39, name: "track_collaboration_disk_overrides" },
+          { version: 40, name: "journal_collaboration_moves" }
         ]);
 
       // The old untracked migration copied this tag at every startup. Once
@@ -870,7 +903,9 @@ describe("database migrations", () => {
           { version: 35, name: "remove_redundant_history_snapshots" },
           { version: 36, name: "add_project_icon_color" },
           { version: 37, name: "track_comment_anchor_coordinates" },
-          { version: 38, name: "add_project_favorites" }
+          { version: 38, name: "add_project_favorites" },
+          { version: 39, name: "track_collaboration_disk_overrides" },
+          { version: 40, name: "journal_collaboration_moves" }
         ]);
 
       migrated.prepare("INSERT INTO sessions (id, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)")
@@ -910,7 +945,7 @@ describe("database migrations", () => {
 
       database = openDatabase(config);
       expect(database.prepare("SELECT COUNT(*) AS count FROM user_tags").get()).toEqual({ count: 0 });
-      expect(database.prepare("SELECT version FROM texlite_schema_migrations").all()).toEqual(Array.from({ length: 38 }, (_, i) => ({ version: i + 1 })));
+      expect(database.prepare("SELECT version FROM texlite_schema_migrations").all()).toEqual(Array.from({ length: 40 }, (_, i) => ({ version: i + 1 })));
       expect(database.prepare("SELECT last_modified_by FROM projects WHERE id = 'project-1'").get())
         .toEqual({ last_modified_by: null });
       expect(database.prepare("SELECT main_file FROM compile_runs WHERE id = 'run-1'").get())
@@ -1039,7 +1074,7 @@ describe("database migrations", () => {
 
       const migrated = openDatabase(config);
       try {
-        expect(migrated.prepare("SELECT version FROM texlite_schema_migrations").all()).toEqual(Array.from({ length: 38 }, (_, i) => ({ version: i + 1 })));
+        expect(migrated.prepare("SELECT version FROM texlite_schema_migrations").all()).toEqual(Array.from({ length: 40 }, (_, i) => ({ version: i + 1 })));
       } finally {
         migrated.close();
       }

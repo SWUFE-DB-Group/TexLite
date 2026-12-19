@@ -1342,6 +1342,377 @@ describe("agent direct project editing", () => {
     expect(db.prepare("SELECT DISTINCT author_id FROM project_edit_segments WHERE project_id = ?").all(projectId)).toEqual([{ author_id: editor.id }]);
   });
 
+  it("keeps cold-room agent edits and deletions after a prior collaboration room evicted", async () => {
+    fs.writeFileSync(path.join(sourceRoot(config, projectId), "obsolete.tex"), "remove me");
+    const firstRoom = await liveRoom();
+    firstRoom.doc.getText("source:main.tex").insert(0, "% before agent\n");
+    collaboration.flushProject(projectId);
+    const internals = collaboration as unknown as { destroyRoom: (room: { doc: Y.Doc }) => void };
+    internals.destroyRoom(firstRoom);
+    expect(collaboration.stats().rooms).toBe(0);
+    expect(fs.existsSync(collaborationStatePath(config, projectId))).toBe(true);
+
+    const task = await create("codex", editor);
+    await service.start(task.id, editor);
+    fs.writeFileSync(workingFile(task), "edited by cold agent\n");
+    fs.writeFileSync(workingFile(task, "agent-note.tex"), "new file\n");
+    fs.rmSync(workingFile(task, "obsolete.tex"));
+    await service.stop(task.id, editor);
+
+    const reopened = await liveRoom();
+    expect(reopened.doc.getText("source:main.tex").toString()).toBe("edited by cold agent\n");
+    expect(reopened.doc.getText("source:agent-note.tex").toString()).toBe("new file\n");
+    expect(reopened.doc.getText("source:obsolete.tex").toString()).toBe("");
+    expect(fs.readFileSync(workingFile(task), "utf8")).toBe("edited by cold agent\n");
+    expect(fs.readFileSync(workingFile(task, "agent-note.tex"), "utf8")).toBe("new file\n");
+    expect(fs.existsSync(workingFile(task, "obsolete.tex"))).toBe(false);
+  });
+
+  it("persists synced collaboration.bin immediately when a cold room hydrates an active agent's disk edit", async () => {
+    const firstRoom = await liveRoom();
+    firstRoom.doc.getText("source:main.tex").insert(0, "% before agent\n");
+    collaboration.flushProject(projectId);
+    const internals = collaboration as unknown as { destroyRoom: (room: { doc: Y.Doc }) => void };
+    internals.destroyRoom(firstRoom);
+
+    const task = await create("codex", editor);
+    await service.start(task.id, editor);
+    fs.writeFileSync(workingFile(task), "agent live disk edit\n");
+
+    const hydrated = await liveRoom();
+    expect(hydrated.doc.getText("source:main.tex").toString()).toBe("agent live disk edit\n");
+    const persisted = new Y.Doc();
+    try {
+      Y.applyUpdate(persisted, collaborationStateUpdate(fs.readFileSync(collaborationStatePath(config, projectId))));
+      expect(persisted.getText("source:main.tex").toString()).toBe("agent live disk edit\n");
+    } finally { persisted.destroy(); }
+    await service.stop(task.id, editor);
+  });
+
+  it("preserves crashed agent edits across startup recovery and blocks stale collaboration.bin during failed recovery", async () => {
+    const firstRoom = await liveRoom();
+    firstRoom.doc.getText("source:main.tex").insert(0, "% before crash\n");
+    collaboration.flushProject(projectId);
+    const internals = collaboration as unknown as { destroyRoom: (room: { doc: Y.Doc }) => void };
+    internals.destroyRoom(firstRoom);
+
+    const task = await create("codex", owner);
+    await service.dispose();
+    fs.writeFileSync(workingFile(task), "crashed agent edit\n");
+    const filename = path.join(agentTaskRoot(config, task.id), "execution.json");
+    fs.writeFileSync(filename, '{"version":999}');
+
+    // Failed startup recovery must keep pre-crash collaboration.bin from overwriting disk.
+    service = new AgentService({ config, db, collaboration, projectMutations: coordinator, recordHistory, recordEdits: () => undefined },
+      { registry, loadPty: async () => spawn, stopPty: async (process) => (process as FakePty).end() });
+    await service.ready();
+    expect(service.task(task.id, owner).errorCode).toBe("AGENT_RECOVERY_FAILED");
+    const duringFailure = await liveRoom();
+    expect(duringFailure.doc.getText("source:main.tex").toString()).toBe("crashed agent edit\n");
+    expect(fs.readFileSync(workingFile(task), "utf8")).toBe("crashed agent edit\n");
+
+    // Once execution metadata is fixed and recovery finishes, collaboration state resets cleanly from disk.
+    fs.writeFileSync(filename, JSON.stringify({ version: 1, executionId: randomUUID(), platform: process.platform, pid: null, identity: null }));
+    await service.stop(task.id, owner);
+    expect(fs.existsSync(collaborationStatePath(config, projectId))).toBe(false);
+    const afterRecovery = await liveRoom();
+    expect(afterRecovery.doc.getText("source:main.tex").toString()).toBe("crashed agent edit\n");
+    expect(fs.readFileSync(workingFile(task), "utf8")).toBe("crashed agent edit\n");
+  });
+
+  it("flushes unsaved live collaborator edits before retrying agent recovery", async () => {
+    const firstRoom = await liveRoom();
+    firstRoom.doc.getText("source:main.tex").insert(0, "% before crash\n");
+    collaboration.flushProject(projectId);
+    const internals = collaboration as unknown as { destroyRoom: (room: { doc: Y.Doc }) => void };
+    internals.destroyRoom(firstRoom);
+
+    const task = await create("codex", owner);
+    await service.dispose();
+    fs.writeFileSync(workingFile(task), "crashed agent edit\n");
+    const filename = path.join(agentTaskRoot(config, task.id), "execution.json");
+    fs.writeFileSync(filename, '{"version":999}');
+
+    service = new AgentService({ config, db, collaboration, projectMutations: coordinator, recordHistory, recordEdits: () => undefined },
+      { registry, loadPty: async () => spawn, stopPty: async (process) => (process as FakePty).end() });
+    await service.ready();
+    expect(service.task(task.id, owner).errorCode).toBe("AGENT_RECOVERY_FAILED");
+
+    // User opens the project and types while recovery is pending, before autosave fires.
+    const duringFailure = await liveRoom();
+    const text = duringFailure.doc.getText("source:main.tex");
+    duringFailure.doc.transact(() => text.insert(text.length, "LIVE collaborator edit\n"), { socket: {}, user: owner });
+    expect(fs.readFileSync(workingFile(task), "utf8")).toBe("crashed agent edit\n");
+
+    // Unedited files touched on disk before reaping must also survive recovery.
+    fs.writeFileSync(workingFile(task, "agent-late.tex"), "late agent file\n");
+
+    // If flushing live edits fails, recovery must fail without discarding the room.
+    const originalRename = fs.renameSync.bind(fs);
+    const renameSpy = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+      if (String(to) === workingFile(task)) throw new Error("Simulated disk failure");
+      return originalRename(from, to);
+    });
+    fs.writeFileSync(filename, JSON.stringify({ version: 1, executionId: randomUUID(), platform: process.platform, pid: null, identity: null }));
+    try {
+      await expect(service.stop(task.id, owner)).rejects.toMatchObject({ code: "AGENT_RECOVERY_FAILED" });
+      expect(duringFailure.doc.getText("source:main.tex").toString()).toBe("crashed agent edit\nLIVE collaborator edit\n");
+    } finally { renameSpy.mockRestore(); }
+
+    let diskAtSnapshot = "";
+    recordHistory.mockImplementationOnce(() => {
+      diskAtSnapshot = fs.readFileSync(workingFile(task), "utf8");
+    });
+    await service.stop(task.id, owner);
+
+    const expected = "crashed agent edit\nLIVE collaborator edit\n";
+    expect(diskAtSnapshot).toBe(expected);
+    expect(fs.readFileSync(workingFile(task), "utf8")).toBe(expected);
+    expect(fs.readFileSync(workingFile(task, "agent-late.tex"), "utf8")).toBe("late agent file\n");
+    const afterRecovery = await liveRoom();
+    expect(afterRecovery.doc.getText("source:main.tex").toString()).toBe(expected);
+    expect(afterRecovery.doc.getText("source:agent-late.tex").toString()).toBe("late agent file\n");
+  });
+
+  it("merges non-overlapping late agent disk edits with live collaborator edits during recovery retry", async () => {
+    const firstRoom = await liveRoom();
+    firstRoom.doc.getText("source:main.tex").insert(0, "% before crash\n");
+    collaboration.flushProject(projectId);
+    const internals = collaboration as unknown as { destroyRoom: (room: { doc: Y.Doc }) => void };
+    internals.destroyRoom(firstRoom);
+
+    const task = await create("codex", owner);
+    await service.dispose();
+    fs.writeFileSync(workingFile(task), "crashed agent edit\n");
+    const filename = path.join(agentTaskRoot(config, task.id), "execution.json");
+    fs.writeFileSync(filename, '{"version":999}');
+
+    service = new AgentService({ config, db, collaboration, projectMutations: coordinator, recordHistory, recordEdits: () => undefined },
+      { registry, loadPty: async () => spawn, stopPty: async (process) => (process as FakePty).end() });
+    await service.ready();
+    expect(service.task(task.id, owner).errorCode).toBe("AGENT_RECOVERY_FAILED");
+
+    // User opens project and edits the end of main.tex while an unreaped agent
+    // modifies the top of the same file on disk.
+    const duringFailure = await liveRoom();
+    const text = duringFailure.doc.getText("source:main.tex");
+    duringFailure.doc.transact(() => text.insert(text.length, "LIVE collaborator edit\n"), { socket: {}, user: owner });
+    fs.writeFileSync(workingFile(task), "late agent edit\ncrashed agent edit\n");
+
+    let diskAtSnapshot = "";
+    recordHistory.mockImplementationOnce(() => {
+      diskAtSnapshot = fs.readFileSync(workingFile(task), "utf8");
+    });
+    fs.writeFileSync(filename, JSON.stringify({ version: 1, executionId: randomUUID(), platform: process.platform, pid: null, identity: null }));
+    await service.stop(task.id, owner);
+
+    const expected = "late agent edit\ncrashed agent edit\nLIVE collaborator edit\n";
+    expect(diskAtSnapshot).toBe(expected);
+    expect(fs.readFileSync(workingFile(task), "utf8")).toBe(expected);
+    const afterRecovery = await liveRoom();
+    expect(afterRecovery.doc.getText("source:main.tex").toString()).toBe(expected);
+  });
+
+  it("preserves conflicting late agent disk edits in a conflict file during recovery retry", async () => {
+    const task = await create("codex", owner);
+    await service.dispose();
+    fs.writeFileSync(workingFile(task), "base line\n");
+    const filename = path.join(agentTaskRoot(config, task.id), "execution.json");
+    fs.writeFileSync(filename, '{"version":999}');
+
+    service = new AgentService({ config, db, collaboration, projectMutations: coordinator, recordHistory, recordEdits: () => undefined },
+      { registry, loadPty: async () => spawn, stopPty: async (process) => (process as FakePty).end() });
+    await service.ready();
+
+    const duringFailure = await liveRoom();
+    const text = duringFailure.doc.getText("source:main.tex");
+    duringFailure.doc.transact(() => { text.delete(0, text.length); text.insert(0, "HUMAN replacement\n"); }, { socket: {}, user: owner });
+    fs.writeFileSync(workingFile(task), "LATE AGENT replacement\n");
+
+    expect(collaboration.flushProject(projectId)?.ok).toBe(true);
+    duringFailure.doc.transact(() => {
+      text.delete(0, text.length);
+      text.insert(0, "SECOND HUMAN\n");
+    }, { socket: {}, user: owner });
+    fs.writeFileSync(workingFile(task), "SECOND AGENT\n");
+
+    fs.writeFileSync(filename, JSON.stringify({ version: 1, executionId: randomUUID(), platform: process.platform, pid: null, identity: null }));
+    await service.stop(task.id, owner);
+
+    expect(fs.readFileSync(workingFile(task), "utf8")).toBe("SECOND HUMAN\n");
+    const conflicts = workingFile(task, `.texlite-agent-conflicts/${task.id}`);
+    expect(fs.readFileSync(path.join(conflicts, "main.tex"), "utf8")).toBe("LATE AGENT replacement\n");
+    const copies = fs.readdirSync(conflicts, { recursive: true, encoding: "utf8" }).filter((file) => file !== "main.tex" && file.endsWith("main.tex"));
+    expect(copies).toHaveLength(1);
+    expect(fs.readFileSync(path.join(conflicts, copies[0]), "utf8")).toBe("SECOND AGENT\n");
+  });
+
+  it("does not falsely accept a pending deletion suggestion when opening a room during failed agent recovery", async () => {
+    const original = "We prove this theorem.\n";
+    fs.writeFileSync(path.join(sourceRoot(config, projectId), "main.tex"), original);
+    const room = await liveRoom();
+    collaboration.flushProject(projectId);
+    const doc = new Y.Doc();
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(room.doc));
+    const vector = Y.encodeStateVector(doc);
+    const text = doc.getText("source:main.tex");
+    const from = original.indexOf("prove ");
+    const to = from + "prove ".length;
+    doc.transact(() => { text.delete(from, to - from); });
+    const update = Y.encodeStateAsUpdate(doc, vector);
+    const range = JSON.stringify([
+      Y.relativePositionToJSON(Y.createRelativePositionFromTypeIndex(text, from, 0)),
+      Y.relativePositionToJSON(Y.createRelativePositionFromTypeIndex(text, from, -1))
+    ]);
+    doc.destroy();
+    const internals = collaboration as unknown as { destroyRoom: (target: { doc: Y.Doc }) => void };
+    internals.destroyRoom(room);
+
+    const commentId = randomUUID();
+    const anchor = createSourceAnchor(original, from, to);
+    const timestamp = new Date().toISOString();
+    db.prepare(`INSERT INTO comments (id, project_id, file_path, author_id, content, selected_text, start_offset, end_offset,
+      context_before, context_after, start_line, end_line, anchor_normalized, created_at, updated_at)
+      VALUES (?, ?, 'main.tex', ?, 'Delete word', ?, ?, ?, ?, ?, 1, 1, 1, ?, ?)`)
+      .run(commentId, projectId, editor.id, anchor.selectedText, anchor.startOffset, anchor.endOffset, anchor.contextBefore, anchor.contextAfter, timestamp, timestamp);
+    db.prepare(`INSERT INTO comment_suggestions (comment_id, original_text, replacement_text, reviewer_id, status, decided_by, decided_at, apply_update, apply_range)
+      VALUES (?, 'prove ', '', ?, 'pending', ?, ?, ?, ?)`)
+      .run(commentId, owner.id, owner.id, timestamp, Buffer.from(update), range);
+
+    const task = await create("codex", owner);
+    await service.dispose();
+    fs.writeFileSync(workingFile(task), "Completely rewritten by crashed agent.\n");
+    const filename = path.join(agentTaskRoot(config, task.id), "execution.json");
+    fs.writeFileSync(filename, '{"version":999}');
+
+    service = new AgentService({ config, db, collaboration, projectMutations: coordinator, recordHistory, recordEdits: () => undefined },
+      { registry, loadPty: async () => spawn, stopPty: async (process) => (process as FakePty).end() });
+    await service.ready();
+    expect(service.task(task.id, owner).errorCode).toBe("AGENT_RECOVERY_FAILED");
+
+    // Opening the room while recovery is failed must roll the overwritten
+    // deletion suggestion back to pending instead of accepting it — even if
+    // the first attempt hits a transient SQLite failure before finishing.
+    db.exec(`CREATE TRIGGER fail_suggestion_discard BEFORE UPDATE ON comment_suggestions
+      BEGIN SELECT RAISE(FAIL, 'Simulated database failure'); END;`);
+    try {
+      await expect(liveRoom()).rejects.toThrow("Simulated database failure");
+    } finally {
+      db.exec("DROP TRIGGER fail_suggestion_discard");
+    }
+
+    const opened = await liveRoom();
+    expect(opened.doc.getText("source:main.tex").toString()).toBe("Completely rewritten by crashed agent.\n");
+    expect(fs.readFileSync(workingFile(task), "utf8")).toBe("Completely rewritten by crashed agent.\n");
+    expect(db.prepare("SELECT status, apply_update, decided_by FROM comment_suggestions WHERE comment_id = ?").get(commentId))
+      .toEqual({ status: "pending", apply_update: null, decided_by: null });
+
+    fs.writeFileSync(filename, JSON.stringify({ version: 1, executionId: randomUUID(), platform: process.platform, pid: null, identity: null }));
+    await service.stop(task.id, owner);
+  });
+
+  it("rolls back a coexisting pending deletion suggestion when startup agent recovery overwrote its file", async () => {
+    const original = "We prove this theorem.\n";
+    fs.writeFileSync(path.join(sourceRoot(config, projectId), "main.tex"), original);
+    const room = await liveRoom();
+    collaboration.flushProject(projectId);
+    const doc = new Y.Doc();
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(room.doc));
+    const vector = Y.encodeStateVector(doc);
+    const text = doc.getText("source:main.tex");
+    const from = original.indexOf("prove ");
+    const to = from + "prove ".length;
+    doc.transact(() => { text.delete(from, to - from); });
+    const update = Y.encodeStateAsUpdate(doc, vector);
+    const range = JSON.stringify([
+      Y.relativePositionToJSON(Y.createRelativePositionFromTypeIndex(text, from, 0)),
+      Y.relativePositionToJSON(Y.createRelativePositionFromTypeIndex(text, from, -1))
+    ]);
+    doc.destroy();
+    const internals = collaboration as unknown as { destroyRoom: (target: { doc: Y.Doc }) => void };
+    internals.destroyRoom(room);
+
+    const commentId = randomUUID();
+    const anchor = createSourceAnchor(original, from, to);
+    const timestamp = new Date().toISOString();
+    db.prepare(`INSERT INTO comments (id, project_id, file_path, author_id, content, selected_text, start_offset, end_offset,
+      context_before, context_after, start_line, end_line, anchor_normalized, created_at, updated_at)
+      VALUES (?, ?, 'main.tex', ?, 'Delete word', ?, ?, ?, ?, ?, 1, 1, 1, ?, ?)`)
+      .run(commentId, projectId, editor.id, anchor.selectedText, anchor.startOffset, anchor.endOffset, anchor.contextBefore, anchor.contextAfter, timestamp, timestamp);
+    db.prepare(`INSERT INTO comment_suggestions (comment_id, original_text, replacement_text, reviewer_id, status, decided_by, decided_at, apply_update, apply_range)
+      VALUES (?, 'prove ', '', ?, 'pending', ?, ?, ?, ?)`)
+      .run(commentId, owner.id, owner.id, timestamp, Buffer.from(update), range);
+
+    const task = await create("codex", owner);
+    await service.dispose();
+    fs.writeFileSync(workingFile(task), "Completely rewritten by crashed agent.\n");
+    const filename = path.join(agentTaskRoot(config, task.id), "execution.json");
+    fs.writeFileSync(filename, JSON.stringify({ version: 1, executionId: randomUUID(), platform: process.platform, pid: null, identity: null }));
+
+    service = new AgentService({ config, db, collaboration, projectMutations: coordinator, recordHistory, recordEdits: () => undefined },
+      { registry, loadPty: async () => spawn, stopPty: async (process) => (process as FakePty).end() });
+    await service.ready();
+
+    // Must not falsely accept the deletion suggestion or wedge recovery.
+    expect(db.prepare("SELECT status, apply_update, decided_by FROM comment_suggestions WHERE comment_id = ?").get(commentId))
+      .toEqual({ status: "pending", apply_update: null, decided_by: null });
+    const reopened = await liveRoom();
+    expect(reopened.doc.getText("source:main.tex").toString()).toBe("Completely rewritten by crashed agent.\n");
+    expect(fs.readFileSync(workingFile(task), "utf8")).toBe("Completely rewritten by crashed agent.\n");
+  });
+
+  it("finalizes a flushed pending suggestion during startup agent recovery when the agent edited another file", async () => {
+    const original = "We prove this theorem.\n";
+    fs.writeFileSync(path.join(sourceRoot(config, projectId), "main.tex"), original);
+    fs.writeFileSync(path.join(sourceRoot(config, projectId), "appendix.tex"), "Old appendix.\n");
+    const room = await liveRoom();
+    collaboration.flushProject(projectId);
+    const doc = new Y.Doc();
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(room.doc));
+    const vector = Y.encodeStateVector(doc);
+    const text = doc.getText("source:main.tex");
+    const from = original.indexOf("prove");
+    const to = from + "prove".length;
+    doc.transact(() => { text.delete(from, to - from); text.insert(from, "suggest"); });
+    const update = Y.encodeStateAsUpdate(doc, vector);
+    const range = JSON.stringify([
+      Y.relativePositionToJSON(Y.createRelativePositionFromTypeIndex(text, from, 0)),
+      Y.relativePositionToJSON(Y.createRelativePositionFromTypeIndex(text, from + "suggest".length, -1))
+    ]);
+    doc.destroy();
+    const internals = collaboration as unknown as { destroyRoom: (target: { doc: Y.Doc }) => void };
+    internals.destroyRoom(room);
+
+    const commentId = randomUUID();
+    const anchor = createSourceAnchor(original, from, to);
+    const timestamp = new Date().toISOString();
+    db.prepare(`INSERT INTO comments (id, project_id, file_path, author_id, content, selected_text, start_offset, end_offset,
+      context_before, context_after, start_line, end_line, anchor_normalized, created_at, updated_at)
+      VALUES (?, ?, 'main.tex', ?, 'Soften claim', ?, ?, ?, ?, ?, 1, 1, 1, ?, ?)`)
+      .run(commentId, projectId, editor.id, anchor.selectedText, anchor.startOffset, anchor.endOffset, anchor.contextBefore, anchor.contextAfter, timestamp, timestamp);
+    db.prepare(`INSERT INTO comment_suggestions (comment_id, original_text, replacement_text, reviewer_id, status, decided_by, decided_at, apply_update, apply_range)
+      VALUES (?, 'prove', 'suggest', ?, 'pending', ?, ?, ?, ?)`)
+      .run(commentId, owner.id, owner.id, timestamp, Buffer.from(update), range);
+
+    const task = await create("codex", owner);
+    await service.dispose();
+    // Suggestion already reached main.tex on disk before crash; crashed agent edited appendix.tex.
+    fs.writeFileSync(workingFile(task, "main.tex"), original.replace("prove", "suggest"));
+    fs.writeFileSync(workingFile(task, "appendix.tex"), "Agent appendix.\n");
+    const filename = path.join(agentTaskRoot(config, task.id), "execution.json");
+    fs.writeFileSync(filename, JSON.stringify({ version: 1, executionId: randomUUID(), platform: process.platform, pid: null, identity: null }));
+
+    service = new AgentService({ config, db, collaboration, projectMutations: coordinator, recordHistory, recordEdits: () => undefined },
+      { registry, loadPty: async () => spawn, stopPty: async (process) => (process as FakePty).end() });
+    await service.ready();
+
+    expect(db.prepare("SELECT status, apply_update FROM comment_suggestions WHERE comment_id = ?").get(commentId))
+      .toEqual({ status: "accepted", apply_update: null });
+    const reopened = await liveRoom();
+    expect(reopened.doc.getText("source:main.tex").toString()).toBe(original.replace("prove", "suggest"));
+    expect(reopened.doc.getText("source:appendix.tex").toString()).toBe("Agent appendix.\n");
+  });
+
   it("preserves conflicting agent content, keeps the human draft and ends execution", async () => {
     const room = await liveRoom();
     const task = await create("codex", editor);

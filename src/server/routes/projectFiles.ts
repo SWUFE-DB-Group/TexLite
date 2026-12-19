@@ -233,10 +233,13 @@ export function registerProjectFileRoutes(app: FastifyInstance, context: Project
     // epoch and makes every connected browser reload after an otherwise safe
     // drag-and-drop move.
     return await projectMutations.runWrite(id, () => {
-      renameProjectPath(sourceAbsolute, destinationAbsolute);
       let hasCommentUpdates = false;
+      let publishMove: () => void;
+      let renamed = false;
       db.exec("BEGIN IMMEDIATE");
       try {
+        renameProjectPath(sourceAbsolute, destinationAbsolute);
+        renamed = true;
         const mainFile = movedProjectPath(currentProject.main_file, source, destination)!;
         const latexmkrc = movedProjectPath(currentProject.latexmkrc, source, destination);
         const changedAt = now();
@@ -252,13 +255,15 @@ export function registerProjectFileRoutes(app: FastifyInstance, context: Project
           }
         }
         moveEditHistoryPaths(db, id, (filePath) => movedProjectPath(filePath, source, destination)!);
+        publishMove = collaboration.prepareMovePath(id, source, destination, user.id);
         db.exec("COMMIT");
       } catch (error) {
-        db.exec("ROLLBACK");
-        fs.renameSync(destinationAbsolute, sourceAbsolute);
+        // SQLITE_FULL and some I/O errors can already have rolled back the transaction.
+        if (db.inTransaction) db.exec("ROLLBACK");
+        if (renamed) renameProjectPath(destinationAbsolute, sourceAbsolute);
         throw error;
       }
-      collaboration.movePath(id, source, destination, user.id);
+      publishMove();
       if (hasCommentUpdates) collaboration.signalComments(id);
       recordHistory(id, user.id, "file", [source, destination]);
       return { ok: true, path: destination };

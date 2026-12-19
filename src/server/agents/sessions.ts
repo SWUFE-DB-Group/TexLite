@@ -9,8 +9,11 @@ import { HttpError, httpError } from "../http.js";
 import { accessibleProject, canEdit } from "../projects.js";
 import { requireEditableProject } from "../routes/projectShared.js";
 import { AgentRegistry } from "./registry.js";
-import { agentTaskRoot, AgentSourceSync, ensureAgentInstructions, writeAgentProjectContext, type AgentWorkspaceContext } from "./workspaces.js";
-import { sourceRoot } from "../files.js";
+import { editorText, diskText } from "../sourceLines.js";
+import { isTextContent } from "../../shared/fileTypes.js";
+import { isCollaborativeTextFile, maxCollaborativeFileBytes } from "../collaboration.js";
+import { agentTaskRoot, AgentSourceSync, ensureAgentInstructions, mergeAgentText, preserveAgentConflict, writeAgentProjectContext, type AgentWorkspaceContext } from "./workspaces.js";
+import { resolveRecordedSourcePath, sourceRoot } from "../files.js";
 import { loadAgentPty, stopAgentPty, type AgentPty, type AgentPtyFactory } from "./terminal.js";
 import type { NativeSessionInspection, NativeSessionStorage } from "./adapters/types.js";
 import { agentExecutionPending, clearAgentExecution, recoverAgentExecution } from "./execution.js";
@@ -519,12 +522,62 @@ export class AgentService {
 
   private trackRecovery(row: TaskRow, releaseWriter: () => void): void {
     this.activeProjects.set(row.project_id, row.id);
+    // Keep pre-crash collaboration.bin from overwriting authoritative disk
+    // edits left by an interrupted agent while startup/manual recovery is pending,
+    // and three-way merge (or preserve conflicts for) any late on-disk edits
+    // before a live room flushes over them.
+    const detachExternal = this.context.collaboration.observeExternalSources(row.project_id, {
+      beforeFlush: (paths) => this.reconcileRecoveryBeforeFlush(row, paths),
+      moved: () => undefined,
+      written: () => undefined
+    });
     this.recoveries.set(row.id, () => {
+      detachExternal();
       if (this.activeProjects.get(row.project_id) === row.id) this.activeProjects.delete(row.project_id);
       releaseWriter();
     });
     this.db.prepare("UPDATE agent_tasks SET state = 'stopping', error_code = 'AGENT_RECOVERY_FAILED', updated_at = ? WHERE id = ?")
       .run(now(), row.id);
+  }
+
+  private reconcileRecoveryBeforeFlush(row: TaskRow, paths: readonly string[]): void {
+    const { config, collaboration } = this.context;
+    const author = this.db.prepare("SELECT 1 FROM users WHERE id = ?").get(row.user_id) ? row.user_id : null;
+    let conflict = false;
+    for (const relative of paths) {
+      if (!isCollaborativeTextFile(relative)) continue;
+      const base = collaboration.persistedFileContent(row.project_id, relative);
+      const live = collaboration.fileContent(row.project_id, relative);
+      if (base === null || live === null) continue;
+      const absolute = resolveRecordedSourcePath(config, row.project_id, relative);
+      if (!absolute) continue;
+      let stat: fs.Stats;
+      try { stat = fs.lstatSync(absolute); }
+      catch (error) {
+        if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) continue;
+        throw error;
+      }
+      if (stat.isDirectory()) continue;
+      if (stat.isSymbolicLink() || !stat.isFile()) throw httpError(409, "SYMLINK_FORBIDDEN", { path: relative });
+      const bytes = stat.size <= maxCollaborativeFileBytes(config) ? fs.readFileSync(absolute) : null;
+      const disk = bytes && isTextContent(bytes) ? bytes.toString("utf8") : null;
+      if (disk === base) continue;
+      const normalizedBase = editorText(base);
+      const normalizedLive = editorText(live);
+      const normalizedDisk = disk === null ? null : editorText(disk);
+      if (normalizedDisk === normalizedBase) continue;
+      const merged = normalizedDisk === null ? null : mergeAgentText(normalizedBase, normalizedLive, normalizedDisk);
+      if (merged !== null && Buffer.byteLength(diskText(merged, base), "utf8") <= maxCollaborativeFileBytes(config)) {
+        collaboration.importExternalText(row.project_id, relative, merged, author, { agent: true });
+        continue;
+      }
+      // Overlapping edit, binary/oversized replacement, or oversized merge:
+      // keep the collaborator's live text and preserve the agent's on-disk
+      // bytes in a conflict recovery copy.
+      preserveAgentConflict(config, row.project_id, row.id, relative);
+      conflict = true;
+    }
+    if (conflict) collaboration.invalidateSourceTree(row.project_id);
   }
 
   private async recoverOnStartup(): Promise<void> {
@@ -545,7 +598,10 @@ export class AgentService {
       // Preserve them in snapshot history before releasing its project claim.
       if (row && this.db.prepare("SELECT 1 FROM projects WHERE id = ?").get(row.project_id)) {
         const author = this.db.prepare("SELECT 1 FROM users WHERE id = ?").get(row.user_id) ? row.user_id : null;
-        this.context.recordHistory(row.project_id, author, "file", undefined, { hasAgent: true, throwOnFailure: true });
+        await this.context.projectMutations.runSerialized(row.project_id, () => {
+          this.context.recordHistory(row.project_id, author, "file", undefined, { hasAgent: true, throwOnFailure: true });
+          this.context.collaboration.resetAfterExternalRecovery(row.project_id);
+        });
       }
       this.db.prepare("UPDATE agent_tasks SET recovery_snapshot_pending = 0, state = ?, error_code = ?, ended_at = ?, updated_at = ? WHERE id = ?").run(state, reason, now(), now(), id);
       this.recoveries.get(id)?.();

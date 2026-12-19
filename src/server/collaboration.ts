@@ -18,7 +18,7 @@ import {
 } from "y-protocols/awareness";
 import type { Config } from "./config.js";
 import type { DatabaseConnection, UserRow } from "./db.js";
-import { listProjectFilesAsync, outputRoot, resolveSourcePath, safeRelativePath, sourceRoot, type FileEntry } from "./files.js";
+import { listProjectFilesAsync, outputRoot, resolveRecordedSourcePath, resolveSourcePath, safeRelativePath, sourceRoot, type FileEntry } from "./files.js";
 import {
   collaborationProjectAccessFromStatement,
   canEdit,
@@ -26,8 +26,8 @@ import {
   type CollaborationProjectAccess
 } from "./projects.js";
 import { reanchorFileComments, type SourceCommentEdit } from "./anchors.js";
-import { finishSuggestionApplications, hasPendingSuggestionApplication, prepareSuggestionApplication, recoverSuggestionApplications } from "./commentSuggestions.js";
-import { httpError, SourceFlushError } from "./http.js";
+import { discardPendingSuggestionApplications, finishSuggestionApplications, hasPendingSuggestionApplication, prepareSuggestionApplication, recoverSuggestionApplications } from "./commentSuggestions.js";
+import { HttpError, httpError, SourceFlushError } from "./http.js";
 import { createEditHistorySpan, hashText, type EditHistorySegmentInput, type EditHistorySpan, type EditHistoryStep } from "./editHistory.js";
 import { isEditableTextFile, isTextContent, MAX_TEXT_EDITOR_BYTES } from "../shared/fileTypes.js";
 import { isDrawioFile } from "../shared/drawio.js";
@@ -150,6 +150,7 @@ interface Room {
   snapshotFlushPending: boolean;
   pendingFlushes: Array<{ connection: Connection; requestId: string }>;
   rejectedPaths: Set<string>;
+  discardedSuggestionPaths: Set<string>;
   compileMetaValidationPending: boolean;
   formatLeases: Map<string, FormatLease>;
   formatLeaseWaiters: Map<string, FormatLeaseWaiter[]>;
@@ -157,6 +158,7 @@ interface Room {
 
 interface RoomBootstrap {
   suggestionsRecovered: boolean;
+  moveRecovered: boolean;
   legacyState: boolean;
   doc: Y.Doc;
   recoveredState: boolean;
@@ -170,6 +172,11 @@ export interface CollaborationPersistEvent {
   paths: string[];
   edits: EditHistorySegmentInput[];
   durationMs: number;
+}
+
+interface DiskOverride {
+  filePath: string;
+  isPrefix: boolean;
 }
 
 interface ExternalSourceObserver {
@@ -192,6 +199,12 @@ export class CollaborationService {
   private readonly userByIdStatement;
   private readonly activeSessionStatement;
   private readonly collaborationProjectAccessStatement;
+  private readonly projectExistsStatement;
+  private readonly pendingMoveStatement;
+  private readonly selectDiskOverridesStatement;
+  private readonly hasDiskOverridesStatement;
+  private readonly insertDiskOverrideStatement;
+  private readonly clearDiskOverridesStatement;
 
   constructor(
     private readonly config: Config,
@@ -205,6 +218,17 @@ export class CollaborationService {
     this.activeSessionStatement = db.prepare<[string, string, string], { expires_at: string }>(
       "SELECT expires_at FROM sessions WHERE id = ? AND user_id = ? AND expires_at > ?");
     this.collaborationProjectAccessStatement = prepareCollaborationProjectAccessStatement(db);
+    this.projectExistsStatement = db.prepare<[string], { id: string }>("SELECT id FROM projects WHERE id = ?");
+    this.pendingMoveStatement = db.prepare<[string], { move_update: Buffer }>(
+      "SELECT move_update FROM collaboration_pending_moves WHERE project_id = ?");
+    this.selectDiskOverridesStatement = db.prepare<[string], { file_path: string; is_prefix: number }>(
+      "SELECT file_path, is_prefix FROM collaboration_disk_overrides WHERE project_id = ?");
+    this.hasDiskOverridesStatement = db.prepare<[string], { present: number }>(
+      "SELECT 1 AS present FROM collaboration_disk_overrides WHERE project_id = ? LIMIT 1");
+    this.insertDiskOverrideStatement = db.prepare<[string, string, number]>(
+      "INSERT OR IGNORE INTO collaboration_disk_overrides (project_id, file_path, is_prefix) VALUES (?, ?, ?)");
+    this.clearDiskOverridesStatement = db.prepare<[string]>(
+      "DELETE FROM collaboration_disk_overrides WHERE project_id = ?");
   }
 
   private lookupProjectAccess(projectId: string, user: UserRow): CollaborationProjectAccess | null {
@@ -330,6 +354,7 @@ export class CollaborationService {
     if (!room || room.maintenanceReason || this.activeFormatLease(room, filePath)) throw httpError(409, "PROJECT_BUSY");
     try {
       // The journal update refers to this durable CRDT base, including a cold room's item IDs.
+      room.discardedSuggestionPaths.delete(filePath);
       this.persistRoomState(room);
       const update = prepareSuggestionApplication(this.db, projectId, commentId, room.doc, userId, maxCollaborativeFileBytes(this.config), room.persistedContent.get(filePath));
       Y.applyUpdate(room.doc, update, { externalUserId: userId, exact: true });
@@ -356,7 +381,7 @@ export class CollaborationService {
 
   /** Apply disk edits as a real attributed Yjs delta, retaining pending human edits and anchors. */
   /** `agent` marks text written by a coding agent on behalf of `userId`; it is recorded in edit history. */
-  importExternalText(projectId: string, filePath: string, content: string, userId: string, { agent = false }: { agent?: boolean } = {}): boolean {
+  importExternalText(projectId: string, filePath: string, content: string, userId: string | null, { agent = false }: { agent?: boolean } = {}): boolean {
     const room = this.rooms.get(projectId);
     if (!room || !isCollaborativeTextFile(filePath)) return false;
     room.allowedPaths.add(filePath);
@@ -451,6 +476,19 @@ export class CollaborationService {
     const room = this.rooms.get(projectId);
     if (!room) {
       this.invalidateProject(projectId);
+      if (isCollaborativeTextFile(filePathInput)) {
+        const filePath = safeRelativePath(filePathInput);
+        const next = editorText(content);
+        this.preparePersistedStatePatch(projectId, [{ filePath, isPrefix: false }], (doc) => {
+          const name = typeName(filePath);
+          const existed = doc.share.has(name);
+          const text = doc.getText(name);
+          if (existed && text.toString() === next) return false;
+          let changed = false;
+          doc.transact(() => { changed = replaceText(text, next); }, HTTP_ORIGIN);
+          return changed;
+        })();
+      }
       return;
     }
     if (!isCollaborativeTextFile(filePathInput)) {
@@ -460,10 +498,12 @@ export class CollaborationService {
     const filePath = safeRelativePath(filePathInput);
     room.allowedPaths.add(filePath);
     room.persistedContent.set(filePath, content);
+    room.dirtyPaths.delete(filePath);
     room.doc.transact(() => replaceText(this.trackedText(room, filePath), editorText(content)), HTTP_ORIGIN);
     room.lastModifiedUserId = userId;
     room.persistedRevision += 1;
     room.persistedAt = new Date().toISOString();
+    this.persistRoomState(room, [{ filePath, isPrefix: false }]);
     this.bumpFiles(room, { kind: "update", path: filePath });
   }
 
@@ -567,6 +607,15 @@ export class CollaborationService {
     return diskText(this.trackedText(room, filePath).toString(), room.persistedContent.get(filePath) ?? "", room.pendingCommentEdits.get(filePath));
   }
 
+  /** Return the last durable on-disk text known to a live room. */
+  persistedFileContent(projectId: string, filePathInput: string): string | null {
+    const room = this.rooms.get(projectId);
+    if (!room) return null;
+    const filePath = safeRelativePath(filePathInput);
+    if (!room.allowedPaths.has(filePath)) return null;
+    return room.persistedContent.get(filePath) ?? null;
+  }
+
   /**
    * Returns the current source-tree epoch.  Exclusive filesystem operations
    * increment this value, allowing callers to cheaply distinguish a request
@@ -592,42 +641,83 @@ export class CollaborationService {
       : revision === null;
   }
 
-  movePath(projectId: string, sourceInput: string, destinationInput: string, userId: string): void {
-    this.externalSources.get(projectId)?.moved(sourceInput, destinationInput);
-    const room = this.rooms.get(projectId);
-    if (!room) {
-      this.invalidateProject(projectId);
-      return;
-    }
-    this.flushRoom(room);
+  movePath(projectId: string, source: string, destination: string, userId: string): void {
+    this.prepareMovePath(projectId, source, destination, userId)();
+  }
+
+  /** Stage the cold-room delta in the path transaction. Publish only after commit. */
+  prepareMovePath(projectId: string, sourceInput: string, destinationInput: string, userId: string): () => void {
     const source = safeRelativePath(sourceInput);
     const destination = safeRelativePath(destinationInput);
-    const moved = [...room.allowedPaths].filter((filePath) => filePath === source || filePath.startsWith(`${source}/`));
-    room.doc.transact(() => {
-      for (const oldPath of moved) {
-        const nextPath = oldPath === source ? destination : `${destination}${oldPath.slice(source.length)}`;
-        const content = this.trackedText(room, oldPath).toString();
-        replaceText(this.trackedText(room, nextPath), content);
-        replaceText(this.trackedText(room, oldPath), "");
-        room.allowedPaths.delete(oldPath);
-        room.allowedPaths.add(nextPath);
-        room.persistedContent.set(nextPath, room.persistedContent.get(oldPath) ?? content);
-        room.persistedContent.delete(oldPath);
-      }
-    }, HTTP_ORIGIN);
-    room.lastModifiedUserId = userId;
-    room.persistedRevision += 1;
-    room.persistedAt = new Date().toISOString();
-    this.bumpFiles(room, { kind: "move", source, destination });
+    const overrides = pathAndPrefixOverrides(source, destination);
+    const room = this.rooms.get(projectId);
+    if (!room) {
+      const publish = this.preparePersistedStatePatch(projectId, overrides, (doc, existingOverrides) =>
+        this.movePersistedPaths(projectId, doc, source, destination, existingOverrides), true);
+      return () => {
+        this.invalidateProject(projectId);
+        this.externalSources.get(projectId)?.moved(source, destination);
+        publish();
+      };
+    }
+    // A live room was flushed by runWrite before the filesystem rename.
+    // Cover a crash between committing the new paths and publishing the move.
+    this.recordDiskOverrides(projectId, overrides);
+    return () => {
+      this.externalSources.get(projectId)?.moved(source, destination);
+      this.flushRoom(room);
+      const moved = [...room.allowedPaths]
+        .filter((filePath) => filePath === source || filePath.startsWith(`${source}/`))
+        .map((oldPath) => ({
+          oldPath,
+          nextPath: oldPath === source ? destination : `${destination}${oldPath.slice(source.length)}`,
+          content: this.trackedText(room, oldPath).toString(),
+          persisted: room.persistedContent.get(oldPath)
+        }));
+      room.doc.transact(() => {
+        for (const item of moved) {
+          replaceText(this.trackedText(room, item.oldPath), "");
+          room.allowedPaths.delete(item.oldPath);
+          room.persistedContent.delete(item.oldPath);
+        }
+        for (const item of moved) {
+          replaceText(this.trackedText(room, item.nextPath), item.content);
+          room.allowedPaths.add(item.nextPath);
+          room.persistedContent.set(item.nextPath, item.persisted ?? item.content);
+        }
+      }, HTTP_ORIGIN);
+      room.lastModifiedUserId = userId;
+      room.persistedRevision += 1;
+      room.persistedAt = new Date().toISOString();
+      if (room.stateDirty) this.persistRoomState(room);
+      else this.clearRecoveryRecords(projectId);
+      this.bumpFiles(room, { kind: "move", source, destination });
+    };
   }
 
   removePath(projectId: string, filePathInput: string): void {
     const filePath = safeRelativePath(filePathInput).replace(/\/$/, "");
+    const overrides = pathAndPrefixOverrides(filePath);
     this.externalSources.get(projectId)?.written([filePath]);
     this.onRemovePath?.(projectId, filePath);
     const room = this.rooms.get(projectId);
     if (!room) {
       this.invalidateProject(projectId);
+      this.preparePersistedStatePatch(projectId, overrides, (doc) => {
+        const removed = [...doc.share.keys()].filter((name) => {
+          if (!name.startsWith(SOURCE_PREFIX)) return false;
+          const candidate = name.slice(SOURCE_PREFIX.length);
+          return candidate === filePath || candidate.startsWith(`${filePath}/`);
+        });
+        if (!removed.length) return false;
+        let changed = false;
+        doc.transact(() => {
+          for (const name of removed) {
+            if (replaceText(doc.getText(name), "")) changed = true;
+          }
+        }, HTTP_ORIGIN);
+        return changed;
+      })();
       return;
     }
     const removed = [...room.allowedPaths].filter((candidate) => candidate === filePath || candidate.startsWith(`${filePath}/`));
@@ -643,6 +733,7 @@ export class CollaborationService {
     }, HTTP_ORIGIN);
     room.persistedRevision += 1;
     room.persistedAt = new Date().toISOString();
+    this.persistRoomState(room, overrides);
     this.bumpFiles(room, { kind: "delete", path: filePath });
   }
 
@@ -869,6 +960,56 @@ export class CollaborationService {
     }
     fs.rmSync(collaborationStatePath(this.config, projectId), { force: true });
     fs.rmSync(collaborationEpochPath(this.config, projectId), { force: true });
+    this.clearRecoveryRecords(projectId);
+  }
+
+  /**
+   * Align persisted collaboration state with authoritative disk files left by
+   * an interrupted external writer (such as a crashed coding agent).
+   */
+  resetAfterExternalRecovery(projectId: string): void {
+    if (hasPendingSuggestionApplication(this.db, projectId)) {
+      const target = collaborationStatePath(this.config, projectId);
+      let persistedState: Buffer | null = null;
+      try {
+        persistedState = fs.readFileSync(target);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      }
+      if (!persistedState) return;
+      const doc = new Y.Doc();
+      try {
+        try {
+          Y.applyUpdate(doc, collaborationStateUpdate(persistedState), DISK_ORIGIN);
+        } catch {
+          return;
+        }
+        recoverSuggestionApplications(this.db, projectId, doc, true);
+        // Only accept a journaled suggestion when authoritative disk content
+        // still matches the replayed Yjs text; otherwise discard the stale
+        // journal back to pending (including deletion suggestions whose
+        // replacement_text is "") before discarding collaboration.bin.
+        const mismatchedPaths = new Set<string>();
+        doc.transact(() => {
+          for (const name of doc.share.keys()) {
+            if (!name.startsWith(SOURCE_PREFIX)) continue;
+            const filePath = name.slice(SOURCE_PREFIX.length);
+            const text = doc.getText(name);
+            if (text.toString().includes("\r")) normalizeRecoveredText(text);
+            const disk = this.readCollaborativeDiskText(projectId, filePath);
+            if (disk === null || disk !== text.toString()) {
+              mismatchedPaths.add(filePath);
+              replaceText(text, disk ?? "");
+            }
+          }
+        }, DISK_ORIGIN);
+        discardPendingSuggestionApplications(this.db, projectId, mismatchedPaths);
+        finishSuggestionApplications(this.db, projectId, doc, mismatchedPaths);
+      } finally {
+        doc.destroy();
+      }
+    }
+    this.resetProject(projectId);
   }
 
   destroy(): void {
@@ -925,10 +1066,12 @@ export class CollaborationService {
           doc = new Y.Doc();
         }
       }
+      const pendingMove = this.pendingMoveStatement.get(projectId);
+      if (pendingMove && recoveredState) Y.applyUpdate(doc, pendingMove.move_update, DISK_ORIGIN);
       const suggestionsRecovered = recoverSuggestionApplications(this.db, projectId, doc, recoveredState);
       const epoch = await collaborationEpochAsync(this.config, projectId, recoveredState);
       const files = await this.readCollaborativeFiles(projectId);
-      return { doc, recoveredState, epoch, files, suggestionsRecovered, legacyState };
+      return { doc, recoveredState, epoch, files, suggestionsRecovered, moveRecovered: !!pendingMove && recoveredState, legacyState };
     } catch (error) {
       doc.destroy();
       throw error;
@@ -1013,6 +1156,7 @@ export class CollaborationService {
       snapshotFlushPending: false,
       pendingFlushes: [],
       rejectedPaths: new Set(),
+      discardedSuggestionPaths: new Set(),
       compileMetaValidationPending: false,
       formatLeases: new Map(),
       formatLeaseWaiters: new Map()
@@ -1031,6 +1175,8 @@ export class CollaborationService {
     this.sanitizeCompileStates(room);
     let recoveredDirty = false;
     let normalizedRecovery = false;
+    let recoveredStateSynced = bootstrap.moveRecovered;
+    const diskOverrides = bootstrap.recoveredState ? this.loadDiskOverrides(projectId) : [];
     const diskPaths = new Set<string>();
     room.doc.transact(() => {
       for (const file of bootstrap.files) {
@@ -1049,11 +1195,13 @@ export class CollaborationService {
           // for each line, while keeping IDs for all unchanged text.
           normalizeRecoveredText(text);
         }
-        if (hasRecoveredText && text.toString() !== content && !this.externalSources.has(projectId)) {
+        const diskAuthoritative = this.externalSources.has(projectId) || matchesDiskOverride(diskOverrides, file.path);
+        if (hasRecoveredText && text.toString() !== content && !diskAuthoritative) {
           room.dirtyPaths.add(file.path);
           recoveredDirty = true;
-        } else {
-          replaceText(text, content);
+        } else if (replaceText(text, content) && bootstrap.recoveredState) {
+          recoveredStateSynced = true;
+          if (bootstrap.suggestionsRecovered) room.discardedSuggestionPaths.add(file.path);
         }
         room.observedContent.set(file.path, text.toString());
       }
@@ -1062,7 +1210,8 @@ export class CollaborationService {
         const filePath = name.slice(SOURCE_PREFIX.length);
         if (!diskPaths.has(filePath)) {
           const text = room.doc.getText(name);
-          replaceText(text, "");
+          if (replaceText(text, "") && bootstrap.recoveredState) recoveredStateSynced = true;
+          if (bootstrap.suggestionsRecovered) room.discardedSuggestionPaths.add(filePath);
           room.observedContent.set(filePath, text.toString());
         }
       }
@@ -1087,7 +1236,7 @@ export class CollaborationService {
         if (origin && typeof origin === "object" && "user" in origin) {
           room.lastModifiedUserId = (origin as Connection).user.id;
         }
-        if (isExternalOrigin(origin)) room.lastModifiedUserId = origin.externalUserId;
+        if (isExternalOrigin(origin) && origin.externalUserId) room.lastModifiedUserId = origin.externalUserId;
         this.scheduleSave(room);
       }
     });
@@ -1109,7 +1258,11 @@ export class CollaborationService {
       // Persist a corrected state even when an oversized recovered document was
       // reverted to the source file and no source write remains dirty.
       if (recoveredDirty || rejectedRecoveredPaths.length > 0 || bootstrap.suggestionsRecovered) this.flushRoom(room);
-      else if (recoveredMetadataChanged || normalizedRecovery || bootstrap.legacyState) this.scheduleStateSave(room);
+      else if (recoveredStateSynced) this.persistRoomState(room);
+      else {
+        if (recoveredMetadataChanged || normalizedRecovery || bootstrap.legacyState) this.scheduleStateSave(room);
+        if (!bootstrap.recoveredState || diskOverrides.length > 0) this.clearRecoveryRecords(projectId);
+      }
     } catch (error) {
       this.disposeRoom(room);
       throw error;
@@ -1210,7 +1363,7 @@ export class CollaborationService {
         const connection = transaction.origin;
         this.recordEditStep(room, filePath, connection.user.id, event, before, after, this.activeFormatLease(room, filePath)?.connection === connection);
       }
-      if (isExternalOrigin(transaction.origin) && before !== after) {
+      if (isExternalOrigin(transaction.origin) && transaction.origin.externalUserId && before !== after) {
         this.recordEditStep(room, filePath, transaction.origin.externalUserId, event, before, after, false, transaction.origin.agent === true);
       }
       if (before !== after) {
@@ -1700,24 +1853,248 @@ export class CollaborationService {
     }, STATE_SAVE_DELAY_MS);
   }
 
-  private persistRoomState(room: Room): void {
+  private persistRoomState(room: Room, overrides?: readonly DiskOverride[]): void {
     if (room.stateSaveTimer) clearTimeout(room.stateSaveTimer);
     room.stateSaveTimer = null;
     this.rejectOversizedTexts(room);
+    if (room.discardedSuggestionPaths.size > 0) {
+      // Roll back invalidated suggestion journals BEFORE overwriting
+      // collaboration.bin so a later DB error cannot lose the discard state.
+      if (discardPendingSuggestionApplications(this.db, room.projectId, room.discardedSuggestionPaths)) {
+        this.signalComments(room.projectId);
+      }
+      room.discardedSuggestionPaths.clear();
+    }
     if (!room.stateDirty) return;
-    const target = collaborationStatePath(this.config, room.projectId);
-    const temporary = `${target}.tmp`;
-    fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
-    fs.writeFileSync(temporary, Buffer.concat([STATE_FORMAT, Y.encodeStateAsUpdate(room.doc)]), { mode: 0o600 });
-    fs.renameSync(temporary, target);
+    if (overrides?.length) this.recordDiskOverrides(room.projectId, overrides);
+    writeCollaborationStateAtomic(collaborationStatePath(this.config, room.projectId), Y.encodeStateAsUpdate(room.doc));
     room.stateDirty = false;
+    this.clearRecoveryRecords(room.projectId);
+  }
+
+  private loadDiskOverrides(projectId: string): DiskOverride[] {
+    return this.selectDiskOverridesStatement.all(projectId).map((row) => ({
+      filePath: row.file_path,
+      isPrefix: row.is_prefix === 1
+    }));
+  }
+
+  private recordDiskOverrides(projectId: string, overrides: readonly DiskOverride[]): void {
+    if (!overrides.length || !this.projectExistsStatement.get(projectId)) return;
+    this.db.transaction(() => {
+      for (const entry of overrides) {
+        this.insertDiskOverrideStatement.run(projectId, entry.filePath, entry.isPrefix ? 1 : 0);
+      }
+    })();
+  }
+
+  private clearRecoveryRecords(projectId: string): void {
+    if (this.pendingMoveStatement.get(projectId)) {
+      this.db.prepare("DELETE FROM collaboration_pending_moves WHERE project_id = ?").run(projectId);
+    }
+    if (this.hasDiskOverridesStatement.get(projectId)) this.clearDiskOverridesStatement.run(projectId);
+  }
+
+  private reconcileDiskOverridesIntoDoc(
+    projectId: string,
+    doc: Y.Doc,
+    existingOverrides: readonly DiskOverride[],
+    handledByCurrentOp: readonly DiskOverride[]
+  ): boolean {
+    const targets: Array<{ filePath: string; content: string }> = [];
+    for (const name of doc.share.keys()) {
+      if (!name.startsWith(SOURCE_PREFIX)) continue;
+      const filePath = name.slice(SOURCE_PREFIX.length);
+      if (!matchesDiskOverride(existingOverrides, filePath)) continue;
+      if (matchesDiskOverride(handledByCurrentOp, filePath)) continue;
+      targets.push({ filePath, content: this.readCollaborativeDiskText(projectId, filePath) ?? "" });
+    }
+    if (!targets.length) return false;
+    let changed = false;
+    doc.transact(() => {
+      for (const target of targets) {
+        if (replaceText(doc.getText(typeName(target.filePath)), target.content)) changed = true;
+      }
+    }, HTTP_ORIGIN);
+    return changed;
+  }
+
+  /**
+   * Keep an unloaded project's persisted Yjs snapshot aligned with cold-room
+   * HTTP or external source mutations so the next room load cannot treat stale
+   * collaboration.bin entries as unsaved edits and revert newer disk files.
+   */
+  private preparePersistedStatePatch(
+    projectId: string,
+    overrides: readonly DiskOverride[],
+    mutate: (doc: Y.Doc, existingOverrides: readonly DiskOverride[]) => boolean,
+    moving = false
+  ): () => void {
+    const target = collaborationStatePath(this.config, projectId);
+    // A move can still roll back its filesystem rename and database transaction.
+    // Other writes have already committed and must be protected even if reading fails.
+    let persistedState: Buffer;
+    try {
+      persistedState = fs.readFileSync(target);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+        if (!moving) this.recordDiskOverrides(projectId, overrides);
+        throw error;
+      }
+      this.clearRecoveryRecords(projectId);
+      return () => {};
+    }
+    if (!moving) this.recordDiskOverrides(projectId, overrides);
+    const doc = new Y.Doc();
+    try {
+      const legacyState = !persistedState.subarray(0, STATE_FORMAT.length).equals(STATE_FORMAT);
+      try {
+        Y.applyUpdate(doc, collaborationStateUpdate(persistedState), DISK_ORIGIN);
+      } catch {
+        // Corrupt persisted state cannot be patched. Remove it and rotate the
+        // epoch so the next load starts cleanly from disk, unless a pending
+        // suggestion journal still needs recovery to report the gap.
+        if (!hasPendingSuggestionApplication(this.db, projectId)) {
+          fs.rmSync(target, { force: true });
+          fs.rmSync(collaborationEpochPath(this.config, projectId), { force: true });
+          this.clearRecoveryRecords(projectId);
+        }
+        return () => {};
+      }
+      const pending = this.pendingMoveStatement.get(projectId);
+      if (pending) Y.applyUpdate(doc, pending.move_update, DISK_ORIGIN);
+      const deltas: Uint8Array[] = pending ? [pending.move_update] : [];
+      if (moving) doc.on("update", (delta: Uint8Array) => deltas.push(delta));
+      if (legacyState) {
+        doc.transact(() => {
+          for (const name of doc.share.keys()) {
+            if (!name.startsWith(SOURCE_PREFIX)) continue;
+            const text = doc.getText(name);
+            if (text.toString().includes("\r")) normalizeRecoveredText(text);
+          }
+        }, DISK_ORIGIN);
+      }
+      const existingOverrides = this.loadDiskOverrides(projectId);
+      const mutated = mutate(doc, existingOverrides);
+      const reconciled = existingOverrides.length > 0
+        && this.reconcileDiskOverridesIntoDoc(projectId, doc, existingOverrides, overrides);
+      if (!mutated && !reconciled && !pending) {
+        this.clearRecoveryRecords(projectId);
+        return () => {};
+      }
+      if (moving) {
+        // Yjs updates replay idempotently even if the process stops after rename
+        // but before journal cleanup. Collapse chained moves into one delta.
+        const update = Buffer.from(Y.mergeUpdates(deltas));
+        this.db.transaction(() => {
+          this.db.prepare("INSERT OR REPLACE INTO collaboration_pending_moves (project_id, move_update) VALUES (?, ?)")
+            .run(projectId, update);
+          this.clearDiskOverridesStatement.run(projectId);
+        })();
+      }
+      const state = Y.encodeStateAsUpdate(doc);
+      return () => {
+        writeCollaborationStateAtomic(target, state);
+        this.clearRecoveryRecords(projectId);
+      };
+    } finally {
+      doc.destroy();
+    }
+  }
+
+  private movePersistedPaths(
+    projectId: string,
+    doc: Y.Doc,
+    source: string,
+    destination: string,
+    existingOverrides: readonly DiskOverride[]
+  ): boolean {
+    const moved: Array<{ oldPath: string; nextPath: string; content: string }> = [];
+    const movedNextPaths = new Set<string>();
+    for (const name of doc.share.keys()) {
+      if (!name.startsWith(SOURCE_PREFIX)) continue;
+      const oldPath = name.slice(SOURCE_PREFIX.length);
+      if (oldPath !== source && !oldPath.startsWith(`${source}/`)) continue;
+      const nextPath = oldPath === source ? destination : `${destination}${oldPath.slice(source.length)}`;
+      // If an earlier cold write to oldPath failed to persist into
+      // collaboration.bin, read the authoritative text from its new disk path
+      // rather than propagating stale Yjs content.
+      const content = matchesDiskOverride(existingOverrides, oldPath)
+        ? (this.readCollaborativeDiskText(projectId, nextPath) ?? "")
+        : doc.getText(name).toString();
+      moved.push({ oldPath, nextPath, content });
+      movedNextPaths.add(nextPath);
+    }
+    // A destination path may already carry a tombstone in collaboration.bin
+    // from an earlier deletion even when the moved source was never in doc.share.
+    const destinationTargets: Array<{ filePath: string; content: string }> = [];
+    for (const name of doc.share.keys()) {
+      if (!name.startsWith(SOURCE_PREFIX)) continue;
+      const filePath = name.slice(SOURCE_PREFIX.length);
+      if (filePath !== destination && !filePath.startsWith(`${destination}/`)) continue;
+      if (movedNextPaths.has(filePath)) continue;
+      destinationTargets.push({ filePath, content: this.readCollaborativeDiskText(projectId, filePath) ?? "" });
+    }
+    const existingNextPaths = new Set(moved.map((item) => item.nextPath).filter((nextPath) => doc.share.has(typeName(nextPath))));
+    if (!moved.length && !destinationTargets.length) return false;
+    let changed = false;
+    doc.transact(() => {
+      for (const item of moved) {
+        if (replaceText(doc.getText(typeName(item.oldPath)), "")) changed = true;
+      }
+      for (const item of moved) {
+        const nextName = typeName(item.nextPath);
+        if (item.content || existingNextPaths.has(item.nextPath)) {
+          if (replaceText(doc.getText(nextName), item.content)) changed = true;
+        } else {
+          const disk = this.readCollaborativeDiskText(projectId, item.nextPath);
+          if (disk !== null && disk !== "") {
+            // Preserve an unsaved empty-file crash draft across a cold rename:
+            // Yjs omits brand-new shared types with zero items from updates.
+            const nextText = doc.getText(nextName);
+            nextText.insert(0, " ");
+            nextText.delete(0, 1);
+            changed = true;
+          }
+        }
+      }
+      for (const target of destinationTargets) {
+        if (replaceText(doc.getText(typeName(target.filePath)), target.content)) changed = true;
+      }
+    }, HTTP_ORIGIN);
+    return changed;
+  }
+
+  private readCollaborativeDiskText(projectId: string, filePath: string): string | null {
+    if (!isCollaborativeTextFile(filePath)) return null;
+    let absolute: string | null;
+    try {
+      absolute = resolveRecordedSourcePath(this.config, projectId, filePath);
+    } catch (error) {
+      if (error instanceof HttpError || (error as NodeJS.ErrnoException).code === "ENOTDIR") return null;
+      throw error;
+    }
+    if (!absolute) return null;
+    let stat: fs.Stats;
+    try {
+      stat = fs.lstatSync(absolute);
+    } catch (error) {
+      if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) return null;
+      throw error;
+    }
+    if (stat.isSymbolicLink() || !stat.isFile() || stat.size > maxCollaborativeFileBytes(this.config)) return null;
+    const bytes = fs.readFileSync(absolute);
+    if (!isTextContent(bytes)) return null;
+    return editorText(bytes.toString("utf8"));
   }
 
   private flushRoom(room: Room): CollaborationSaveReceipt {
     if (room.snapshotBarrierDepth > 0 || (this.snapshotBarriers.get(room.projectId) ?? 0) > 0) {
       if (room.saveTimer) clearTimeout(room.saveTimer);
       room.saveTimer = null;
-      if (roomHasPendingChanges(room)) room.snapshotFlushPending = true;
+      if (roomHasPendingChanges(room) || room.discardedSuggestionPaths.size > 0 || hasPendingSuggestionApplication(this.db, room.projectId)) {
+        room.snapshotFlushPending = true;
+      }
       return this.currentReceipt(room);
     }
     this.externalSources.get(room.projectId)?.beforeFlush([...room.dirtyPaths]);
@@ -1815,7 +2192,12 @@ export class CollaborationService {
       catch { /* Source durability must not depend on optional history bookkeeping. */ }
     }
     const ok = failedPaths.length === 0 && !roomHasPendingChanges(room);
-    if (ok && finishSuggestionApplications(this.db, room.projectId, room.doc)) this.signalComments(room.projectId);
+    if (ok) {
+      if (finishSuggestionApplications(this.db, room.projectId, room.doc, room.discardedSuggestionPaths)) {
+        this.signalComments(room.projectId);
+      }
+      room.discardedSuggestionPaths.clear();
+    }
     if (changed) room.persistedRevision += 1;
     if (ok) {
       room.persistedAt = new Date().toISOString();
@@ -1883,6 +2265,7 @@ export class CollaborationService {
     room.formatLeaseWaiters.clear();
     room.pendingFlushes.splice(0);
     room.rejectedPaths.clear();
+    room.discardedSuggestionPaths.clear();
     room.awarenessOwners.clear();
     for (const [filePath, observer] of room.textObservers) {
       room.doc.getText(typeName(filePath)).unobserve(observer);
@@ -1901,6 +2284,7 @@ export class CollaborationService {
       room.doc.transact(() => replaceText(text, editorText(previous)), DISK_ORIGIN);
       room.dirtyPaths.delete(filePath);
       room.rejectedPaths.add(filePath);
+      room.discardedSuggestionPaths.add(filePath);
       rejected.push(filePath);
     }
     return rejected;
@@ -1953,6 +2337,18 @@ const STATE_FORMAT = Buffer.from([255, 255, 255, 255, 255, 255, 255, 255, 1]);
 
 export function collaborationStateUpdate(state: Buffer): Buffer {
   return state.subarray(0, STATE_FORMAT.length).equals(STATE_FORMAT) ? state.subarray(STATE_FORMAT.length) : state;
+}
+
+function writeCollaborationStateAtomic(target: string, state: Uint8Array): void {
+  const temporary = `${target}.tmp`;
+  fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
+  try {
+    fs.writeFileSync(temporary, Buffer.concat([STATE_FORMAT, state]), { mode: 0o600 });
+    fs.renameSync(temporary, target);
+  } catch (error) {
+    fs.rmSync(temporary, { force: true });
+    throw error;
+  }
 }
 
 function normalizeRecoveredText(text: Y.Text): void {
@@ -2012,10 +2408,11 @@ function typeName(filePath: string): string {
   return `${SOURCE_PREFIX}${filePath}`;
 }
 
-function replaceText(text: Y.Text, content: string): void {
-  if (text.toString() === content) return;
+function replaceText(text: Y.Text, content: string): boolean {
+  if (text.toString() === content) return false;
   if (text.length) text.delete(0, text.length);
   if (content) text.insert(0, content);
+  return true;
 }
 
 /**
@@ -2134,8 +2531,24 @@ function isConnectionOrigin(origin: unknown): origin is Connection {
   return Boolean(origin && typeof origin === "object" && "socket" in origin);
 }
 
-function isExternalOrigin(origin: unknown): origin is { externalUserId: string; exact?: boolean; agent?: boolean } {
+function isExternalOrigin(origin: unknown): origin is { externalUserId: string | null; exact?: boolean; agent?: boolean } {
   return Boolean(origin && typeof origin === "object" && "externalUserId" in origin);
+}
+
+function pathAndPrefixOverrides(...paths: string[]): DiskOverride[] {
+  const result: DiskOverride[] = [];
+  for (const filePath of paths) {
+    result.push({ filePath, isPrefix: false }, { filePath, isPrefix: true });
+  }
+  return result;
+}
+
+function matchesDiskOverride(overrides: readonly DiskOverride[], filePath: string): boolean {
+  for (const entry of overrides) {
+    if (!entry.isPrefix && entry.filePath === filePath) return true;
+    if (entry.isPrefix && filePath.startsWith(`${entry.filePath}/`)) return true;
+  }
+  return false;
 }
 
 function isSharedCompileState(mainFile: string, value: unknown): value is SharedCompileState {

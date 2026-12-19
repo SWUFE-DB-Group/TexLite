@@ -75,6 +75,23 @@ export function mergeAgentText(base: string, editor: string, agent: string): str
   return merged;
 }
 
+/** Keep the original recovery path stable and never replace a previous conflict. */
+export function preserveAgentConflict(config: Config, projectId: string, taskId: string, relative: string): void {
+  const source = resolveSourcePath(config, projectId, relative);
+  const root = ".texlite-agent-conflicts/" + taskId + "/";
+  let destination = resolveSourcePath(config, projectId, root + relative);
+  fs.mkdirSync(path.dirname(destination), { recursive: true, mode: 0o700 });
+  try {
+    fs.copyFileSync(source, destination, fs.constants.COPYFILE_EXCL);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    // Use a separate directory so even a maximum-length filename stays valid.
+    destination = resolveSourcePath(config, projectId, root + randomUUID() + "/" + relative);
+    fs.mkdirSync(path.dirname(destination), { recursive: true, mode: 0o700 });
+    fs.copyFileSync(source, destination, fs.constants.COPYFILE_EXCL);
+  }
+}
+
 /** A running task observes the real source tree; it owns no project copies. */
 export class AgentSourceSync {
   private readonly known = new Map<string, FileState>();
@@ -237,9 +254,7 @@ export class AgentSourceSync {
             // Preserve the agent's version in an editable project file, never
             // silently discard either side of a simultaneous replacement.
             if (after) {
-              const recovery = resolveSourcePath(config, this.projectId, ".texlite-agent-conflicts/" + this.taskId + "/" + relative);
-              fs.mkdirSync(path.dirname(recovery), { recursive: true, mode: 0o700 });
-              fs.copyFileSync(resolveSourcePath(config, this.projectId, relative), recovery);
+              preserveAgentConflict(config, this.projectId, this.taskId, relative);
             }
             this.write(relative, live);
             this.remember(relative);

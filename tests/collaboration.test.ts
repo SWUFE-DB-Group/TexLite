@@ -1360,6 +1360,408 @@ describe("project collaboration", () => {
       expect(first.connected && second.connected).toBe(true);
     } finally { first.destroy(); second.destroy(); }
   });
+
+  it("keeps cold HTTP edits, recreations, moves and deletes instead of reverting to stale collaboration.bin", async () => {
+    const created = await app.inject({
+      method: "POST", url: "/api/projects", headers: { cookie: adminCookie }, payload: { name: "Cold HTTP state sync" }
+    });
+    const projectId = created.json().project.id as string;
+    const sourceDir = path.join(config.projectsDir, projectId, "source");
+    fs.writeFileSync(path.join(sourceDir, "main.tex"), "v1");
+    fs.writeFileSync(path.join(sourceDir, "other.tex"), "disk before crash");
+    fs.writeFileSync(path.join(sourceDir, "old.tex"), "moved content");
+    fs.mkdirSync(path.join(sourceDir, "dir"), { recursive: true });
+    fs.writeFileSync(path.join(sourceDir, "dir", "a.tex"), "folder content");
+
+    // Seed collaboration.bin as if an earlier room edited, deleted `deleted.tex`,
+    // and held an unsaved crash draft in `other.tex` before idling out.
+    const persisted = new Y.Doc();
+    persisted.getText("source:main.tex").insert(0, "v1");
+    const tombstone = persisted.getText("source:deleted.tex");
+    tombstone.insert(0, "deleted earlier");
+    tombstone.delete(0, tombstone.length);
+    persisted.getText("source:other.tex").insert(0, "unsaved crash draft");
+    persisted.getText("source:old.tex").insert(0, "moved content");
+    persisted.getText("source:dir/a.tex").insert(0, "folder content");
+    const statePath = collaborationStatePath(config, projectId);
+    const epochPath = collaborationEpochPath(config, projectId);
+    const epoch = `${COLLABORATION_PROTOCOL_VERSION}:${randomUUID()}`;
+    fs.mkdirSync(path.dirname(statePath), { recursive: true });
+    fs.writeFileSync(statePath, Y.encodeStateAsUpdate(persisted));
+    fs.writeFileSync(epochPath, epoch);
+    persisted.destroy();
+
+    expect((await app.inject({
+      method: "PUT", url: `/api/projects/${projectId}/file`, headers: { cookie: adminCookie },
+      payload: { path: "main.tex", content: "v2" }
+    })).statusCode).toBe(200);
+    expect((await app.inject({
+      method: "POST", url: `/api/projects/${projectId}/file`, headers: { cookie: adminCookie },
+      payload: { path: "deleted.tex", content: "recreated content" }
+    })).statusCode).toBe(201);
+    expect((await app.inject({
+      method: "PATCH", url: `/api/projects/${projectId}/path`, headers: { cookie: adminCookie },
+      payload: { source: "old.tex", destinationDirectory: "", destinationName: "renamed.tex" }
+    })).statusCode).toBe(200);
+    expect((await app.inject({
+      method: "DELETE", url: `/api/projects/${projectId}/file?path=dir`, headers: { cookie: adminCookie }
+    })).statusCode).toBe(200);
+    // Cold patching keeps the existing epoch intact for returning offline peers.
+    expect(fs.readFileSync(epochPath, "utf8").trim()).toBe(epoch);
+
+    const peer = await TestPeer.connect(app, projectId, adminCookie, { id: adminId, username: "admin", name: "Administrator" });
+    try {
+      await waitFor(() => peer.doc.getText("source:main.tex").toString() === "v2");
+      expect(peer.doc.getText("source:deleted.tex").toString()).toBe("recreated content");
+      expect(peer.doc.getText("source:renamed.tex").toString()).toBe("moved content");
+      expect(peer.doc.getText("source:old.tex").toString()).toBe("");
+      expect(peer.doc.getText("source:dir/a.tex").toString()).toBe("");
+      expect(peer.doc.getText("source:other.tex").toString()).toBe("unsaved crash draft");
+
+      expect(fs.readFileSync(path.join(sourceDir, "main.tex"), "utf8")).toBe("v2");
+      expect(fs.readFileSync(path.join(sourceDir, "deleted.tex"), "utf8")).toBe("recreated content");
+      expect(fs.readFileSync(path.join(sourceDir, "renamed.tex"), "utf8")).toBe("moved content");
+      expect(fs.existsSync(path.join(sourceDir, "old.tex"))).toBe(false);
+      expect(fs.existsSync(path.join(sourceDir, "dir"))).toBe(false);
+      await waitFor(() => fs.readFileSync(path.join(sourceDir, "other.tex"), "utf8") === "unsaved crash draft");
+    } finally { peer.destroy(); }
+  });
+
+  it("syncs destination tombstones during cold movePath even when source was absent from collaboration.bin", async () => {
+    const created = await app.inject({
+      method: "POST", url: "/api/projects", headers: { cookie: adminCookie }, payload: { name: "Cold move onto tombstone" }
+    });
+    const projectId = created.json().project.id as string;
+    const sourceDir = path.join(config.projectsDir, projectId, "source");
+    fs.writeFileSync(path.join(sourceDir, "src.tex"), "fresh source");
+
+    const persisted = new Y.Doc();
+    persisted.getText("source:main.tex").insert(0, fs.readFileSync(path.join(sourceDir, "main.tex"), "utf8"));
+    const dest = persisted.getText("source:dest.tex");
+    dest.insert(0, "old");
+    dest.delete(0, dest.length);
+    const statePath = collaborationStatePath(config, projectId);
+    fs.mkdirSync(path.dirname(statePath), { recursive: true });
+    fs.writeFileSync(statePath, Y.encodeStateAsUpdate(persisted));
+    fs.writeFileSync(collaborationEpochPath(config, projectId), `${COLLABORATION_PROTOCOL_VERSION}:${randomUUID()}`);
+    persisted.destroy();
+
+    // A sharing violation while reading the renamed file must roll back
+    // the filesystem rename along with the path transaction.
+    const originalRead = fs.readFileSync;
+    const read = vi.spyOn(fs, "readFileSync").mockImplementation((file, options) => {
+      if (file === path.join(sourceDir, "dest.tex")) throw Object.assign(new Error("busy"), { code: "EPERM" });
+      return originalRead(file, options);
+    });
+    try {
+      expect((await app.inject({
+        method: "PATCH", url: `/api/projects/${projectId}/path`, headers: { cookie: adminCookie },
+        payload: { source: "src.tex", destinationDirectory: "", destinationName: "dest.tex" }
+      })).statusCode).toBe(500);
+    } finally { read.mockRestore(); }
+    expect(fs.readFileSync(path.join(sourceDir, "src.tex"), "utf8")).toBe("fresh source");
+    expect(fs.existsSync(path.join(sourceDir, "dest.tex"))).toBe(false);
+
+    expect((await app.inject({
+      method: "PATCH", url: `/api/projects/${projectId}/path`, headers: { cookie: adminCookie },
+      payload: { source: "src.tex", destinationDirectory: "", destinationName: "dest.tex" }
+    })).statusCode).toBe(200);
+
+    const peer = await TestPeer.connect(app, projectId, adminCookie, { id: adminId, username: "admin", name: "Administrator" });
+    try {
+      await waitFor(() => peer.doc.getText("source:dest.tex").toString() === "fresh source");
+      expect(fs.readFileSync(path.join(sourceDir, "dest.tex"), "utf8")).toBe("fresh source");
+    } finally { peer.destroy(); }
+  });
+
+  it("preserves an unsaved empty-file crash draft across cold rename to a brand-new path", async () => {
+    const created = await app.inject({
+      method: "POST", url: "/api/projects", headers: { cookie: adminCookie }, payload: { name: "Cold rename empty crash draft" }
+    });
+    const projectId = created.json().project.id as string;
+    const sourceDir = path.join(config.projectsDir, projectId, "source");
+    fs.writeFileSync(path.join(sourceDir, "old.tex"), "moved content");
+
+    // Simulate a crash after the user cleared old.tex in Yjs and collaboration.bin
+    // persisted, before the empty text was flushed to disk.
+    const persisted = new Y.Doc();
+    persisted.getText("source:main.tex").insert(0, fs.readFileSync(path.join(sourceDir, "main.tex"), "utf8"));
+    const cleared = persisted.getText("source:old.tex");
+    cleared.insert(0, "moved content");
+    cleared.delete(0, cleared.length);
+    const statePath = collaborationStatePath(config, projectId);
+    fs.mkdirSync(path.dirname(statePath), { recursive: true });
+    fs.writeFileSync(statePath, Y.encodeStateAsUpdate(persisted));
+    fs.writeFileSync(collaborationEpochPath(config, projectId), `${COLLABORATION_PROTOCOL_VERSION}:${randomUUID()}`);
+    persisted.destroy();
+
+    expect((await app.inject({
+      method: "PATCH", url: `/api/projects/${projectId}/path`, headers: { cookie: adminCookie },
+      payload: { source: "old.tex", destinationDirectory: "", destinationName: "renamed.tex" }
+    })).statusCode).toBe(200);
+    // Chained cold rename must also retain the empty crash draft.
+    expect((await app.inject({
+      method: "PATCH", url: `/api/projects/${projectId}/path`, headers: { cookie: adminCookie },
+      payload: { source: "renamed.tex", destinationDirectory: "", destinationName: "final.tex" }
+    })).statusCode).toBe(200);
+
+    const peer = await TestPeer.connect(app, projectId, adminCookie, { id: adminId, username: "admin", name: "Administrator" });
+    try {
+      await waitFor(() => fs.readFileSync(path.join(sourceDir, "final.tex"), "utf8") === "");
+      expect(peer.doc.getText("source:final.tex").toString()).toBe("");
+      expect(fs.existsSync(path.join(sourceDir, "old.tex"))).toBe(false);
+      expect(fs.existsSync(path.join(sourceDir, "renamed.tex"))).toBe(false);
+    } finally { peer.destroy(); }
+  });
+
+  it.each(["rename", "journal cleanup"])("replays chained cold moves after repeated %s failures, including empty drafts and destination tombstones", async (failure) => {
+    const created = await app.inject({
+      method: "POST", url: "/api/projects", headers: { cookie: adminCookie }, payload: { name: "Move recovery" }
+    });
+    const projectId = created.json().project.id as string;
+    const sourceDir = path.join(config.projectsDir, projectId, "source");
+    fs.mkdirSync(path.join(sourceDir, "old"));
+    const doc = new Y.Doc();
+    for (const file of ["draft.tex", "empty.tex"]) {
+      fs.writeFileSync(path.join(sourceDir, "old", file), "disk");
+      doc.getText("source:old/" + file).insert(0, "draft");
+    }
+    doc.getText("source:old/empty.tex").delete(0, 5);
+    const tombstone = doc.getText("source:final/draft.tex");
+    tombstone.insert(0, "old");
+    tombstone.delete(0, 3);
+    const target = collaborationStatePath(config, projectId);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, Y.encodeStateAsUpdate(doc));
+    doc.destroy();
+
+    if (failure === "journal cleanup") {
+      db.exec(`CREATE TEMP TRIGGER fail_move_cleanup BEFORE DELETE ON collaboration_pending_moves
+        BEGIN SELECT RAISE(ABORT, 'cleanup failed'); END`);
+    }
+    const rename = fs.renameSync;
+    const spy = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+      if (failure === "rename" && to === target) throw Object.assign(new Error("busy"), { code: "EPERM" });
+      rename(from, to);
+    });
+    try {
+      for (const [source, destinationName] of [["old", "middle"], ["middle", "final"]]) {
+        const response = await app.inject({
+          method: "PATCH", url: `/api/projects/${projectId}/path`, headers: { cookie: adminCookie },
+          payload: { source, destinationDirectory: "", destinationName }
+        });
+        expect(response.statusCode).toBe(500);
+      }
+    } finally {
+      spy.mockRestore();
+      db.exec("DROP TRIGGER IF EXISTS fail_move_cleanup");
+    }
+    const pending = () => db.prepare("SELECT move_update FROM collaboration_pending_moves WHERE project_id = ?").get(projectId);
+    expect(pending()).toBeDefined();
+    expect(fs.readFileSync(path.join(sourceDir, "final", "draft.tex"), "utf8")).toBe("disk");
+    const peer = await TestPeer.connect(app, projectId, adminCookie, { id: adminId, username: "admin", name: "Administrator" });
+    try {
+      await waitFor(() => peer.doc.getText("source:final/draft.tex").toString() === "draft");
+      expect(fs.readFileSync(path.join(sourceDir, "final", "draft.tex"), "utf8")).toBe("draft");
+      expect(fs.readFileSync(path.join(sourceDir, "final", "empty.tex"), "utf8")).toBe("");
+      expect(pending()).toBeUndefined();
+      expect(fs.existsSync(path.join(sourceDir, "middle"))).toBe(false);
+    } finally { peer.destroy(); }
+  });
+
+  it("does not wipe moved or updated files after collaboration.bin rename EPERM while keeping unrelated crash drafts", async () => {
+    const created = await app.inject({
+      method: "POST", url: "/api/projects", headers: { cookie: adminCookie }, payload: { name: "EPERM state failure recovery" }
+    });
+    const projectId = created.json().project.id as string;
+    const sourceDir = path.join(config.projectsDir, projectId, "source");
+    fs.writeFileSync(path.join(sourceDir, "main.tex"), "v1");
+    fs.writeFileSync(path.join(sourceDir, "src.tex"), "fresh source");
+    fs.writeFileSync(path.join(sourceDir, "other.tex"), "disk before crash");
+    fs.mkdirSync(path.join(sourceDir, "dir"), { recursive: true });
+    fs.writeFileSync(path.join(sourceDir, "dir", "a.tex"), "stale folder text");
+
+    const persisted = new Y.Doc();
+    persisted.getText("source:main.tex").insert(0, "v1");
+    const tombstone = persisted.getText("source:dest.tex");
+    tombstone.insert(0, "deleted earlier");
+    tombstone.delete(0, tombstone.length);
+    persisted.getText("source:other.tex").insert(0, "unsaved crash draft");
+    persisted.getText("source:dir/a.tex").insert(0, "stale folder text");
+    const statePath = collaborationStatePath(config, projectId);
+    fs.mkdirSync(path.dirname(statePath), { recursive: true });
+    fs.writeFileSync(statePath, Y.encodeStateAsUpdate(persisted));
+    fs.writeFileSync(collaborationEpochPath(config, projectId), `${COLLABORATION_PROTOCOL_VERSION}:${randomUUID()}`);
+    persisted.destroy();
+
+    const originalRename = fs.renameSync.bind(fs);
+    const renameSpy = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+      if (path.resolve(String(to)) === path.resolve(statePath)) {
+        throw Object.assign(new Error("EPERM: operation not permitted"), { code: "EPERM" });
+      }
+      return originalRename(from, to);
+    });
+    try {
+      expect((await app.inject({
+        method: "PATCH", url: `/api/projects/${projectId}/path`, headers: { cookie: adminCookie },
+        payload: { source: "src.tex", destinationDirectory: "", destinationName: "dest.tex" }
+      })).statusCode).toBe(500);
+      expect((await app.inject({
+        method: "PUT", url: `/api/projects/${projectId}/file`, headers: { cookie: adminCookie },
+        payload: { path: "main.tex", content: "v2 after EPERM" }
+      })).statusCode).toBe(500);
+      expect((await app.inject({
+        method: "DELETE", url: `/api/projects/${projectId}/file?path=dir`, headers: { cookie: adminCookie }
+      })).statusCode).toBe(500);
+      expect((await app.inject({
+        method: "POST", url: `/api/projects/${projectId}/file`, headers: { cookie: adminCookie },
+        payload: { path: "dir/a.tex", content: "recreated after EPERM" }
+      })).statusCode).toBe(500);
+    } finally {
+      renameSpy.mockRestore();
+    }
+    expect(fs.readFileSync(path.join(sourceDir, "dest.tex"), "utf8")).toBe("fresh source");
+    expect(fs.readFileSync(path.join(sourceDir, "main.tex"), "utf8")).toBe("v2 after EPERM");
+    expect(fs.readFileSync(path.join(sourceDir, "dir", "a.tex"), "utf8")).toBe("recreated after EPERM");
+
+    const peer = await TestPeer.connect(app, projectId, adminCookie, { id: adminId, username: "admin", name: "Administrator" });
+    try {
+      await waitFor(() => peer.doc.getText("source:dest.tex").toString() === "fresh source");
+      expect(peer.doc.getText("source:main.tex").toString()).toBe("v2 after EPERM");
+      expect(peer.doc.getText("source:dir/a.tex").toString()).toBe("recreated after EPERM");
+      expect(peer.doc.getText("source:other.tex").toString()).toBe("unsaved crash draft");
+      expect(fs.readFileSync(path.join(sourceDir, "dest.tex"), "utf8")).toBe("fresh source");
+      expect(fs.readFileSync(path.join(sourceDir, "main.tex"), "utf8")).toBe("v2 after EPERM");
+      expect(fs.readFileSync(path.join(sourceDir, "dir", "a.tex"), "utf8")).toBe("recreated after EPERM");
+      await waitFor(() => fs.readFileSync(path.join(sourceDir, "other.tex"), "utf8") === "unsaved crash draft");
+
+      // Live HTTP update failing to rename collaboration.bin must also survive crash restart.
+      const liveRenameSpy = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+        if (path.resolve(String(to)) === path.resolve(statePath)) {
+          throw Object.assign(new Error("EPERM: operation not permitted"), { code: "EPERM" });
+        }
+        return originalRename(from, to);
+      });
+      try {
+        expect((await app.inject({
+          method: "PUT", url: `/api/projects/${projectId}/file`, headers: { cookie: adminCookie },
+          payload: { path: "main.tex", content: "v3 live EPERM" }
+        })).statusCode).toBe(500);
+      } finally {
+        liveRenameSpy.mockRestore();
+      }
+    } finally { peer.destroy(); }
+
+    const restarted = new CollaborationService(config, db);
+    const internals = restarted as unknown as { initializeRoom: (id: string, generation: number) => Promise<{ doc: Y.Doc }> };
+    try {
+      const room = await internals.initializeRoom(projectId, 0);
+      expect(room.doc.getText("source:main.tex").toString()).toBe("v3 live EPERM");
+      expect(fs.readFileSync(path.join(sourceDir, "main.tex"), "utf8")).toBe("v3 live EPERM");
+    } finally { restarted.destroy(); }
+  });
+
+  it("persists collaboration.bin synchronously on live HTTP update, move and delete", async () => {
+    const created = await app.inject({
+      method: "POST", url: "/api/projects", headers: { cookie: adminCookie }, payload: { name: "Live HTTP durability" }
+    });
+    const projectId = created.json().project.id as string;
+    const sourceDir = path.join(config.projectsDir, projectId, "source");
+    fs.writeFileSync(path.join(sourceDir, "a.tex"), "alpha");
+    fs.writeFileSync(path.join(sourceDir, "gone.tex"), "bye");
+
+    const readPersistedText = (filePath: string): string => {
+      const doc = new Y.Doc();
+      try {
+        Y.applyUpdate(doc, collaborationStateUpdate(fs.readFileSync(collaborationStatePath(config, projectId))));
+        return doc.getText(`source:${filePath}`).toString();
+      } finally { doc.destroy(); }
+    };
+
+    const peer = await TestPeer.connect(app, projectId, adminCookie, { id: adminId, username: "admin", name: "Administrator" });
+    try {
+      peer.doc.getText("source:main.tex").insert(0, "% v1\n");
+      await waitFor(() => fs.readFileSync(path.join(sourceDir, "main.tex"), "utf8").startsWith("% v1\n"));
+      await peer.flush();
+
+      expect((await app.inject({
+        method: "PUT", url: `/api/projects/${projectId}/file`, headers: { cookie: adminCookie },
+        payload: { path: "main.tex", content: "v2 immediate" }
+      })).statusCode).toBe(200);
+      expect(readPersistedText("main.tex")).toBe("v2 immediate");
+
+      expect((await app.inject({
+        method: "PATCH", url: `/api/projects/${projectId}/path`, headers: { cookie: adminCookie },
+        payload: { source: "a.tex", destinationDirectory: "", destinationName: "b.tex" }
+      })).statusCode).toBe(200);
+      expect(readPersistedText("b.tex")).toBe("alpha");
+      expect(readPersistedText("a.tex")).toBe("");
+
+      expect((await app.inject({
+        method: "DELETE", url: `/api/projects/${projectId}/file?path=gone.tex`, headers: { cookie: adminCookie }
+      })).statusCode).toBe(200);
+      expect(readPersistedText("gone.tex")).toBe("");
+    } finally { peer.destroy(); }
+
+    // Hydrating a fresh service from the persisted state must retain all three HTTP mutations.
+    const fresh = new CollaborationService(config, db);
+    const internals = fresh as unknown as { initializeRoom: (id: string, generation: number) => Promise<{ doc: Y.Doc }> };
+    try {
+      const room = await internals.initializeRoom(projectId, 0);
+      expect(room.doc.getText("source:main.tex").toString()).toBe("v2 immediate");
+      expect(room.doc.getText("source:b.tex").toString()).toBe("alpha");
+      expect(room.doc.getText("source:gone.tex").toString()).toBe("");
+      expect(fs.readFileSync(path.join(sourceDir, "main.tex"), "utf8")).toBe("v2 immediate");
+      expect(fs.readFileSync(path.join(sourceDir, "b.tex"), "utf8")).toBe("alpha");
+      expect(fs.existsSync(path.join(sourceDir, "gone.tex"))).toBe(false);
+    } finally { fresh.destroy(); }
+  });
+
+  it("handles legacy CRLF and corrupt collaboration.bin during cold HTTP updates", async () => {
+    const legacyProject = (await app.inject({
+      method: "POST", url: "/api/projects", headers: { cookie: adminCookie }, payload: { name: "Legacy cold update" }
+    })).json().project.id as string;
+    const legacySourceDir = path.join(config.projectsDir, legacyProject, "source");
+    fs.writeFileSync(path.join(legacySourceDir, "main.tex"), "old1\r\nold2\r\n");
+    fs.writeFileSync(path.join(legacySourceDir, "untouched.tex"), "keep1\r\nkeep2\r\n");
+    const persisted = new Y.Doc();
+    persisted.getText("source:main.tex").insert(0, "old1\r\nold2\r\n");
+    persisted.getText("source:untouched.tex").insert(0, "keep1\r\nkeep2\r\n");
+    const legacyState = collaborationStatePath(config, legacyProject);
+    fs.mkdirSync(path.dirname(legacyState), { recursive: true });
+    fs.writeFileSync(legacyState, Y.encodeStateAsUpdate(persisted));
+    fs.writeFileSync(collaborationEpochPath(config, legacyProject), `${COLLABORATION_PROTOCOL_VERSION}:${randomUUID()}`);
+    persisted.destroy();
+
+    expect((await app.inject({
+      method: "PUT", url: `/api/projects/${legacyProject}/file`, headers: { cookie: adminCookie },
+      payload: { path: "main.tex", content: "new1\r\nnew2\r\n" }
+    })).statusCode).toBe(200);
+    const legacyPeer = await TestPeer.connect(app, legacyProject, adminCookie, { id: adminId, username: "admin", name: "Administrator" });
+    try {
+      await waitFor(() => legacyPeer.doc.getText("source:main.tex").toString() === "new1\nnew2\n");
+      expect(legacyPeer.doc.getText("source:untouched.tex").toString()).toBe("keep1\nkeep2\n");
+      expect(fs.readFileSync(path.join(legacySourceDir, "main.tex"), "utf8")).toBe("new1\r\nnew2\r\n");
+      expect(fs.readFileSync(path.join(legacySourceDir, "untouched.tex"), "utf8")).toBe("keep1\r\nkeep2\r\n");
+    } finally { legacyPeer.destroy(); }
+
+    const corruptProject = (await app.inject({
+      method: "POST", url: "/api/projects", headers: { cookie: adminCookie }, payload: { name: "Corrupt cold update" }
+    })).json().project.id as string;
+    const corruptState = collaborationStatePath(config, corruptProject);
+    fs.mkdirSync(path.dirname(corruptState), { recursive: true });
+    fs.writeFileSync(corruptState, Buffer.from("not-valid-yjs-state"));
+    expect((await app.inject({
+      method: "PUT", url: `/api/projects/${corruptProject}/file`, headers: { cookie: adminCookie },
+      payload: { path: "main.tex", content: "clean replacement" }
+    })).statusCode).toBe(200);
+    expect(fs.existsSync(corruptState)).toBe(false);
+    const corruptPeer = await TestPeer.connect(app, corruptProject, adminCookie, { id: adminId, username: "admin", name: "Administrator" });
+    try {
+      await waitFor(() => corruptPeer.doc.getText("source:main.tex").toString() === "clean replacement");
+      expect(fs.readFileSync(path.join(config.projectsDir, corruptProject, "source", "main.tex"), "utf8")).toBe("clean replacement");
+    } finally { corruptPeer.destroy(); }
+  });
 });
 
 interface PeerUser { id: string; username: string; name: string }

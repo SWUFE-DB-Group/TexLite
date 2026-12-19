@@ -353,6 +353,20 @@ const databaseMigrations: readonly DatabaseMigration[] = [
       PRIMARY KEY (user_id, project_id)
     );
     CREATE INDEX IF NOT EXISTS project_favorites_project_id ON project_favorites(project_id);`);
+  } },
+  { version: 39, name: "track_collaboration_disk_overrides", apply: (db) => {
+    db.exec(`CREATE TABLE IF NOT EXISTS collaboration_disk_overrides (
+      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      file_path TEXT NOT NULL,
+      is_prefix INTEGER NOT NULL DEFAULT 0 CHECK (is_prefix IN (0, 1)),
+      PRIMARY KEY (project_id, file_path, is_prefix)
+    ) WITHOUT ROWID`);
+  } },
+  { version: 40, name: "journal_collaboration_moves", apply: (db) => {
+    db.exec(`CREATE TABLE IF NOT EXISTS collaboration_pending_moves (
+      project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+      move_update BLOB NOT NULL
+    ) WITHOUT ROWID`);
   } }
 ];
 

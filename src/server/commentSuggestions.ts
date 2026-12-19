@@ -129,8 +129,38 @@ export function recoverSuggestionApplications(db: DatabaseConnection, projectId:
   return rows.length > 0;
 }
 
+/**
+ * Durably clear pending suggestion journals for paths whose recovered Y.Text
+ * was superseded by authoritative disk content or an oversized-file revert.
+ * Runs BEFORE overwriting collaboration.bin so a later database error cannot
+ * lose the discard marker and falsely accept a deletion suggestion on retry.
+ */
+export function discardPendingSuggestionApplications(
+  db: DatabaseConnection,
+  projectId: string,
+  filePaths: Iterable<string>
+): boolean {
+  const paths = [...new Set(filePaths)];
+  if (!paths.length) return false;
+  let changed = false;
+  db.transaction(() => {
+    const clear = db.prepare(`UPDATE comment_suggestions SET apply_update = NULL, apply_range = NULL,
+      decided_by = NULL, decided_at = NULL
+      WHERE apply_update IS NOT NULL AND comment_id IN (SELECT id FROM comments WHERE project_id = ? AND file_path = ?)`);
+    for (const filePath of paths) {
+      if (clear.run(projectId, filePath).changes > 0) changed = true;
+    }
+  })();
+  return changed;
+}
+
 /** Source, Yjs state and anchors must be durable before marking an application accepted. */
-export function finishSuggestionApplications(db: DatabaseConnection, projectId: string, doc: Y.Doc): boolean {
+export function finishSuggestionApplications(
+  db: DatabaseConnection,
+  projectId: string,
+  doc: Y.Doc,
+  discardedPaths?: ReadonlySet<string>
+): boolean {
   const rows = db.prepare(`SELECT s.*, c.file_path FROM comment_suggestions s JOIN comments c ON c.id = s.comment_id
     WHERE c.project_id = ? AND s.apply_update IS NOT NULL`).all(projectId) as SuggestionRow[];
   if (!rows.length) return false;
@@ -141,9 +171,11 @@ export function finishSuggestionApplications(db: DatabaseConnection, projectId: 
       const end = Y.createAbsolutePositionFromRelativePosition(Y.createRelativePositionFromJSON(positions[1]), doc);
       const text = doc.getText(`source:${row.file_path}`);
       const source = text.toString();
-      // A size rejection can revert the entire Y.Text while the durable
-      // application journal survives. A later empty flush is not acceptance.
-      if (start?.type !== text || end?.type !== text || start.index > end.index
+      // A size rejection or authoritative disk override can revert the entire
+      // Y.Text while the durable application journal survives. A later empty
+      // flush is not acceptance, including deletion suggestions whose
+      // replacement_text is "".
+      if (discardedPaths?.has(row.file_path) || start?.type !== text || end?.type !== text || start.index > end.index
         || source.slice(start.index, end.index) !== editorText(row.replacement_text)) {
         db.prepare(`UPDATE comment_suggestions SET apply_update = NULL, apply_range = NULL,
           decided_by = NULL, decided_at = NULL WHERE comment_id = ?`).run(row.comment_id);
