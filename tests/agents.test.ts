@@ -2076,6 +2076,102 @@ describe("agent HTTP and WebSocket permissions", () => {
     } finally { for (const { socket } of peers) socket.terminate(); }
   });
 
+  it("records edit history and /agent-changes highlights when a coding agent creates a new file in a live room", async () => {
+    const { ownerCookie } = await httpApp();
+    db.prepare("UPDATE agent_policy SET allowed = '[\"codex\"]' WHERE id = 1").run();
+    const ready = deferred<void>();
+    const socket = await app!.injectWS(`/api/collaboration/${projectId}`, { headers: { cookie: ownerCookie } }, {
+      onInit: (peer) => {
+        peer.on("message", (payload: Buffer) => {
+          const decoder = decoding.createDecoder(payload);
+          const type = decoding.readVarUint(decoder);
+          if (type === CollaborationMessageType.Protocol) {
+            const ack = encoding.createEncoder();
+            encoding.writeVarUint(ack, type);
+            encoding.writeVarString(ack, decoding.readVarString(decoder));
+            encoding.writeVarUint(ack, COLLABORATION_PROTOCOL_VERSION);
+            encoding.writeVarUint(ack, 1);
+            peer.send(encoding.toUint8Array(ack));
+          } else if (type === CollaborationMessageType.CompileStates) ready.resolve();
+        });
+      }
+    });
+    await ready.promise;
+    const request = (url: string, method: "GET" | "POST", payload?: object) =>
+      app!.inject({ url, method, headers: { cookie: ownerCookie }, payload });
+    try {
+      const created = await request(`/api/projects/${projectId}/agent-tasks`, "POST", { agentId: "codex" });
+      expect(created.statusCode).toBe(201);
+      const task = created.json().task as AgentTask;
+      expect((await request(`/api/agent-tasks/${task.id}/start`, "POST")).statusCode).toBe(200);
+      const content = "\\section{Created}\nWritten by agent in a live room.\n";
+      fs.writeFileSync(workingFile(task, "created.tex"), content);
+      expect((await request(`/api/agent-tasks/${task.id}/stop`, "POST")).statusCode).toBe(200);
+
+      const review = await request(`/api/projects/${projectId}/agent-changes`, "GET");
+      expect(review.statusCode).toBe(200);
+      const createdFile = review.json().files.find((file: { path: string }) => file.path === "created.tex") as {
+        path: string;
+        sourceHash: string;
+        changes: Array<{ after: string; pieces: Array<{ from: number; to: number }> }>;
+      } | undefined;
+      expect(createdFile).toBeDefined();
+      expect(createdFile!.changes).toHaveLength(1);
+      expect(createdFile!.changes[0].after).toBe(content);
+      expect(createdFile!.changes[0].pieces).toEqual([{ from: 0, to: content.length }]);
+
+      const history = await request(
+        `/api/projects/${projectId}/edit-history?path=created.tex&start=0&end=${content.length}&sourceHash=${createdFile!.sourceHash}`,
+        "GET"
+      );
+      expect(history.statusCode).toBe(200);
+      expect(history.json().entries).toHaveLength(1);
+      expect(history.json().entries[0]).toMatchObject({
+        content,
+        hasAgent: true,
+        authors: [expect.objectContaining({ id: owner.id })]
+      });
+
+      // A newly created CRLF file in a live room keeps its CRLF line endings on disk
+      // while still reporting /agent-changes and edit history from an empty baseline.
+      const created2 = await request(`/api/projects/${projectId}/agent-tasks`, "POST", { agentId: "codex" });
+      expect(created2.statusCode).toBe(201);
+      const task2 = created2.json().task as AgentTask;
+      expect((await request(`/api/agent-tasks/${task2.id}/start`, "POST")).statusCode).toBe(200);
+      const crlfContent = "\\section{Created}\r\nWritten by agent.\r\n";
+      const lfContent = "\\section{Created}\nWritten by agent.\n";
+      fs.writeFileSync(workingFile(task2, "created-crlf.tex"), crlfContent);
+      expect((await request(`/api/agent-tasks/${task2.id}/stop`, "POST")).statusCode).toBe(200);
+      expect(fs.readFileSync(workingFile(task2, "created-crlf.tex"), "utf8")).toBe(crlfContent);
+
+      const crlfReview = await request(`/api/projects/${projectId}/agent-changes`, "GET");
+      expect(crlfReview.statusCode).toBe(200);
+      const crlfFile = crlfReview.json().files.find((file: { path: string }) => file.path === "created-crlf.tex") as {
+        path: string;
+        sourceHash: string;
+        changes: Array<{ after: string; pieces: Array<{ from: number; to: number }> }>;
+      } | undefined;
+      expect(crlfFile).toBeDefined();
+      expect(crlfFile!.changes).toHaveLength(1);
+      expect(crlfFile!.changes[0].after).toBe(lfContent);
+      expect(crlfFile!.changes[0].pieces).toEqual([{ from: 0, to: lfContent.length }]);
+
+      const crlfHistory = await request(
+        `/api/projects/${projectId}/edit-history?path=created-crlf.tex&start=0&end=${lfContent.length}&sourceHash=${crlfFile!.sourceHash}`,
+        "GET"
+      );
+      expect(crlfHistory.statusCode).toBe(200);
+      expect(crlfHistory.json().entries).toHaveLength(1);
+      expect(crlfHistory.json().entries[0]).toMatchObject({
+        content: lfContent,
+        hasAgent: true,
+        authors: [expect.objectContaining({ id: owner.id })]
+      });
+    } finally {
+      socket.terminate();
+    }
+  });
+
   it("includes an agent's newest write in its reviewable changes before the next source scan", async () => {
     const cookies = await httpApp();
     db.prepare("UPDATE agent_policy SET allowed = '[\"codex\"]' WHERE id = 1").run();

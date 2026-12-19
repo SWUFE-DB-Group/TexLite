@@ -232,7 +232,14 @@ export function registerProjectFileRoutes(app: FastifyInstance, context: Project
     // durable write lock, not maintenance mode.  Maintenance resets the Yjs
     // epoch and makes every connected browser reload after an otherwise safe
     // drag-and-drop move.
-    return await projectMutations.runWrite(id, () => {
+    return await projectMutations.runWrite(id, async () => {
+      // Once a file leaves collaboration, disk becomes its only copy. Recover
+      // any crash draft while the original path and comment anchors still exist.
+      if (collaboration.needsMoveRecovery(id, source, destination) && fs.statSync(sourceAbsolute).isFile()) {
+        await collaboration.prepareSourceEditRoom(id);
+        validateMove();
+        projectMutations.flushProject(id);
+      }
       let hasCommentUpdates = false;
       let publishMove: () => void;
       let renamed = false;

@@ -128,6 +128,8 @@ interface Room {
   awarenessOwners: Map<number, Connection>;
   allowedPaths: Set<string>;
   persistedContent: Map<string, string>;
+  /** Raw line-ending template from an external write (e.g. agent CRLF file) before first flush. */
+  pendingExternalDiskContent: Map<string, string>;
   /** Last observed Y.Text contents, used to turn a Yjs delta into text ranges. */
   observedContent: Map<string, string>;
   dirtyPaths: Set<string>;
@@ -397,8 +399,14 @@ export class CollaborationService {
     // A cold room may have hydrated this disk revision before the observer's
     // next scan. Let its caller record that external transition. An identical
     // still-dirty human draft, however, already has its own edit attribution.
+    const rawContent = content;
     content = editorText(content);
     if (text.toString() === content) return editorText(room.persistedContent.get(filePath) ?? "") !== content;
+    const persisted = room.persistedContent.get(filePath) ?? "";
+    if (!persisted.includes("\r")) {
+      if (rawContent.includes("\r")) room.pendingExternalDiskContent.set(filePath, rawContent);
+      else room.pendingExternalDiskContent.delete(filePath);
+    }
     const diffs = makeDiff(text.toString(), content, { checkLines: true, timeout: 1 });
     room.doc.transact(() => {
       let offset = 0;
@@ -506,6 +514,7 @@ export class CollaborationService {
     const filePath = safeRelativePath(filePathInput);
     room.allowedPaths.add(filePath);
     room.persistedContent.set(filePath, content);
+    room.pendingExternalDiskContent.delete(filePath);
     room.dirtyPaths.delete(filePath);
     room.doc.transact(() => replaceText(this.trackedText(room, filePath), editorText(content)), HTTP_ORIGIN);
     room.lastModifiedUserId = userId;
@@ -612,7 +621,7 @@ export class CollaborationService {
     if (!room) return null;
     const filePath = safeRelativePath(filePathInput);
     if (!room.allowedPaths.has(filePath)) return null;
-    return diskText(this.trackedText(room, filePath).toString(), room.persistedContent.get(filePath) ?? "", room.pendingCommentEdits.get(filePath));
+    return this.renderRoomDiskText(room, filePath, this.trackedText(room, filePath).toString());
   }
 
   /** Return the last durable on-disk text known to a live room. */
@@ -649,6 +658,11 @@ export class CollaborationService {
       : revision === null;
   }
 
+  needsMoveRecovery(projectId: string, source: string, destination: string): boolean {
+    return !this.rooms.has(projectId) && isCollaborativeTextFile(source) && !isCollaborativeTextFile(destination)
+      && fs.existsSync(collaborationStatePath(this.config, projectId));
+  }
+
   movePath(projectId: string, source: string, destination: string, userId: string): void {
     this.prepareMovePath(projectId, source, destination, userId)();
   }
@@ -668,6 +682,11 @@ export class CollaborationService {
         publish();
       };
     }
+    // Read promoted files while a sharing violation can still roll back the
+    // filesystem rename and its metadata. Publishing runs after COMMIT.
+    const promotedRaw = !room.allowedPaths.has(source) && isCollaborativeTextFile(destination)
+      ? this.readDiskRawText(projectId, destination)
+      : null;
     // A live room was flushed by runWrite before the filesystem rename.
     // Cover a crash between committing the new paths and publishing the move.
     this.recordDiskOverrides(projectId, overrides);
@@ -682,16 +701,62 @@ export class CollaborationService {
           content: this.trackedText(room, oldPath).toString(),
           persisted: room.persistedContent.get(oldPath)
         }));
+      const clearNonCollaborativeDestination = moved.length === 0
+        && promotedRaw === null
+        && room.doc.share.has(typeName(destination));
+      const retiredPaths = new Set<string>(
+        moved.filter((item) => !isCollaborativeTextFile(item.nextPath)).map((item) => item.oldPath)
+      );
+      if (retiredPaths.size > 0) {
+        room.pendingEditSegments = room.pendingEditSegments.filter((edit) => !retiredPaths.has(edit.filePath));
+      }
       room.doc.transact(() => {
         for (const item of moved) {
           replaceText(this.trackedText(room, item.oldPath), "");
           room.allowedPaths.delete(item.oldPath);
           room.persistedContent.delete(item.oldPath);
+          room.dirtyPaths.delete(item.oldPath);
+          room.pendingExternalDiskContent.delete(item.oldPath);
+          room.pendingCommentSources.delete(item.oldPath);
+          room.pendingCommentEdits.delete(item.oldPath);
         }
         for (const item of moved) {
+          if (!isCollaborativeTextFile(item.nextPath)) {
+            if (room.doc.share.has(typeName(item.nextPath))) {
+              replaceText(this.trackedText(room, item.nextPath), "");
+            }
+            room.allowedPaths.delete(item.nextPath);
+            room.persistedContent.delete(item.nextPath);
+            room.dirtyPaths.delete(item.nextPath);
+            room.pendingExternalDiskContent.delete(item.nextPath);
+            room.pendingCommentSources.delete(item.nextPath);
+            room.pendingCommentEdits.delete(item.nextPath);
+            continue;
+          }
           replaceText(this.trackedText(room, item.nextPath), item.content);
           room.allowedPaths.add(item.nextPath);
           room.persistedContent.set(item.nextPath, item.persisted ?? item.content);
+          room.dirtyPaths.delete(item.nextPath);
+          room.pendingExternalDiskContent.delete(item.nextPath);
+          room.pendingCommentSources.delete(item.nextPath);
+          room.pendingCommentEdits.delete(item.nextPath);
+        }
+        if (promotedRaw !== null) {
+          replaceText(this.trackedText(room, destination), editorText(promotedRaw));
+          room.allowedPaths.add(destination);
+          room.persistedContent.set(destination, promotedRaw);
+          room.dirtyPaths.delete(destination);
+          room.pendingExternalDiskContent.delete(destination);
+          room.pendingCommentSources.delete(destination);
+          room.pendingCommentEdits.delete(destination);
+        } else if (clearNonCollaborativeDestination) {
+          replaceText(this.trackedText(room, destination), "");
+          room.allowedPaths.delete(destination);
+          room.persistedContent.delete(destination);
+          room.dirtyPaths.delete(destination);
+          room.pendingExternalDiskContent.delete(destination);
+          room.pendingCommentSources.delete(destination);
+          room.pendingCommentEdits.delete(destination);
         }
       }, HTTP_ORIGIN);
       room.lastModifiedUserId = userId;
@@ -736,6 +801,7 @@ export class CollaborationService {
         replaceText(this.trackedText(room, candidate), "");
         room.allowedPaths.delete(candidate);
         room.persistedContent.delete(candidate);
+        room.pendingExternalDiskContent.delete(candidate);
         room.dirtyPaths.delete(candidate);
       }
     }, HTTP_ORIGIN);
@@ -1145,6 +1211,7 @@ export class CollaborationService {
       awarenessOwners: new Map(),
       allowedPaths: new Set(),
       persistedContent: new Map(),
+      pendingExternalDiskContent: new Map(),
       observedContent: new Map(),
       dirtyPaths: new Set(),
       pendingEditSegments: [],
@@ -1350,8 +1417,12 @@ export class CollaborationService {
   private trackedText(room: Room, filePath: string): Y.Text {
     const text = room.doc.getText(typeName(filePath));
     if (room.textObservers.has(filePath)) return text;
+    // Initialize observedContent before attaching the observer so the very first
+    // mutation on a newly created or moved empty file sees its true pre-edit
+    // baseline instead of post-mutation text.toString().
+    room.observedContent.set(filePath, text.toString());
     const observer = (event: Y.YTextEvent, transaction: Y.Transaction): void => {
-      const before = room.observedContent.get(filePath) ?? text.toString();
+      const before = room.observedContent.get(filePath) ?? "";
       const after = text.toString();
       if (transaction.origin === DISK_ORIGIN || transaction.origin === HTTP_ORIGIN || transaction.origin === META_ORIGIN) {
         // Non-collaborative mutations deliberately reset the source chain.
@@ -2098,12 +2169,20 @@ export class CollaborationService {
       const oldPath = name.slice(SOURCE_PREFIX.length);
       if (oldPath !== source && !oldPath.startsWith(`${source}/`)) continue;
       const nextPath = oldPath === source ? destination : `${destination}${oldPath.slice(source.length)}`;
-      // If an earlier cold write to oldPath failed to persist into
-      // collaboration.bin, read the authoritative text from its new disk path
-      // rather than propagating stale Yjs content.
-      const content = matchesDiskOverride(existingOverrides, oldPath)
-        ? (this.readCollaborativeDiskText(projectId, nextPath) ?? "")
-        : doc.getText(name).toString();
+      // A non-collaborative source can have a stale shared type or tombstone
+      // from an earlier rename. Only disk carries its current contents.
+      const diskAuthoritative = !isCollaborativeTextFile(oldPath)
+        || matchesDiskOverride(existingOverrides, oldPath) || this.externalSources.has(projectId);
+      let content = "";
+      if (isCollaborativeTextFile(nextPath)) {
+        content = diskAuthoritative
+          ? (this.readCollaborativeDiskText(projectId, nextPath) ?? "")
+          : doc.getText(name).toString();
+      } else if (oldPath === source && !diskAuthoritative) {
+        // Direct callers must also flush a draft before retiring its Y.Text.
+        const raw = this.readDiskRawText(projectId, nextPath);
+        if (raw !== null && editorText(raw) !== doc.getText(name).toString()) throw new SourceFlushError([oldPath]);
+      }
       moved.push({ oldPath, nextPath, content });
       movedNextPaths.add(nextPath);
     }
@@ -2126,6 +2205,10 @@ export class CollaborationService {
       }
       for (const item of moved) {
         const nextName = typeName(item.nextPath);
+        if (!isCollaborativeTextFile(item.nextPath)) {
+          if (existingNextPaths.has(item.nextPath) && replaceText(doc.getText(nextName), "")) changed = true;
+          continue;
+        }
         if (item.content || existingNextPaths.has(item.nextPath)) {
           if (replaceText(doc.getText(nextName), item.content)) changed = true;
         } else {
@@ -2147,8 +2230,7 @@ export class CollaborationService {
     return changed;
   }
 
-  private readCollaborativeDiskText(projectId: string, filePath: string): string | null {
-    if (!isCollaborativeTextFile(filePath)) return null;
+  private readDiskRawText(projectId: string, filePath: string): string | null {
     let absolute: string | null;
     try {
       absolute = resolveRecordedSourcePath(this.config, projectId, filePath);
@@ -2167,7 +2249,22 @@ export class CollaborationService {
     if (stat.isSymbolicLink() || !stat.isFile() || stat.size > maxCollaborativeFileBytes(this.config)) return null;
     const bytes = fs.readFileSync(absolute);
     if (!isTextContent(bytes)) return null;
-    return editorText(bytes.toString("utf8"));
+    return bytes.toString("utf8");
+  }
+
+  private readCollaborativeDiskText(projectId: string, filePath: string): string | null {
+    if (!isCollaborativeTextFile(filePath)) return null;
+    const raw = this.readDiskRawText(projectId, filePath);
+    return raw === null ? null : editorText(raw);
+  }
+
+  private renderRoomDiskText(room: Room, filePath: string, next: string): string {
+    const previous = room.persistedContent.get(filePath) ?? "";
+    const externalTemplate = room.pendingExternalDiskContent.get(filePath);
+    if (externalTemplate && !previous.includes("\r")) {
+      return diskText(next, externalTemplate);
+    }
+    return diskText(next, previous, room.pendingCommentEdits.get(filePath));
   }
 
   private flushRoom(room: Room): CollaborationSaveReceipt {
@@ -2218,7 +2315,7 @@ export class CollaborationService {
         finalizedPaths.add(filePath);
         continue;
       }
-      const output = diskText(next, previous, room.pendingCommentEdits.get(filePath));
+      const output = this.renderRoomDiskText(room, filePath, next);
       const size = Buffer.byteLength(output, "utf8");
       if (size > maxCollaborativeFileBytes(this.config)) {
         failedPaths.push(filePath);
@@ -2242,6 +2339,7 @@ export class CollaborationService {
       }
       if (!room.pendingCommentSources.has(filePath)) room.pendingCommentSources.set(filePath, previous);
       room.persistedContent.set(filePath, output);
+      room.pendingExternalDiskContent.delete(filePath);
       room.dirtyPaths.delete(filePath);
       finalizedPaths.add(filePath);
       changed = true;
@@ -2275,6 +2373,7 @@ export class CollaborationService {
     if (finalizedPaths.size > 0) {
       for (const filePath of finalizedPaths) {
         if (!room.pendingCommentSources.has(filePath)) room.pendingCommentEdits.delete(filePath);
+        room.pendingExternalDiskContent.delete(filePath);
       }
       room.pendingEditSegments = room.pendingEditSegments.filter((segment) => !finalizedPaths.has(segment.filePath));
     }
@@ -2416,6 +2515,7 @@ export class CollaborationService {
     room.pendingFlushes.splice(0);
     room.pendingProjectMetadata = null;
     room.pendingPersistEvents.splice(0);
+    room.pendingExternalDiskContent.clear();
     room.rejectedPaths.clear();
     room.discardedSuggestionPaths.clear();
     room.awarenessOwners.clear();
@@ -2432,9 +2532,10 @@ export class CollaborationService {
     for (const filePath of [...room.dirtyPaths]) {
       const text = this.trackedText(room, filePath);
       const previous = room.persistedContent.get(filePath) ?? "";
-      if (Buffer.byteLength(diskText(text.toString(), previous, room.pendingCommentEdits.get(filePath)), "utf8") <= limit) continue;
+      if (Buffer.byteLength(this.renderRoomDiskText(room, filePath, text.toString()), "utf8") <= limit) continue;
       room.doc.transact(() => replaceText(text, editorText(previous)), DISK_ORIGIN);
       room.dirtyPaths.delete(filePath);
+      room.pendingExternalDiskContent.delete(filePath);
       if (!room.pendingCommentSources.has(filePath)) room.pendingCommentEdits.delete(filePath);
       room.rejectedPaths.add(filePath);
       room.discardedSuggestionPaths.add(filePath);

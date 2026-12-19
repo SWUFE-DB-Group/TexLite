@@ -2228,6 +2228,277 @@ describe("project collaboration", () => {
       vi.useRealTimers();
     }
   });
+
+  it("records edit history and comment anchor edits on the first edit to newly created or moved empty files in a live room", async () => {
+    const created = await app.inject({
+      method: "POST", url: "/api/projects", headers: { cookie: adminCookie }, payload: { name: "New empty file history" }
+    });
+    const projectId = created.json().project.id as string;
+    const peer = await TestPeer.connect(app, projectId, adminCookie, { id: adminId, username: "admin", name: "Administrator" });
+    const sha256 = (value: string) => createHash("sha256").update(value, "utf8").digest("hex");
+    try {
+      // Case 1: Newly created empty file edited via WebSocket.
+      expect((await app.inject({
+        method: "POST", url: `/api/projects/${projectId}/file`, headers: { cookie: adminCookie },
+        payload: { path: "blank.tex", content: "" }
+      })).statusCode).toBe(201);
+      const firstEdit = "First live edit.\n";
+      peer.doc.getText("source:blank.tex").insert(0, firstEdit);
+      expect((await peer.flush()).ok).toBe(true);
+      const blankHistory = await app.inject({
+        method: "GET",
+        url: `/api/projects/${projectId}/edit-history?path=blank.tex&start=0&end=${firstEdit.length}&sourceHash=${sha256(firstEdit)}`,
+        headers: { cookie: adminCookie }
+      });
+      expect(blankHistory.statusCode).toBe(200);
+      expect(blankHistory.json().entries).toHaveLength(1);
+      expect(blankHistory.json().entries[0]).toMatchObject({
+        content: firstEdit,
+        hasAgent: false,
+        authors: [expect.objectContaining({ id: adminId })]
+      });
+
+      // Case 2: Newly created empty file moved to a new path, then edited via WebSocket.
+      expect((await app.inject({
+        method: "POST", url: `/api/projects/${projectId}/file`, headers: { cookie: adminCookie },
+        payload: { path: "move-src.tex", content: "" }
+      })).statusCode).toBe(201);
+      expect((await app.inject({
+        method: "PATCH", url: `/api/projects/${projectId}/path`, headers: { cookie: adminCookie },
+        payload: { source: "move-src.tex", destinationDirectory: "", destinationName: "move-dst.tex" }
+      })).statusCode).toBe(200);
+      const movedEdit = "Edited after move.\n";
+      peer.doc.getText("source:move-dst.tex").insert(0, movedEdit);
+      expect((await peer.flush()).ok).toBe(true);
+      const movedHistory = await app.inject({
+        method: "GET",
+        url: `/api/projects/${projectId}/edit-history?path=move-dst.tex&start=0&end=${movedEdit.length}&sourceHash=${sha256(movedEdit)}`,
+        headers: { cookie: adminCookie }
+      });
+      expect(movedHistory.statusCode).toBe(200);
+      expect(movedHistory.json().entries).toHaveLength(1);
+      expect(movedHistory.json().entries[0]).toMatchObject({
+        content: movedEdit,
+        hasAgent: false,
+        authors: [expect.objectContaining({ id: adminId })]
+      });
+
+      // Case 3: Newly tracked file imported externally records both edit step and pendingCommentEdits.
+      const standalone = new CollaborationService(config, db);
+      try {
+        const internals = standalone as unknown as {
+          initializeRoom: (id: string, generation: number) => Promise<{
+            pendingEditSegments: Array<{ filePath: string; hasAgent?: boolean }>;
+            pendingCommentEdits: Map<string, unknown[]>;
+          }>;
+        };
+        const room = await internals.initializeRoom(projectId, 0);
+        expect(standalone.importExternalText(projectId, "agent-new.tex", "\\section{New}\nBody.\n", adminId, { agent: true })).toBe(true);
+        expect(room.pendingEditSegments).toEqual([expect.objectContaining({ filePath: "agent-new.tex", hasAgent: true })]);
+        expect(room.pendingCommentEdits.get("agent-new.tex")?.length).toBe(1);
+      } finally {
+        standalone.destroy();
+      }
+    } finally {
+      peer.destroy();
+    }
+  });
+
+  it.each([
+    { source: "draft.tex", destination: "draft.tmp", snapshot: "New\nDraft\n", expected: "New\r\nDraft\r\n" },
+    { source: "draft.tex", destination: "draft.tmp", snapshot: "", expected: "" },
+    { source: "draft.tex", destination: "draft.tmp", snapshot: "Retry", expected: "Retry", failWrite: true },
+    { source: "draft.tmp", destination: "draft.tex", snapshot: "", expected: "Original\r\n" },
+    { source: "draft.tmp", destination: "draft.tex", snapshot: "Stale", expected: "Original\r\n" }
+  ])("preserves cold $source -> $destination with snapshot '$snapshot'", async ({ source, destination, snapshot, expected, failWrite }) => {
+    const created = await app.inject({
+      method: "POST", url: "/api/projects", headers: { cookie: adminCookie }, payload: { name: "Cold rename" }
+    });
+    const projectId = created.json().project.id as string;
+    const sourceDir = path.join(config.projectsDir, projectId, "source");
+    fs.writeFileSync(path.join(sourceDir, source), "Original\r\n");
+    const statePath = collaborationStatePath(config, projectId);
+    const persisted = new Y.Doc();
+    try {
+      for (const file of [source, destination]) {
+        const text = persisted.getText(`source:${file}`);
+        text.insert(0, "old");
+        text.delete(0, text.length);
+        if (file === source && snapshot) text.insert(0, snapshot);
+      }
+      fs.mkdirSync(path.dirname(statePath), { recursive: true });
+      fs.writeFileSync(statePath, Y.encodeStateAsUpdate(persisted));
+    } finally { persisted.destroy(); }
+    const rename = (from: string, to: string) => app.inject({
+      method: "PATCH", url: `/api/projects/${projectId}/path`, headers: { cookie: adminCookie },
+      payload: { source: from, destinationDirectory: "", destinationName: to }
+    });
+    if (failWrite) {
+      const originalRename = fs.renameSync;
+      const spy = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+        if (to === path.join(sourceDir, source)) throw Object.assign(new Error("busy"), { code: "EPERM" });
+        originalRename(from, to);
+      });
+      try {
+        expect((await rename(source, destination)).statusCode).toBe(409);
+        expect(fs.readFileSync(path.join(sourceDir, source), "utf8")).toBe("Original\r\n");
+        expect(fs.existsSync(path.join(sourceDir, destination))).toBe(false);
+      } finally { spy.mockRestore(); }
+    }
+    expect((await rename(source, destination)).statusCode).toBe(200);
+    expect(fs.readFileSync(path.join(sourceDir, destination), "utf8")).toBe(expected);
+    if (destination === "draft.tmp") {
+      expect((await rename(destination, "draft.tex")).statusCode).toBe(200);
+    }
+    const peer = await TestPeer.connect(app, projectId, adminCookie, { id: adminId, username: "admin", name: "Administrator" });
+    try {
+      expect(peer.doc.getText("source:draft.tex").toString()).toBe(expected.replaceAll("\r\n", "\n"));
+      expect((await peer.flush()).ok).toBe(true);
+      expect(fs.readFileSync(path.join(sourceDir, "draft.tex"), "utf8")).toBe(expected);
+    } finally { peer.destroy(); }
+  });
+
+  it("re-evaluates collaborative eligibility when renaming between non-collaborative and collaborative paths", async () => {
+    const created = await app.inject({
+      method: "POST", url: "/api/projects", headers: { cookie: adminCookie }, payload: { name: "Move eligibility" }
+    });
+    const projectId = created.json().project.id as string;
+    const sourceDir = path.join(config.projectsDir, projectId, "source");
+    const peer = await TestPeer.connect(app, projectId, adminCookie, { id: adminId, username: "admin", name: "Administrator" });
+    const sha256 = (value: string) => createHash("sha256").update(value, "utf8").digest("hex");
+    const rename = (source: string, destinationName: string) => app.inject({
+      method: "PATCH", url: `/api/projects/${projectId}/path`, headers: { cookie: adminCookie },
+      payload: { source, destinationDirectory: "", destinationName }
+    });
+    try {
+      // 1. Non-collaborative text file -> .tex preserves original content, flushes edits, records history, and survives restart.
+      expect((await app.inject({
+        method: "POST", url: `/api/projects/${projectId}/file`, headers: { cookie: adminCookie },
+        payload: { path: "draft.tmp", content: "ORIGINAL" }
+      })).statusCode).toBe(201);
+      const projectTimestamp = () => db.prepare("SELECT updated_at FROM projects WHERE id = ?").get(projectId);
+      const before = projectTimestamp();
+      const originalRead = fs.readFileSync;
+      const read = vi.spyOn(fs, "readFileSync").mockImplementation((file, options) => {
+        if (file === path.join(sourceDir, "draft.tex")) throw Object.assign(new Error("busy"), { code: "EPERM" });
+        return originalRead(file, options);
+      });
+      try {
+        expect((await rename("draft.tmp", "draft.tex")).statusCode).toBe(500);
+      } finally { read.mockRestore(); }
+      expect(projectTimestamp()).toEqual(before);
+      expect(db.prepare("SELECT 1 FROM collaboration_disk_overrides WHERE project_id = ?").get(projectId)).toBeUndefined();
+      expect(fs.readFileSync(path.join(sourceDir, "draft.tmp"), "utf8")).toBe("ORIGINAL");
+      expect(fs.existsSync(path.join(sourceDir, "draft.tex"))).toBe(false);
+      expect((await rename("draft.tmp", "draft.tex")).statusCode).toBe(200);
+      await waitFor(() => peer.doc.getText("source:draft.tex").toString() === "ORIGINAL");
+      peer.doc.getText("source:draft.tex").insert("ORIGINAL".length, "\nEDITED\n");
+      expect((await peer.flush()).ok).toBe(true);
+      expect(fs.readFileSync(path.join(sourceDir, "draft.tex"), "utf8")).toBe("ORIGINAL\nEDITED\n");
+      const draftHistory = await app.inject({
+        method: "GET",
+        url: `/api/projects/${projectId}/edit-history?path=draft.tex&start=9&end=15&sourceHash=${sha256("ORIGINAL\nEDITED\n")}`,
+        headers: { cookie: adminCookie }
+      });
+      expect(draftHistory.statusCode).toBe(200);
+      expect(draftHistory.json().entries).toHaveLength(1);
+
+      // 2. Empty non-collaborative file -> .tex saves edits and records first edit history.
+      expect((await app.inject({
+        method: "POST", url: `/api/projects/${projectId}/file`, headers: { cookie: adminCookie },
+        payload: { path: "empty.tmp", content: "" }
+      })).statusCode).toBe(201);
+      expect((await rename("empty.tmp", "empty.tex")).statusCode).toBe(200);
+      const emptyEdit = "From empty tmp.\n";
+      peer.doc.getText("source:empty.tex").insert(0, emptyEdit);
+      expect((await peer.flush()).ok).toBe(true);
+      expect(fs.readFileSync(path.join(sourceDir, "empty.tex"), "utf8")).toBe(emptyEdit);
+      const emptyHistory = await app.inject({
+        method: "GET",
+        url: `/api/projects/${projectId}/edit-history?path=empty.tex&start=0&end=${emptyEdit.length}&sourceHash=${sha256(emptyEdit)}`,
+        headers: { cookie: adminCookie }
+      });
+      expect(emptyHistory.statusCode).toBe(200);
+      expect(emptyHistory.json().entries).toHaveLength(1);
+
+      // 3. Non-collaborative CRLF file -> previously deleted .tex clears tombstone and keeps CRLF.
+      expect((await app.inject({
+        method: "POST", url: `/api/projects/${projectId}/file`, headers: { cookie: adminCookie },
+        payload: { path: "revived.tex", content: "OLD\n" }
+      })).statusCode).toBe(201);
+      expect((await app.inject({
+        method: "DELETE", url: `/api/projects/${projectId}/file?path=revived.tex`, headers: { cookie: adminCookie }
+      })).statusCode).toBe(200);
+      fs.writeFileSync(path.join(sourceDir, "crlf.tmp"), "Line1\r\nLine2\r\n");
+      expect((await rename("crlf.tmp", "revived.tex")).statusCode).toBe(200);
+      await waitFor(() => peer.doc.getText("source:revived.tex").toString() === "Line1\nLine2\n");
+      peer.doc.getText("source:revived.tex").insert("Line1\nLine2\n".length, "Line3\n");
+      expect((await peer.flush()).ok).toBe(true);
+      expect(fs.readFileSync(path.join(sourceDir, "revived.tex"), "utf8")).toBe("Line1\r\nLine2\r\nLine3\r\n");
+
+      // 4. Binary and oversized non-collaborative files -> .tex must not enter collaborative editing.
+      const binaryBytes = Buffer.from([0x00, 0x01, 0x02, 0x61, 0x62]);
+      const oversizedText = "B".repeat(maxCollaborativeFileBytes(config) + 32);
+      fs.writeFileSync(path.join(sourceDir, "bin.tmp"), binaryBytes);
+      fs.writeFileSync(path.join(sourceDir, "big.tmp"), oversizedText);
+      expect((await rename("bin.tmp", "bin.tex")).statusCode).toBe(200);
+      expect((await rename("big.tmp", "big.tex")).statusCode).toBe(200);
+      peer.doc.getText("source:bin.tex").insert(0, "should not overwrite binary");
+      peer.doc.getText("source:big.tex").insert(0, "should not overwrite oversized");
+      expect((await peer.flush()).ok).toBe(true);
+      expect(fs.readFileSync(path.join(sourceDir, "bin.tex"))).toEqual(binaryBytes);
+      expect(fs.readFileSync(path.join(sourceDir, "big.tex"), "utf8")).toBe(oversizedText);
+
+      // 5. Collaborative file -> non-collaborative removes collaborative status; renaming back restores it.
+      expect((await app.inject({
+        method: "POST", url: `/api/projects/${projectId}/file`, headers: { cookie: adminCookie },
+        payload: { path: "retire.tex", content: "KEEP ME\n" }
+      })).statusCode).toBe(201);
+      await waitFor(() => peer.doc.getText("source:retire.tex").toString() === "KEEP ME\n");
+      expect((await rename("retire.tex", "retire.tmp")).statusCode).toBe(200);
+      await waitFor(() => peer.doc.getText("source:retire.tex").toString() === "");
+      peer.doc.getText("source:retire.tex").insert(0, "late stray write");
+      await waitFor(() => peer.doc.getText("source:retire.tex").toString() === "");
+      expect(fs.readFileSync(path.join(sourceDir, "retire.tmp"), "utf8")).toBe("KEEP ME\n");
+      expect((await rename("retire.tmp", "retire.tex")).statusCode).toBe(200);
+      await waitFor(() => peer.doc.getText("source:retire.tex").toString() === "KEEP ME\n");
+
+      // Simulate restart recovery from collaboration.bin: no promoted or retired file loses content.
+      const restarted = new CollaborationService(config, db);
+      try {
+        const internals = restarted as unknown as { initializeRoom: (id: string, generation: number) => Promise<unknown> };
+        await internals.initializeRoom(projectId, 0);
+        expect(fs.readFileSync(path.join(sourceDir, "draft.tex"), "utf8")).toBe("ORIGINAL\nEDITED\n");
+        expect(fs.readFileSync(path.join(sourceDir, "empty.tex"), "utf8")).toBe(emptyEdit);
+        expect(fs.readFileSync(path.join(sourceDir, "revived.tex"), "utf8")).toBe("Line1\r\nLine2\r\nLine3\r\n");
+        expect(fs.readFileSync(path.join(sourceDir, "retire.tex"), "utf8")).toBe("KEEP ME\n");
+        expect(fs.readFileSync(path.join(sourceDir, "bin.tex"))).toEqual(binaryBytes);
+        expect(fs.readFileSync(path.join(sourceDir, "big.tex"), "utf8")).toBe(oversizedText);
+      } finally {
+        restarted.destroy();
+      }
+    } finally {
+      peer.destroy();
+    }
+
+    // 6. Cold room: moving a collaborative file to a non-collaborative extension does not copy it into collaboration.bin.
+    const cold = new CollaborationService(config, db);
+    try {
+      const statePath = collaborationStatePath(config, projectId);
+      fs.renameSync(path.join(sourceDir, "retire.tex"), path.join(sourceDir, "retire.tmp"));
+      cold.movePath(projectId, "retire.tex", "retire.tmp", adminId);
+      const decoded = new Y.Doc();
+      try {
+        Y.applyUpdate(decoded, collaborationStateUpdate(fs.readFileSync(statePath)));
+        expect(decoded.getText("source:retire.tex").toString()).toBe("");
+        expect(decoded.share.has("source:retire.tmp")).toBe(false);
+      } finally {
+        decoded.destroy();
+      }
+    } finally {
+      cold.destroy();
+    }
+  });
 });
 
 function createFakeSocketPeer(): {
