@@ -21,7 +21,7 @@ describe("editor search helpers", () => {
       const { from, to } = matches.at(i);
       return state.sliceDoc(from, to);
     })).toEqual(["foo. bar", "foo.\n  bar", "foo.\t  bar"]);
-    expect(matches.lineStarts).toEqual([1, 2, 4].map(line => state.doc.line(line).from));
+    expect(Array.from(matches.lineStarts)).toEqual([1, 2, 4].map(line => state.doc.line(line).from));
     expect(getEditorSearchMatches(state, new SearchQuery({ search: "    ", literal: true })).length).toBe(1);
   });
 
@@ -49,7 +49,7 @@ describe("editor search helpers", () => {
       const index = getEditorSearchMatches(state, query);
       const moved = state.update({ selection: { anchor: 8, head: 15 } }).state;
       const reused = getEditorSearchMatches(moved, new SearchQuery({ search: "section", replace: "Chapter" }));
-      expect(reused.lineStarts).toEqual([0, 8, 16]);
+      expect(Array.from(reused.lineStarts)).toEqual([0, 8, 16]);
       expect(reused.selected(moved.selection.main)).toBe(1);
       expect(scan).toHaveBeenCalledTimes(1);
       const sensitive = new SearchQuery({ search: query.search, caseSensitive: true });

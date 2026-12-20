@@ -1,11 +1,13 @@
 import { EditorView, ViewPlugin, type ViewUpdate } from "@codemirror/view";
-import { editorSearchState, getEditorSearchMatches, type EditorSearchMatches } from "./editorSearch";
+import { editorSearchState, displayedSearchMatches, type EditorSearchMatches } from "./editorSearch";
 
 /** Native scrollbars cannot host markers consistently across browsers. Keep a
  * decorative overview immediately beside the scrollbar, outside scrolled text. */
 export class SearchOverview {
   readonly dom: HTMLDivElement;
   private matches: EditorSearchMatches | null = null;
+  private pending = false;
+  private geometry = "";
   private destroyed = false;
 
   constructor(private readonly view: EditorView) {
@@ -26,8 +28,12 @@ export class SearchOverview {
 
   private refresh(): boolean {
     const state = this.view.state;
-    const matches = state.field(editorSearchState).open ? getEditorSearchMatches(state) : null;
-    if (matches === this.matches) return false;
+    const { open } = state.field(editorSearchState);
+    const matches = open ? displayedSearchMatches(this.view) : null;
+    const pending = open && !matches;
+    if (matches === this.matches && pending === this.pending) return false;
+    this.pending = pending;
+    this.geometry = "";
     this.matches = matches;
     this.measure();
     return true;
@@ -40,31 +46,59 @@ export class SearchOverview {
         if (this.destroyed || !this.matches?.lineStarts.length) return null;
         const scroller = this.view.scrollDOM;
         const height = scroller.clientHeight;
-        if (!height || !scroller.scrollHeight) return null;
+        const scrollHeight = scroller.scrollHeight;
+        if (!height || !scrollHeight) return null;
         const editor = this.view.dom.getBoundingClientRect();
         const rect = scroller.getBoundingClientRect();
+        const padding = this.view.documentPadding.top;
+        const geometry = [height, scrollHeight, scroller.clientWidth, padding, editor.top - rect.top, editor.right - rect.right, rect.width].join("/");
+        if (geometry === this.geometry) return;
         const positions = new Set<number>();
-        for (const start of this.matches.lineStarts) {
-          const y = this.view.lineBlockAt(start).top + this.view.documentPadding.top;
-          // Coalesce dense hits into two-pixel bins; DOM size is bounded by
-          // viewport height, not the number of matches in the document.
-          positions.add(Math.max(0, Math.min(height - 2, Math.floor(y / scroller.scrollHeight * height / 2) * 2)));
+        const starts = this.matches.lineStarts;
+        for (let i = 0; i < starts.length;) {
+          const y = this.view.lineBlockAt(starts[i++]).top + padding;
+          const top = Math.max(0, Math.min(height - 2, Math.floor(y / scrollHeight * height / 2) * 2));
+          positions.add(top);
+          if (top >= height - 2) break;
+          // Jump past every line in this two-pixel bin, including folded
+          // blocks. Sparse queries only need the forward geometry lookup.
+          if (starts.length > height / 2) {
+            const boundary = (top + 2) * scrollHeight / height - padding;
+            const last = this.view.lineBlockAtHeight(boundary - 0.0001).to;
+            let hi = starts.length;
+            while (i < hi) {
+              const mid = (i + hi) >>> 1;
+              if (starts[mid] <= last) i = mid + 1;
+              else hi = mid;
+            }
+          }
         }
         // Overlay scrollbars (Safari/touch devices) do not reduce clientWidth.
         const scrollbar = Math.max(6, rect.width - scroller.clientWidth);
-        return { top: rect.top - editor.top, right: Math.max(0, editor.right - rect.right + scrollbar), height, positions };
+        return { geometry, top: rect.top - editor.top, right: Math.max(0, editor.right - rect.right + scrollbar), height, positions };
       },
       write: (layout) => {
-        if (this.destroyed) return;
+        if (this.destroyed || layout === undefined) return;
         this.dom.hidden = !layout;
-        if (!layout) { this.dom.replaceChildren(); return; }
+        if (!layout) {
+          this.geometry = "";
+          // Retain hidden markers across a burst of edits for the next index.
+          if (!this.pending) this.dom.replaceChildren();
+          return;
+        }
+        this.geometry = layout.geometry;
         Object.assign(this.dom.style, { top: `${layout.top}px`, right: `${layout.right}px`, height: `${layout.height}px` });
-        this.dom.replaceChildren(...[...layout.positions].map((top) => {
-          const marker = this.dom.ownerDocument.createElement("span");
-          marker.className = "cm-search-overview-mark";
-          marker.style.top = `${top}px`;
-          return marker;
-        }));
+        let index = 0;
+        for (const top of layout.positions) {
+          let marker = this.dom.children[index++] as HTMLElement | undefined;
+          if (!marker) {
+            marker = this.dom.ownerDocument.createElement("span");
+            marker.className = "cm-search-overview-mark";
+            this.dom.append(marker);
+          }
+          if (marker.style.top !== `${top}px`) marker.style.top = `${top}px`;
+        }
+        while (this.dom.childElementCount > index) this.dom.lastElementChild!.remove();
       }
     });
   }

@@ -1,7 +1,7 @@
 import type { TFunction } from "i18next";
 import { EditorView, runScopeHandlers, showPanel, type KeyBinding, type Panel, type ViewUpdate } from "@codemirror/view";
 import { SearchQuery, gotoLine, selectNextOccurrence, selectSelectionMatches, setSearchQuery } from "@codemirror/search";
-import { editorSearchHighlights, editorSearchState, getEditorSearchMatches, isUnchangedSearchReplacement, navigateEditorSearch, replaceEditorSearchMatch, setEditorSearchOpen, setFlexibleSearchWhitespace } from "./editorSearch";
+import { editorSearchHighlights, editorSearchState, displayedSearchMatches, isUnchangedSearchReplacement, navigateEditorSearch, replaceEditorSearchMatch, setEditorSearchOpen, setFlexibleSearchWhitespace } from "./editorSearch";
 
 // Lucide's official SVG paths (ISC, see THIRD_PARTY_NOTICES.md). This native
 // CodeMirror panel must expose its main field synchronously, without a React root.
@@ -231,20 +231,21 @@ class CompactSearchPanel implements Panel {
     this.options.forEach((button, index) => button.setAttribute("aria-pressed", String(this.query[(["caseSensitive", "regexp", "wholeWord"] as const)[index]!])));
     this.whitespaceOption.disabled = query.regexp;
     this.whitespaceOption.setAttribute("aria-pressed", String(flexibleWhitespace && !query.regexp));
-    const matches = getEditorSearchMatches(state, this.query);
-    const count = matches.length;
-    const error = !!this.query.search && (!this.query.valid || !count);
+    const matches = displayedSearchMatches(this.view);
+    const count = matches?.length ?? 0;
+    const pending = !matches && query.valid && !!query.search;
+    const error = !pending && !!this.query.search && (!this.query.valid || !count);
     this.searchBox.classList.toggle("cm-search-error", error);
     this.searchField.setAttribute("aria-invalid", String(error));
-    const current = matches.selected(state.selection.main) + 1;
+    const current = matches ? matches.selected(state.selection.main) + 1 : 0;
     this.status.textContent = !this.query.search ? "" : !this.query.valid ? this.t("editor.search.invalidQuery")
-      : !count ? this.t("editor.search.noMatches") : `${current} / ${count}`;
+      : pending ? "…" : !count ? this.t("editor.search.noMatches") : `${current} / ${count}`;
     this.status.setAttribute("aria-label", !count ? this.status.textContent
       : `${this.t("editor.search.currentMatch")} ${current}, ${this.t("editor.search.matchCount", { count })}`);
-    this.actions.forEach(button => { button.disabled = !count; });
+    this.actions.forEach(button => { button.disabled = !pending && !count; });
     const unchanged = isUnchangedSearchReplacement(query, flexibleWhitespace);
-    this.replaceActions.forEach(button => { button.disabled = !matches.replaceable || unchanged || state.readOnly; });
-    const skipped = count - matches.replaceable;
+    this.replaceActions.forEach(button => { button.disabled = (!pending && !matches?.replaceable) || unchanged || state.readOnly; });
+    const skipped = count - (matches?.replaceable ?? 0);
     this.replaceHint.hidden = !skipped;
     const message = skipped ? this.t("editor.search.partialMatches", { count: skipped }) : "";
     if (this.replaceHint.textContent !== message) this.replaceHint.textContent = message;

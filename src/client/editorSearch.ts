@@ -1,16 +1,21 @@
 import { EditorSelection, EditorState, StateEffect, StateField, Text } from "@codemirror/state";
 import { SearchQuery, setSearchQuery } from "@codemirror/search";
 import { Decoration, EditorView, ViewPlugin, type ViewUpdate } from "@codemirror/view";
-import { foldSearchQuery, foldSearchWhitespace } from "../shared/searchWhitespace";
+import { BACKGROUND_SCAN_LENGTH, EditorScanWorker } from "./editorScanWorker";
+import { buildSearchIndex, type SearchIndex, type SearchRequest } from "./editorSearchIndex";
+import { foldSearchQuery } from "../shared/searchWhitespace";
 
 interface Match { from: number; to: number; precise: boolean; match?: RegExpExecArray }
 
+const searchDelayMs = 120;
+const searchReady = StateEffect.define<null>();
 export const setEditorSearchOpen = StateEffect.define<boolean>();
 export const setFlexibleSearchWhitespace = StateEffect.define<boolean>();
 export const editorSearchState = StateField.define<{ open: boolean; query: SearchQuery; flexibleWhitespace: boolean }>({
   create: () => ({ open: false, query: new SearchQuery({ search: "", literal: true }), flexibleWhitespace: true }),
   update(value, transaction) {
     for (const effect of transaction.effects) {
+      if (effect.is(searchReady)) value = { ...value };
       if (effect.is(setEditorSearchOpen)) value = { ...value, open: effect.value };
       if (effect.is(setFlexibleSearchWhitespace)) value = { ...value, flexibleWhitespace: effect.value };
       // Vim also publishes this public CodeMirror effect. No stock search
@@ -30,58 +35,13 @@ function flexibleSearchText(query: SearchQuery, enabled: boolean): string | null
   return enabled && !query.regexp ? foldSearchQuery(unquote(query.search, query.literal)) : null;
 }
 
-const foldedDocuments = new WeakMap<Text, { text: Text; sourceOffset: (position: number) => number }>();
-
-function foldWhitespace(doc: Text) {
-  const cached = foldedDocuments.get(doc);
-  if (cached) return cached;
-  const { text, sourceOffset } = foldSearchWhitespace(doc.toString());
-  const result = { text: Text.of([text]), sourceOffset };
-  foldedDocuments.set(doc, result);
-  return result;
-}
-
-function searchCursor(state: EditorState, query: SearchQuery, foldedQuery: string | null, wordChars: string) {
-  if (foldedQuery === null) return { cursor: query.getCursor(state) };
-  const { text, sourceOffset } = foldWhitespace(state.doc);
-  const { test } = query;
-  const search = new SearchQuery({ ...query, search: foldedQuery, literal: true, test: test && ((_match, _state, from, to) => {
-    const start = sourceOffset(from), end = sourceOffset(to);
-    return test(state.sliceDoc(start, end), state, start, end);
-  }) });
-  // Use the same CodeMirror literal matcher for case, Unicode precision, and
-  // language-specific word characters, then map results back to editor offsets.
-  const input = wordChars ? EditorState.create({ doc: text, extensions: EditorState.languageData.of(() => [{ wordChars }]) }) : text;
-  return { cursor: search.getCursor(input), sourceOffset };
-}
-
 /** One non-overlapping result set for navigation, counts, highlights, and edits. */
 export class EditorSearchMatches {
-  private readonly starts: number[] = [];
-  // A negative encoded end denotes a partial Unicode match.
-  private readonly ends: number[] = [];
-  readonly lineStarts: number[] = [];
-  replaceable = 0;
-
-  constructor(state: EditorState, query: SearchQuery, foldedQuery: string | null, wordChars: string) {
-    if (!query.valid || !query.search) return;
-    let lineEnd = -1;
-    const { cursor, sourceOffset } = searchCursor(state, query, foldedQuery, wordChars);
-    for (let next = cursor.next(); !next.done; next = cursor.next()) {
-      const match = next.value as Match;
-      const { precise } = match;
-      const from = sourceOffset ? sourceOffset(match.from) : match.from;
-      const to = sourceOffset ? sourceOffset(match.to) : match.to;
-      this.starts.push(from);
-      this.ends.push(precise ? to : ~to);
-      if (precise) this.replaceable++;
-      if (from > lineEnd) {
-        const line = state.doc.lineAt(from);
-        this.lineStarts.push(line.from);
-        lineEnd = line.to;
-      }
-    }
-  }
+  constructor(private readonly index: SearchIndex) {}
+  private get starts() { return this.index.starts; }
+  private get ends() { return this.index.ends; }
+  get lineStarts() { return this.index.lineStarts; }
+  get replaceable() { return this.index.replaceable; }
 
   get length(): number { return this.starts.length; }
   at(index: number): Match {
@@ -108,15 +68,24 @@ export class EditorSearchMatches {
 interface CachedMatches { query: SearchQuery; foldedQuery: string | null; wordChars: string; results: EditorSearchMatches }
 const documentCache = new WeakMap<Text, CachedMatches>();
 const stateCache = new WeakMap<EditorState, CachedMatches>();
-export function getEditorSearchMatches(state: EditorState, query = state.field(editorSearchState).query): EditorSearchMatches {
+function sameSearch(a: SearchQuery, b: SearchQuery): boolean {
+  return a.search === b.search && a.test === b.test && a.caseSensitive === b.caseSensitive &&
+    a.literal === b.literal && a.regexp === b.regexp && a.wholeWord === b.wholeWord;
+}
+
+function lookupSearch(state: EditorState, query: SearchQuery) {
   // The CodeMirror word categorizer can depend on the language at the caret.
   const wordChars = query.wholeWord ? state.languageDataAt<string>("wordChars", state.selection.main.head)[0] ?? "" : "";
   const foldedQuery = flexibleSearchText(query, state.field(editorSearchState, false)?.flexibleWhitespace ?? true);
   const entry = query.test ? stateCache.get(state) : documentCache.get(state.doc);
-  if (entry?.wordChars === wordChars && entry.foldedQuery === foldedQuery && entry.query.search === query.search && entry.query.test === query.test &&
-      entry.query.caseSensitive === query.caseSensitive && entry.query.literal === query.literal &&
-      entry.query.regexp === query.regexp && entry.query.wholeWord === query.wholeWord) return entry.results;
-  const results = new EditorSearchMatches(state, query, foldedQuery, wordChars);
+  if (entry?.wordChars === wordChars && entry.foldedQuery === foldedQuery && sameSearch(entry.query, query)) return entry;
+  return { query, foldedQuery, wordChars, results: null };
+}
+
+export function getEditorSearchMatches(state: EditorState, query = state.field(editorSearchState).query): EditorSearchMatches {
+  const { wordChars, foldedQuery, results: previous } = lookupSearch(state, query);
+  if (previous) return previous;
+  const results = new EditorSearchMatches(buildSearchIndex(state, query, foldedQuery, wordChars));
   const cached = { query, foldedQuery, wordChars, results };
   if (query.test) stateCache.set(state, cached);
   else documentCache.set(state.doc, cached);
@@ -217,16 +186,70 @@ const matchMark = Decoration.mark({ class: "cm-tl-search-match" });
 const selectedMark = Decoration.mark({ class: "cm-tl-search-match cm-tl-search-match-selected" });
 export const editorSearchHighlights = ViewPlugin.fromClass(class {
   decorations = Decoration.none;
+  matches: EditorSearchMatches | null = null;
+  private timer?: ReturnType<typeof setTimeout>;
+  private readonly worker = new EditorScanWorker<SearchRequest, SearchIndex>(
+    () => new Worker(new URL("./editorSearchWorker.ts", import.meta.url), { type: "module" })
+  );
+  private pending?: { doc: Text; query: SearchQuery; foldedQuery: string | null; wordChars: string };
+
   constructor(view: EditorView) { this.refresh(view); }
   update(update: ViewUpdate) {
     const { state, startState } = update;
     if (update.docChanged || update.selectionSet || update.viewportChanged ||
         state.field(editorSearchState) !== startState.field(editorSearchState)) this.refresh(update.view);
   }
+
+  private cancel() {
+    clearTimeout(this.timer);
+    this.pending = undefined;
+    this.worker.cancel();
+  }
+
+  destroy() {
+    this.cancel();
+    this.worker.destroy();
+  }
+
+  private resolve(view: EditorView): EditorSearchMatches | null {
+    const { state } = view;
+    const { open, query } = state.field(editorSearchState);
+    if (!open) {
+      if (this.pending || this.matches) this.destroy();
+      return null;
+    }
+    const { results, wordChars, foldedQuery } = lookupSearch(state, query);
+    // Custom predicates require the actual editor state and cannot be cloned.
+    if (results || state.doc.length < BACKGROUND_SCAN_LENGTH || !query.valid || !query.search || query.test) {
+      if (this.pending) this.cancel();
+      return results ?? getEditorSearchMatches(state, query);
+    }
+    const { doc } = state;
+    const pending = this.pending;
+    if (pending?.doc === doc && pending.wordChars === wordChars && pending.foldedQuery === foldedQuery &&
+        sameSearch(pending.query, query)) return null;
+    this.cancel();
+    const job = this.pending = { doc, query, foldedQuery, wordChars };
+    const run = () => {
+      if (view.composing) { this.timer = setTimeout(run, searchDelayMs); return; }
+      const { search, literal, caseSensitive, regexp, wholeWord } = query;
+      this.worker.run({
+        source: doc.toString(), query: { search, literal, caseSensitive, regexp, wholeWord }, foldedQuery, wordChars
+      }, () => buildSearchIndex(state, query, foldedQuery, wordChars), index => {
+        if (this.pending !== job || view.state.doc !== doc) return;
+        this.pending = undefined;
+        documentCache.set(doc, { query, foldedQuery, wordChars, results: new EditorSearchMatches(index) });
+        view.dispatch({ effects: searchReady.of(null) });
+      });
+    };
+    this.timer = setTimeout(run, searchDelayMs);
+    return null;
+  }
+
   private refresh(view: EditorView) {
     const { state } = view;
-    if (!state.field(editorSearchState).open) { this.decorations = Decoration.none; return; }
-    const matches = getEditorSearchMatches(state);
+    const matches = this.matches = this.resolve(view);
+    if (!matches) { this.decorations = Decoration.none; return; }
     const marks = [];
     let afterLast = 0;
     for (const range of view.visibleRanges) {
@@ -242,3 +265,10 @@ export const editorSearchHighlights = ViewPlugin.fromClass(class {
     this.decorations = Decoration.set(marks);
   }
 }, { decorations: value => value.decorations });
+
+/** Passive consumers never force a scan. Explicit navigation and replacements
+ * still resolve the current snapshot immediately if the user beats the worker. */
+export function displayedSearchMatches(view: EditorView): EditorSearchMatches | null {
+  const plugin = view.plugin(editorSearchHighlights);
+  return plugin ? plugin.matches : getEditorSearchMatches(view.state);
+}

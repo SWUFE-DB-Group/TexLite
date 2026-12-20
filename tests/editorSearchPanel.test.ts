@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Compartment, EditorState } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { history, undo } from "@codemirror/commands";
@@ -43,6 +43,35 @@ function fixture(readOnly = false, doc = "model Model model models") {
 }
 
 describe("compact editor search panel", () => {
+  it("keeps pending search distinct from no matches and updates counts after editing a large file", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    vi.stubGlobal("Worker", undefined);
+    const cursor = vi.spyOn(SearchQuery.prototype, "getCursor");
+    try {
+      const { view, type, field, status, button } = fixture(false, "foo\n  bar\n".repeat(3000));
+      type("search", "foo bar");
+      view.dispatch({ changes: { from: 0, to: 10 } });
+      expect(status()).toBe("…");
+      expect(field("search").getAttribute("aria-invalid")).toBe("false");
+      expect(button("next").disabled).toBe(false);
+      expect(cursor).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(150);
+      expect(status()).toBe("0 / 2999");
+      expect(cursor).toHaveBeenCalledOnce();
+      button("next").click();
+      expect(status()).toBe("1 / 2999");
+      expect(cursor).toHaveBeenCalledOnce();
+      type("search", "missing");
+      vi.advanceTimersByTime(150);
+      expect(field("search").getAttribute("aria-invalid")).toBe("true");
+      expect(button("next").disabled).toBe(true);
+    } finally {
+      cursor.mockRestore();
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+
   it("explains in the replacement field that leaving it empty deletes matches", () => {
     const { view, field, button, type } = fixture(false, "a DELETE b");
     expect(field("replace").placeholder).toBe("Replace with… (empty to delete)");

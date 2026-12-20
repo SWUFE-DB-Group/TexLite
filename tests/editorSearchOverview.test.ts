@@ -33,6 +33,7 @@ function fixture(source: string) {
   let overview: SearchOverview;
   const view = {
     dom, scrollDOM, documentPadding: { top: 0 }, lineBlockAt, plugin: () => null,
+    lineBlockAtHeight: (y: number) => state.doc.line(Math.floor(y / 20) + 1),
     get state() { return state; },
     requestMeasure(request: PendingMeasure) { requests.set(request.key, request); },
     dispatch(spec: TransactionSpec) {
@@ -73,7 +74,12 @@ describe("search match overview", () => {
     openSearchPanel(h.view);
     h.view.dispatch({ effects: setSearchQuery.of(new SearchQuery({ search: "x" })) });
     h.measure(); expect(h.positions().length).toBeLessThanOrEqual(100);
+    expect(h.lineBlockAt.mock.calls.length).toBeLessThanOrEqual(100);
+    const marker = h.overview.dom.firstElementChild;
     h.lineBlockAt.mockClear();
+    h.resize(200);
+    expect(h.lineBlockAt).not.toHaveBeenCalled();
+    expect(h.overview.dom.firstElementChild).toBe(marker);
     h.view.dispatch({ selection: { anchor: 0, head: 1 } });
     h.measure(); expect(h.lineBlockAt).not.toHaveBeenCalled();
     h.resize(100);
