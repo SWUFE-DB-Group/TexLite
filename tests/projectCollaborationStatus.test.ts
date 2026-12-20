@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 
 import { EventEmitter } from "node:events";
-import { act, createElement } from "react";
+import { act, createElement, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
@@ -137,6 +137,101 @@ describe("workspace collaboration connection status", () => {
     expect(compilation.pdfLoading).toBe(false);
     expect(current.synced).toBe(true);
     expect(collaboration.connect).toHaveBeenCalledOnce();
+  });
+
+  it.each([["edit", "read"], ["read", "edit"]] as const)(
+    "applies a %s to %s permission change received during sync immediately and keeps it after handshake",
+    async (initial, next) => {
+      function Workspace() {
+        const [permission, setPermission] = useState<Project["permission"]>(initial);
+        current = useProjectCollaboration(collaboration.client, "main.tex", permission, true, setPermission);
+        return createElement("output", null, permission);
+      }
+      await act(async () => root.render(createElement(Workspace)));
+      await act(async () => collaboration.transport("connected"));
+      await act(async () => {
+        collaboration.setPermission(next);
+        for (const listener of collaboration.permissionListeners) listener(next, initial);
+      });
+      expect(current.status).toBe("syncing");
+      expect(current.permission).toBe(next);
+      expect(container.textContent).toBe(next);
+
+      await act(async () => collaboration.synchronize(true));
+      expect(current.status).toBe("connected");
+      expect(container.textContent).toBe(next);
+      expect(collaboration.currentPermission).toBe(next);
+      expect(collaboration.connect).toHaveBeenCalledOnce();
+    }
+  );
+
+  it("does not re-open a dismissed downgrade notice when syncing finishes and retains the downgrade across disconnect", async () => {
+    collaboration.hasWritableDraft = true;
+    function Workspace() {
+      const [permission, setPermission] = useState<Project["permission"]>("edit");
+      current = useProjectCollaboration(collaboration.client, "main.tex", permission, true, setPermission);
+      return createElement("output", null, permission);
+    }
+    await act(async () => root.render(createElement(Workspace)));
+    await act(async () => collaboration.transport("connected"));
+    await act(async () => {
+      collaboration.setPermission("read");
+      for (const listener of collaboration.permissionListeners) listener("read", "edit");
+    });
+    expect(current.status).toBe("syncing");
+    expect(container.textContent).toBe("read");
+    expect(current.permissionDowngrade).toMatchObject({ previous: "edit", localDraftReady: true });
+
+    await act(async () => current.dismissPermissionDowngrade());
+    expect(current.permissionDowngrade).toBeNull();
+
+    await act(async () => collaboration.transport("disconnected"));
+    expect(container.textContent).toBe("read");
+    expect(current.permissionDowngrade).toBeNull();
+
+    await act(async () => {
+      collaboration.transport("connected");
+      collaboration.synchronize(true);
+    });
+    expect(current.status).toBe("connected");
+    expect(container.textContent).toBe("read");
+    expect(current.permissionDowngrade).toBeNull();
+  });
+
+  it("does not publish a stale permission back to refreshed project metadata and surfaces stored drafts on HTTP downgrade", async () => {
+    collaboration.hasWritableDraft = true;
+    const updatePermission = vi.fn();
+    function Workspace({ permission }: { permission: Project["permission"] }) {
+      current = useProjectCollaboration(collaboration.client, "main.tex", permission, true, updatePermission);
+      return null;
+    }
+    await act(async () => root.render(createElement(Workspace, { permission: "edit" })));
+    await connect();
+    await act(async () => root.render(createElement(Workspace, { permission: "read" })));
+    expect(current.permission).toBe("read");
+    expect(collaboration.currentPermission).toBe("read");
+    expect(current.permissionDowngrade).toMatchObject({ previous: "edit", localDraftReady: true });
+    expect(updatePermission).not.toHaveBeenCalled();
+  });
+
+  it("surfaces a stored writable draft when a read-only project finishes loading without re-opening after dismiss", async () => {
+    collaboration.hasWritableDraft = true;
+    collaboration.currentPermission = "read";
+    const updatePermission = vi.fn();
+    function Workspace({ isReady }: { isReady: boolean }) {
+      current = useProjectCollaboration(collaboration.client, "main.tex", "read", isReady, updatePermission);
+      return null;
+    }
+    await act(async () => root.render(createElement(Workspace, { isReady: false })));
+    expect(current.permissionDowngrade).toBeNull();
+
+    await act(async () => root.render(createElement(Workspace, { isReady: true })));
+    expect(current.permissionDowngrade).toMatchObject({ previous: "edit", localDraftReady: true });
+    expect(updatePermission).not.toHaveBeenCalled();
+
+    await act(async () => current.dismissPermissionDowngrade());
+    await connect();
+    expect(current.permissionDowngrade).toBeNull();
   });
 
   it.each([true, false])("reads an existing provider's handshake state when subscribing (synced=%s)", async (synced) => {

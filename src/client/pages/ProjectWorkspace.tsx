@@ -356,6 +356,11 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
     setActiveFile(nextActive);
   };
 
+  const updateProjectPermission = useCallback((permission: Project["permission"]) => {
+    setProject((current) => current?.id === projectId && current.permission !== permission
+      ? { ...current, permission } : current);
+  }, [projectId]);
+
   const {
     status: collaborationStatus,
     synced: collaborationSynced,
@@ -377,7 +382,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
     permissionDowngrade,
     dismissPermissionDowngrade: dismissLocalDraftNotice,
     discardLocalDraft
-  } = useProjectCollaboration(collaboration, activeMainFile, project?.permission ?? "read", project?.id === projectId);
+  } = useProjectCollaboration(collaboration, activeMainFile, project?.permission ?? "read", project?.id === projectId, updateProjectPermission);
 
   const { unreadMentions, mentionsError, markMentionRead, markAllMentionsRead } = useProjectMentions(projectId, commentsRevision, setError,
     (count, all) => onMentionsReadRef.current?.(count, all));
@@ -672,13 +677,6 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
   }, [compilerSettingsRevision, projectId]);
 
   useEffect(() => {
-    if (!project || collaborationStatus !== "connected" || collaborationPermission === project.permission) return;
-    // A server-side member update can change an already-open editor from edit
-    // to read-only without waiting for the next API request.
-    setProject((current) => current ? { ...current, permission: collaborationPermission } : current);
-  }, [collaborationPermission, project?.permission]);
-
-  useEffect(() => {
     if (!filesEvent) return;
     const deletedActiveFile = filesEvent.kind === "delete" && Boolean(filesEvent.path)
       && pathContains(filesEvent.path!, activeFileRef.current);
@@ -842,7 +840,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
   }, [dirty, activeFile, collaborationSynced, collaborationPermission, collaboration, localDraftReady]);
 
   const save = async (): Promise<boolean> => {
-    if (!project || project.permission === "read" || !collaborationSynced || !activeFile) return false;
+    if (!project || project.permission === "read" || collaborationPermission === "read" || !collaborationSynced || !activeFile) return false;
     setSaveState("editor.saving");
     try {
       await persistPendingEdits();
@@ -891,7 +889,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
       // A full-document count reads the persisted project tree. Flush the
       // current editor first when possible so the result includes this tab's
       // latest edit; the route performs a second consistency check for peers.
-      if (mode === "full" && dirty && project.permission !== "read") {
+      if (mode === "full" && dirty && project.permission !== "read" && collaborationPermission !== "read") {
         const saved = await save();
         if (!saved) throw new Error(t("editor.wordCountSaveRequired"));
       }
@@ -1505,7 +1503,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
     if (change.path !== activeFile) openSourceFileRef.current(change.path);
     setAgentChangeReveal({ id: change.id, path: change.path, nonce: ++agentRevealNonce.current });
   }, [activeFile, jumpToSource]);
-  const agentPanelAvailable = Boolean(showEditor && agentAccess.visible && project?.permission !== "read");
+  const agentPanelAvailable = Boolean(showEditor && agentAccess.visible && project?.permission !== "read" && collaborationPermission !== "read");
   const openAgentChangeReview = useCallback((id: string) => {
     setTerminalOpen(true);
     setActiveAgentChangeId(id);
@@ -1552,8 +1550,8 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
     ? activeSessions.filter((session) => session.filePath && pathContains(deleteEntry.path, session.filePath))
     : [];
   if (!project) return <div className="center-card"><p>{error || t("common.loading")}</p>{error && <button className="primary" onClick={onBack}>{t("editor.backToProjects")}</button>}</div>;
-  const readOnly = project.permission === "read" || !collaborationSynced;
-  const canTrackUndo = project.permission !== "read" && collaborationPermission !== "read";
+  const hasWritePermission = project.permission !== "read" && collaborationPermission !== "read";
+  const readOnly = !hasWritePermission || !collaborationSynced;
   // The lease state deliberately has no durable user/session identity. Show
   // it whenever this browser is not the formatter currently holding it; this
   // also explains a second tab belonging to the same account.
@@ -1821,7 +1819,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
   return <div className="workspace" data-dim-pdf={editorPreferences.dimPdfPaper || undefined} data-texlite-tooltips={editorPreferences.showTooltips ? "on" : "off"}>
     <WorkspaceTopbar
       compileSucceeded={compileSucceeded}
-      agentTerminal={showEditor && agentAccess.visible && project.permission !== "read" ? { open: terminalOpen, activeCount: agentAccess.activeCount, toggle: () => setTerminalOpen((value) => !value) } : undefined}
+      agentTerminal={agentPanelAvailable ? { open: terminalOpen, activeCount: agentAccess.activeCount, toggle: () => setTerminalOpen((value) => !value) } : undefined}
       site={site} project={project} activeFile={drawioPath ?? activeFile} saveStateLabel={drawioPath ? "" : saveStateLabel}
       vimActive={showEditor && !drawioPath && editorPreferences.vimMode && vimActiveFile === activeFile} activeSessions={activeSessions} collaborationStatus={collaborationStatus}
       reconnectCollaboration={reconnectCollaboration} protocolUpgradeRequired={protocolUpgradeRequired} showEditor={showEditor} filesCollapsed={phone ? !phoneFilesOpen : filesCollapsed}
@@ -1896,7 +1894,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
           onFormatFile: requestFileFormat,
           onFormatSelection: () => void formatSelectedSource()
         } : null}
-        alternativeEditor={drawioPath ? <Suspense fallback={<div className="preview-empty"><LoaderCircle className="spin" size={22} /></div>}><DrawioEditor ref={drawioEditor} key={`${projectId}:${drawioPath}`} projectId={projectId} path={drawioPath} editorUrl={site.drawioEditorUrl} readOnly={project.permission === "read"}
+        alternativeEditor={drawioPath ? <Suspense fallback={<div className="preview-empty"><LoaderCircle className="spin" size={22} /></div>}><DrawioEditor ref={drawioEditor} key={`${projectId}:${drawioPath}`} projectId={projectId} path={drawioPath} editorUrl={site.drawioEditorUrl} readOnly={!hasWritePermission}
           onClose={() => {
             setDrawioPath(null);
             setSelectedFile((selected) => selected === drawioPath ? activeFile : selected);
@@ -1914,7 +1912,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
         nativeSpellCheck={spellingActive && (!harperActive || spellCheck.nativeFallback)} dictionaryWords={dictionaryWords} spellCheckIssues={spellCheck.issues}
         spellCheckRevision={contentDocumentRevision} liveDocumentRevisionRef={liveDocumentRevisionRef}
         spellCheckJump={spellCheck.jump} sourceJump={sourceJump} onSourceJumpHandled={finishSourceJump} collaborativeText={collaborativeText}
-        collaborationAwareness={collaboration.awareness} undoManager={activeFile && canTrackUndo ? collaboration.getUndoManager(activeFile) : undefined}
+        collaborationAwareness={collaboration.awareness} undoManager={activeFile && hasWritePermission ? collaboration.getUndoManager(activeFile) : undefined}
         editorNotice={editorNotice} activateTab={activateTab} closeTab={closeTab}
         handleTabKeyDown={handleTabKeyDown} reorderTab={reorderTab} updateEditorContent={updateEditorContent}
         setSelection={(selectedText, startOffset, endOffset) => setSelection({ selectedText, startOffset, endOffset })}
@@ -1964,7 +1962,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
         onFocusComment={focusReviewComment} onToggleComment={toggleComment}
         onReplyComment={replyToComment} onEditComment={editComment} onDeleteComment={deleteComment}
         onEditCommentReply={editCommentReply} onDeleteCommentReply={deleteCommentReply}
-        onAskAgentAboutComment={agentAccess.enabled && project.permission !== "read" && !phone ? askAgentAboutComment : undefined}
+        onAskAgentAboutComment={agentAccess.enabled && hasWritePermission && !phone ? askAgentAboutComment : undefined}
         dictionaryWords={dictionaryWords} onDictionaryChange={setDictionaryWords}
         editorPreferences={editorPreferences} onEditorPreferences={updateEditorPreferences} harper={harper}
         writingChecks={{ ...spellCheck.overview, jumpToIssue: (index) => navigateFromDrawio(() => {

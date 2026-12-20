@@ -42,7 +42,8 @@ export function useProjectCollaboration(
   collaboration: ProjectCollaboration,
   activeMainFile: string,
   projectPermission: Project["permission"],
-  ready: boolean
+  ready: boolean,
+  onProjectPermissionChange?: (permission: Project["permission"]) => void
 ) {
   const [transportStatus, setTransportStatus] = useState<Exclude<CollaborationStatus, "syncing">>("connecting");
   const [synced, setSynced] = useState(false);
@@ -68,6 +69,10 @@ export function useProjectCollaboration(
   const [draftResetFailed, setDraftResetFailed] = useState(false);
   const activeMainFileRef = useRef(activeMainFile);
   const readyRef = useRef(ready);
+  const initializedPermissionRef = useRef<{ collaboration: ProjectCollaboration; ready: boolean }>({
+    collaboration,
+    ready: false
+  });
   activeMainFileRef.current = activeMainFile;
   readyRef.current = ready;
 
@@ -222,9 +227,13 @@ export function useProjectCollaboration(
   }, [collaboration]);
 
   useEffect(() => {
+    const wasReady = initializedPermissionRef.current.collaboration === collaboration
+      && initializedPermissionRef.current.ready;
+    initializedPermissionRef.current = { collaboration, ready };
+    const previousPermission = collaboration.currentPermission;
     collaboration.setPermission(projectPermission);
     setPermission(projectPermission);
-    if (ready && projectPermission === "read"
+    if (ready && projectPermission === "read" && (!wasReady || previousPermission !== "read")
       && (collaboration.hasWritableDraft || collaboration.hasOtherWritableDraft)) {
       setPermissionDowngrade({
         previous: "edit",
@@ -289,6 +298,15 @@ export function useProjectCollaboration(
   };
 
   const status: CollaborationStatus = transportStatus === "connected" && !synced ? "syncing" : transportStatus;
+  // The server's MESSAGE_PERMISSION packet is authoritative as soon as it arrives
+  // (including during syncing or before a disconnect). Reconcile project metadata
+  // immediately instead of waiting for the Yjs handshake to complete.
+  useEffect(() => {
+    if (!ready || permission === projectPermission) return;
+    // A metadata refresh above may already have replaced this render's permission.
+    if (permission === collaboration.currentPermission) onProjectPermissionChange?.(permission);
+  }, [collaboration, ready, permission, projectPermission, onProjectPermissionChange]);
+
   return {
     collaboration,
     status,
