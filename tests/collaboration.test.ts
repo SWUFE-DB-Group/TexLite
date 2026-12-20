@@ -14,6 +14,8 @@ import * as decoding from "lib0/decoding";
 import * as syncProtocol from "y-protocols/sync";
 import { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate } from "y-protocols/awareness";
 import { buildApp } from "../src/server/app.js";
+import * as editHistoryModule from "../src/server/editHistory.js";
+import * as sourceLinesModule from "../src/server/sourceLines.js";
 import { ProjectEditHistoryService } from "../src/server/editHistory.js";
 import { ProjectHistoryService } from "../src/server/history.js";
 import { CollaborationService, type CollaborationPersistEvent, collaborationEpochPath, collaborationStatePath, collaborationStateUpdate, maxCollaborativeFileBytes } from "../src/server/collaboration.js";
@@ -2735,6 +2737,146 @@ describe("project collaboration", () => {
       }
     } finally {
       cold.destroy();
+    }
+  });
+
+  it("flushes source and CRDT state at the max-wait deadline during continuous editing", async () => {
+    const created = await app.inject({
+      method: "POST", url: "/api/projects", headers: { cookie: adminCookie }, payload: { name: "Max wait flush" }
+    });
+    const projectId = created.json().project.id as string;
+    const mainPath = path.join(config.projectsDir, projectId, "source", "main.tex");
+    const statePath = collaborationStatePath(config, projectId);
+    const initial = "\\documentclass{article}\n\\begin{document}\nBase.\n\\end{document}\n";
+    expect((await app.inject({
+      method: "PUT", url: `/api/projects/${projectId}/file`, headers: { cookie: adminCookie },
+      payload: { path: "main.tex", content: initial }
+    })).statusCode).toBe(200);
+    const adminUser = db.prepare("SELECT * FROM users WHERE id = ?").get(adminId) as UserRow;
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const service = new CollaborationService(config, db);
+    const peer = createFakeSocketPeer();
+    try {
+      await service.connect(peer.socket, projectId, adminUser, sessionId(adminCookie));
+      const internals = service as unknown as {
+        rooms: Map<string, { pendingCommentEdits: Map<string, unknown[]>; stateDirty: boolean }>;
+      };
+      const room = internals.rooms.get(projectId)!;
+
+      // Type every 400ms (always shorter than the 750ms debounce) for 5.2s.
+      let typed = "";
+      for (let step = 0; step < 13; step += 1) {
+        const ch = String.fromCharCode(65 + (step % 26));
+        peer.doc.getText("source:main.tex").insert(step, ch);
+        typed += ch;
+        vi.advanceTimersByTime(400);
+      }
+
+      // Max-wait (5s) must have forced a flush even though typing never paused.
+      const diskAfterBurst = fs.readFileSync(mainPath, "utf8");
+      expect(diskAfterBurst).not.toBe(initial);
+      expect(diskAfterBurst.startsWith(typed.slice(0, 12))).toBe(true);
+      expect(fs.existsSync(statePath)).toBe(true);
+      // Pending comment batches must have been drained by the max-wait flush.
+      expect(room.pendingCommentEdits.get("main.tex")?.length ?? 0).toBeLessThanOrEqual(1);
+
+      // Pause 1s so the trailing character flushes via the normal 750ms debounce.
+      vi.advanceTimersByTime(1_000);
+      expect(fs.readFileSync(mainPath, "utf8")).toBe(`${typed}${initial}`);
+      expect(room.stateDirty).toBe(false);
+
+      // Continuous edits behind a snapshot barrier must also persist collaboration.bin at max-wait.
+      service.beginSnapshotBarrier(projectId);
+      const beforeBarrierDisk = fs.readFileSync(mainPath, "utf8");
+      for (let step = 0; step < 13; step += 1) {
+        peer.doc.getText("source:main.tex").insert(0, "!");
+        vi.advanceTimersByTime(400);
+      }
+      expect(fs.readFileSync(mainPath, "utf8")).toBe(beforeBarrierDisk);
+      const decoded = new Y.Doc();
+      try {
+        Y.applyUpdate(decoded, collaborationStateUpdate(fs.readFileSync(statePath)));
+        expect(decoded.getText("source:main.tex").toString().startsWith("!".repeat(12))).toBe(true);
+      } finally {
+        decoded.destroy();
+      }
+      expect(service.endSnapshotBarrier(projectId)?.ok).toBe(true);
+      expect(fs.readFileSync(mainPath, "utf8")).toBe(`${"!".repeat(13)}${typed}${initial}`);
+    } finally {
+      peer.doc.destroy();
+      service.destroy();
+      vi.useRealTimers();
+    }
+  });
+
+  it("reuses observed SHA-256 hashes across keystrokes and avoids redundant diskText/toString work on flush", async () => {
+    const created = await app.inject({
+      method: "POST", url: "/api/projects", headers: { cookie: adminCookie }, payload: { name: "Hash and flush reuse" }
+    });
+    const projectId = created.json().project.id as string;
+    const source = "Line 1\r\nLine 2\r\n";
+    expect((await app.inject({
+      method: "PUT", url: `/api/projects/${projectId}/file`, headers: { cookie: adminCookie },
+      payload: { path: "main.tex", content: source }
+    })).statusCode).toBe(200);
+    const adminUser = db.prepare("SELECT * FROM users WHERE id = ?").get(adminId) as UserRow;
+    const persistedEvents: CollaborationPersistEvent[] = [];
+    const service = new CollaborationService(config, db, (event) => persistedEvents.push(event));
+    const peer = createFakeSocketPeer();
+    const hashSpy = vi.spyOn(editHistoryModule, "hashText");
+    const diskTextSpy = vi.spyOn(sourceLinesModule, "diskText");
+    try {
+      await service.connect(peer.socket, projectId, adminUser, sessionId(adminCookie));
+      hashSpy.mockClear();
+
+      // 5 consecutive keystrokes should compute 6 full-document hashes (1 initial before + 5 after), not 10.
+      const text = peer.doc.getText("source:main.tex");
+      for (const ch of ["a", "b", "c", "d", "e"]) text.insert(0, ch);
+      expect(hashSpy).toHaveBeenCalledTimes(6);
+
+      // Flushing a CRLF file must render diskText once (not 3x across rejectOversizedTexts/persistRoomState/write)
+      // and avoid redundant Y.Text.toString() calls.
+      diskTextSpy.mockClear();
+      const toStringSpy = vi.spyOn(Y.Text.prototype as { toString(): string }, "toString");
+      try {
+        expect(service.flushProject(projectId)?.ok).toBe(true);
+        expect(diskTextSpy).toHaveBeenCalledTimes(1);
+        expect(toStringSpy).toHaveBeenCalledTimes(0);
+      } finally {
+        toStringSpy.mockRestore();
+      }
+
+      // Edit history hash chain must remain exact across all 5 steps.
+      const steps = persistedEvents[0]?.edits[0]?.steps ?? [];
+      expect(steps).toHaveLength(5);
+      expect(steps[0].beforeHash).toBe(editHistoryModule.hashText("Line 1\nLine 2\n"));
+      for (let i = 1; i < steps.length; i += 1) {
+        expect(steps[i].beforeHash).toBe(steps[i - 1].afterHash);
+      }
+      expect(steps[4].afterHash).toBe(editHistoryModule.hashText("edcbaLine 1\nLine 2\n"));
+
+      // Next edit after flush still reuses the cached observedHash (only 1 hashText call).
+      hashSpy.mockClear();
+      text.insert(0, "f");
+      expect(hashSpy).toHaveBeenCalledTimes(1);
+      expect(service.flushProject(projectId)?.ok).toBe(true);
+
+      // An HTTP update invalidates observedHash so the next edit hashes the new baseline cleanly.
+      const replaced = "Replaced\r\n";
+      service.updateFile(projectId, "main.tex", replaced, adminId);
+      hashSpy.mockClear();
+      text.insert(0, "!");
+      expect(hashSpy).toHaveBeenCalledTimes(2);
+      expect(service.flushProject(projectId)?.ok).toBe(true);
+      const lastSteps = persistedEvents.at(-1)?.edits[0]?.steps ?? [];
+      expect(lastSteps[0]?.beforeHash).toBe(editHistoryModule.hashText("Replaced\n"));
+      expect(lastSteps[0]?.afterHash).toBe(editHistoryModule.hashText("!Replaced\n"));
+    } finally {
+      hashSpy.mockRestore();
+      diskTextSpy.mockRestore();
+      peer.doc.destroy();
+      service.destroy();
     }
   });
 });

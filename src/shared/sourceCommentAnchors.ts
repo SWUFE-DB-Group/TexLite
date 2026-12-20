@@ -24,7 +24,7 @@ export interface AnchorChange {
 
 interface AnchorSearchRange { from: number; to: number }
 
-const CONTEXT_SIZE = 48;
+export const ANCHOR_CONTEXT_SIZE = 48;
 
 export function anchorSource(source: string): AnchorSource {
   return { length: source.length, sliceString: (from, to) => source.slice(from, to) };
@@ -36,8 +36,8 @@ export function sourceAnchorAt(source: AnchorSource, start: number, end: number)
   return {
     startOffset, endOffset,
     selectedText: source.sliceString(startOffset, endOffset),
-    contextBefore: source.sliceString(Math.max(0, startOffset - CONTEXT_SIZE), startOffset),
-    contextAfter: source.sliceString(endOffset, Math.min(source.length, endOffset + CONTEXT_SIZE)),
+    contextBefore: source.sliceString(Math.max(0, startOffset - ANCHOR_CONTEXT_SIZE), startOffset),
+    contextAfter: source.sliceString(endOffset, Math.min(source.length, endOffset + ANCHOR_CONTEXT_SIZE)),
     orphaned: false
   };
 }
@@ -80,7 +80,7 @@ export function mapSourceAnchor(
   const endSide = deletions.some((change) => change.to >= oldEnd) ? 1 : -1;
   const start = clamp(mappedOffset(oldStart, changes, startSide), 0, newSource.length);
   const end = clamp(mappedOffset(oldEnd, changes, endSide), start, newSource.length);
-  const oldMatches = oldSource.sliceString(oldStart, oldEnd) === anchor.selectedText;
+  const oldMatches = !anchor.orphaned && oldSource.sliceString(oldStart, oldEnd) === anchor.selectedText;
 
   if (!anchor.orphaned && oldMatches) {
     if (!anchor.selectedText && oldStart === oldEnd) return sourceAnchorAt(newSource, start, start);
@@ -163,6 +163,65 @@ function changedSourceRanges(changes: readonly AnchorChange[]): AnchorSearchRang
   return ranges;
 }
 
+function pushMergedRange(ranges: AnchorSearchRange[], from: number, to: number, minLength: number): void {
+  if (to - from < minLength) return;
+  const last = ranges[ranges.length - 1];
+  if (last && from <= last.to) {
+    if (to > last.to) last.to = to;
+  } else {
+    ranges.push({ from, to });
+  }
+}
+
+/**
+ * Bound recovery searches to slices that can actually overlap at least one
+ * changed range. Any match outside `[change.from - (L - 1), change.to + (L - 1)]`
+ * cannot satisfy the change-overlap requirement, so scanning the entire file on
+ * small edits wastes O(N) work per orphaned comment.
+ */
+function candidateSearchRanges(
+  sourceLength: number,
+  selectedLength: number,
+  start: number,
+  changedRanges: readonly AnchorSearchRange[],
+  window?: number
+): AnchorSearchRange[] {
+  const margin = selectedLength - 1;
+  const winFrom = window === undefined ? 0 : Math.max(0, start - selectedLength - window);
+  const winTo = window === undefined ? sourceLength : Math.min(sourceLength, start + selectedLength + window);
+  const raw: AnchorSearchRange[] = [];
+  for (const change of changedRanges) {
+    if (change.from === change.to) {
+      // A pure deletion point must fall strictly inside (found, found + selectedLength).
+      if (selectedLength < 2) continue;
+      const cFrom = Math.max(0, change.from - margin);
+      const cTo = Math.min(sourceLength, change.from + margin);
+      const from = window === undefined ? cFrom : Math.max(cFrom, winFrom);
+      const to = window === undefined ? cTo : Math.min(cTo, winTo);
+      if (to - from >= selectedLength) raw.push({ from, to });
+      continue;
+    }
+    const cFrom = Math.max(0, change.from - margin);
+    const cTo = Math.min(sourceLength, change.to + margin);
+    if (window === undefined) {
+      if (cTo - cFrom >= selectedLength) raw.push({ from: cFrom, to: cTo });
+    } else {
+      const from = Math.max(cFrom, winFrom);
+      const to = Math.min(cTo, winTo);
+      if (to - from >= selectedLength) raw.push({ from, to });
+      // Whole-document undo/paste may restore a quote far from the collapsed
+      // hint. Inspect the inserted fragment in that case, not the whole file on
+      // each subsequent small edit while the comment remains detached.
+      if (change.to - change.from >= selectedLength) raw.push({ from: change.from, to: change.to });
+    }
+  }
+  if (raw.length <= 1) return raw;
+  if (window !== undefined) raw.sort((left, right) => left.from - right.from || left.to - right.to);
+  const merged: AnchorSearchRange[] = [];
+  for (const range of raw) pushMergedRange(merged, range.from, range.to, selectedLength);
+  return merged;
+}
+
 function contextualMatch(source: AnchorSource, anchor: SourceAnchor, start: number, changedRanges: readonly AnchorSearchRange[], window?: number): number | null {
   const selected = anchor.selectedText;
   if (!selected) return null;
@@ -171,14 +230,9 @@ function contextualMatch(source: AnchorSource, anchor: SourceAnchor, start: numb
   // safe; it can also be completed by deleting an unwanted prefix/suffix.
   if (!availableContext) return selected.length === source.length && source.sliceString(0, source.length) === selected ? 0 : null;
   if (!changedRanges.length) return null;
-  const from = window === undefined ? 0 : Math.max(0, start - selected.length - window);
-  const to = window === undefined ? source.length : Math.min(source.length, start + selected.length + window);
-  // Whole-document undo/paste may restore a quote far from the collapsed
-  // hint. Inspect the inserted fragment in that case, not the whole file on
-  // each subsequent small edit while the comment remains detached.
-  const ranges = window === undefined ? [{ from, to }] : [{ from, to },
-    ...changedRanges.filter((range) => range.to - range.from >= selected.length)];
-  const seen = new Set<number>();
+  const ranges = candidateSearchRanges(source.length, selected.length, start, changedRanges, window);
+  if (!ranges.length) return null;
+  let changeCursor = 0;
   let best: number | null = null;
   let bestRank = Number.NEGATIVE_INFINITY;
   let tied = false;
@@ -189,13 +243,18 @@ function contextualMatch(source: AnchorSource, anchor: SourceAnchor, start: numb
       if (index < 0) break;
       const found = range.from + index;
       cursor = index + Math.max(1, selected.length);
-      if (seen.has(found)) continue;
-      seen.add(found);
       const end = found + selected.length;
+      while (changeCursor < changedRanges.length) {
+        const change = changedRanges[changeCursor];
+        const past = change.from === change.to ? change.from <= found : change.to <= found;
+        if (!past) break;
+        changeCursor += 1;
+      }
+      const change = changedRanges[changeCursor];
       // An insertion/replacement must overlap the quote. A pure deletion
       // must fall strictly inside it: deleting the first of two adjacent
       // copies must not attach its comment to the surviving second copy.
-      if (!changedRanges.some((change) => change.from === change.to
+      if (!change || !(change.from === change.to
         ? found < change.from && change.from < end
         : found < change.to && end > change.from)) continue;
       const before = source.sliceString(Math.max(0, found - anchor.contextBefore.length), found);

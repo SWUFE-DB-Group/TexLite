@@ -269,6 +269,117 @@ describe("source comment anchors", () => {
     expect(anchorRow(fixture.db, id)).toMatchObject({ orphaned: 0, start_offset: 0, end_offset: 19 });
   });
 
+  it("replays 1,000 edit batches across a 1 MB document with orphaned and attached comments without O(K*C*N) stalls", () => {
+    const fixture = createFixture();
+    const line = "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor.\n";
+    const source = line.repeat(Math.ceil((1024 * 1024) / line.length));
+    const earlyPos = 120;
+    const latePos = 900_000;
+    const insertAt = 500_000;
+
+    // 5 orphaned comments that do not match the edit, plus 1 orphaned comment restored mid-chain.
+    for (let i = 0; i < 5; i += 1) {
+      const a = createSourceAnchor(source, 200 + i * 100, 220 + i * 100);
+      fixture.db.prepare(`INSERT INTO comments (id, project_id, file_path, selected_text, start_offset, end_offset,
+        context_before, context_after, orphaned, content, created_at, updated_at)
+        VALUES (?, 'project-1', 'main.tex', ?, ?, ?, ?, ?, 1, 'Orphaned', '2026-01-01', '2026-01-01')`)
+        .run(`orphan-${i}`, `deleted-quote-${i}-missing`, a.startOffset, a.endOffset, a.contextBefore, a.contextAfter);
+    }
+    const restoredTarget = "RESTORED_QUOTE_MARKER";
+    const restoredCtxBefore = source.slice(insertAt - 48, insertAt);
+    const restoredCtxAfter = source.slice(insertAt, insertAt + 48);
+    fixture.db.prepare(`INSERT INTO comments (id, project_id, file_path, selected_text, start_offset, end_offset,
+      context_before, context_after, orphaned, content, created_at, updated_at)
+      VALUES ('restored', 'project-1', 'main.tex', ?, ?, ?, ?, ?, 1, 'Restored', '2026-01-01', '2026-01-01')`)
+      .run(restoredTarget, insertAt, insertAt, restoredCtxBefore, restoredCtxAfter);
+
+    const earlyAnchor = createSourceAnchor(source, earlyPos, earlyPos + 15);
+    const lateAnchor = createSourceAnchor(source, latePos, latePos + 15);
+    for (const [id, anchor] of [["early", earlyAnchor], ["late", lateAnchor]] as const) {
+      fixture.db.prepare(`INSERT INTO comments (id, project_id, file_path, selected_text, start_offset, end_offset,
+        context_before, context_after, orphaned, content, created_at, updated_at)
+        VALUES (?, 'project-1', 'main.tex', ?, ?, ?, ?, ?, 0, 'Attached', '2026-01-01', '2026-01-01')`)
+        .run(id, anchor.selectedText, anchor.startOffset, anchor.endOffset, anchor.contextBefore, anchor.contextAfter);
+    }
+
+    const batches: SourceCommentEdit[][] = [];
+    let inserted = "";
+    // Batch 0 restores the orphaned quote, followed by 999 single-character edits after it.
+    batches.push([{ from: insertAt, to: insertAt, insert: restoredTarget, insertLength: restoredTarget.length }]);
+    inserted += restoredTarget;
+    for (let i = 0; i < 999; i += 1) {
+      const ch = String.fromCharCode(97 + (i % 26));
+      const pos = insertAt + inserted.length;
+      batches.push([{ from: pos, to: pos, insert: ch, insertLength: 1 }]);
+      inserted += ch;
+    }
+    const after = source.slice(0, insertAt) + inserted + source.slice(insertAt);
+
+    const started = performance.now();
+    reanchorFileComments(fixture.db, "project-1", "main.tex", source, after, batches);
+    expect(performance.now() - started).toBeLessThan(1_000);
+
+    expect(anchorRow(fixture.db, "early")).toMatchObject({
+      orphaned: 0, start_offset: earlyPos, end_offset: earlyPos + 15, selected_text: earlyAnchor.selectedText
+    });
+    expect(anchorRow(fixture.db, "late")).toMatchObject({
+      orphaned: 0,
+      start_offset: latePos + inserted.length,
+      end_offset: latePos + inserted.length + 15,
+      selected_text: lateAnchor.selectedText
+    });
+    expect(anchorRow(fixture.db, "restored")).toMatchObject({
+      orphaned: 0,
+      start_offset: insertAt,
+      end_offset: insertAt + restoredTarget.length,
+      selected_text: restoredTarget
+    });
+    for (let i = 0; i < 5; i += 1) {
+      expect(anchorRow(fixture.db, `orphan-${i}`).orphaned).toBe(1);
+    }
+  });
+
+  it("refreshes anchor context for edits inside the 48-char boundary and falls back on malformed edit chains", () => {
+    const fixture = createFixture();
+    const prefix = "A".repeat(60);
+    const suffix = "Z".repeat(60);
+    const source = `${prefix}TARGET${suffix}`;
+    const id = insertComment(fixture.db, source, "TARGET");
+    const targetStart = 60;
+    const targetEnd = 66;
+    // Batch 0: edit outside [start - 48, end + 48] (at index 0).
+    // Batch 1: edit right inside contextBefore (at start - 47 -> index 14 after +1 shift).
+    // Batch 2: edit right inside contextAfter (at end + 47 -> index 115 after +2 shifts).
+    const batches: SourceCommentEdit[][] = [
+      [{ from: 0, to: 0, insert: "!", insertLength: 1 }],
+      [{ from: targetStart + 1 - 47, to: targetStart + 1 - 47, insert: "B", insertLength: 1 }],
+      [{ from: targetEnd + 2 + 47, to: targetEnd + 2 + 47, insert: "Y", insertLength: 1 }]
+    ];
+    let expected = `!${source}`;
+    expected = `${expected.slice(0, targetStart + 1 - 47)}B${expected.slice(targetStart + 1 - 47)}`;
+    expected = `${expected.slice(0, targetEnd + 2 + 47)}Y${expected.slice(targetEnd + 2 + 47)}`;
+    reanchorFileComments(fixture.db, "project-1", "main.tex", source, expected, batches);
+    const row = anchorRow(fixture.db, id);
+    expect(row.orphaned).toBe(0);
+    expect(row.start_offset).toBe(targetStart + 2);
+    expect(row.end_offset).toBe(targetEnd + 2);
+    expect(row.context_before).toBe(expected.slice(row.start_offset - 48, row.start_offset));
+    expect(row.context_after).toBe(expected.slice(row.end_offset, row.end_offset + 48));
+    expect(row.context_before).toContain("B");
+    expect(row.context_after).toContain("Y");
+
+    // Out-of-bounds edit batch must cleanly fall back to diffing old/new snapshots.
+    const next = `PREFIX\n${expected}`;
+    reanchorFileComments(fixture.db, "project-1", "main.tex", expected, next, [
+      [{ from: expected.length + 50, to: expected.length + 55, insert: "bad", insertLength: 3 }]
+    ]);
+    expect(anchorRow(fixture.db, id)).toMatchObject({
+      orphaned: 0,
+      start_offset: next.indexOf("TARGET"),
+      end_offset: next.indexOf("TARGET") + 6
+    });
+  });
+
   function insertComment(db: DatabaseConnection, source: string, selected: string): string {
     const id = "tracked-comment";
     const anchor = createSourceAnchor(source, source.indexOf(selected), source.indexOf(selected) + selected.length);

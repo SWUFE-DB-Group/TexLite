@@ -70,7 +70,9 @@ const DISK_ORIGIN = Symbol("disk");
 const HTTP_ORIGIN = Symbol("http");
 const META_ORIGIN = Symbol("meta");
 const SAVE_DELAY_MS = 750;
+const SAVE_MAX_WAIT_MS = 5_000;
 const STATE_SAVE_DELAY_MS = 750;
+const STATE_SAVE_MAX_WAIT_MS = 5_000;
 const SAVE_RETRY_BASE_MS = 2_000;
 const SAVE_RETRY_MAX_MS = 16_000;
 const ROOM_IDLE_MS = 30_000;
@@ -138,6 +140,14 @@ interface ActiveClientSync {
   serverCorrections: Uint8Array[];
 }
 
+interface PreparedDirtyFile {
+  next: string;
+  previous: string;
+  previousLogical: string;
+  output: string;
+  size: number;
+}
+
 interface Room {
   projectId: string;
   doc: Y.Doc;
@@ -151,6 +161,8 @@ interface Room {
   pendingExternalDiskContent: Map<string, string>;
   /** Last observed Y.Text contents, used to turn a Yjs delta into text ranges. */
   observedContent: Map<string, string>;
+  /** SHA-256 hash matching observedContent, lazily populated on edit-history steps. */
+  observedHash: Map<string, string>;
   dirtyPaths: Set<string>;
   /** Author-isolated updates waiting for their corresponding source write. */
   pendingEditSegments: EditHistorySegmentInput[];
@@ -160,8 +172,10 @@ interface Room {
   pendingCommentSources: Map<string, string>;
   textObservers: Map<string, (event: Y.YTextEvent, transaction: Y.Transaction) => void>;
   saveTimer: NodeJS.Timeout | null;
+  saveMaxWaitTimer: NodeJS.Timeout | null;
   saveRetryCount: number;
   stateSaveTimer: NodeJS.Timeout | null;
+  stateSaveMaxWaitTimer: NodeJS.Timeout | null;
   stateSaveRetryCount: number;
   /** CRDT updates not yet saved to the recovery state file. */
   stateDirty: boolean;
@@ -738,6 +752,7 @@ export class CollaborationService {
           replaceText(this.trackedText(room, item.oldPath), "");
           room.allowedPaths.delete(item.oldPath);
           room.persistedContent.delete(item.oldPath);
+          room.observedHash.delete(item.oldPath);
           room.dirtyPaths.delete(item.oldPath);
           room.pendingExternalDiskContent.delete(item.oldPath);
           room.pendingCommentSources.delete(item.oldPath);
@@ -750,6 +765,7 @@ export class CollaborationService {
             }
             room.allowedPaths.delete(item.nextPath);
             room.persistedContent.delete(item.nextPath);
+            room.observedHash.delete(item.nextPath);
             room.dirtyPaths.delete(item.nextPath);
             room.pendingExternalDiskContent.delete(item.nextPath);
             room.pendingCommentSources.delete(item.nextPath);
@@ -759,6 +775,7 @@ export class CollaborationService {
           replaceText(this.trackedText(room, item.nextPath), item.content);
           room.allowedPaths.add(item.nextPath);
           room.persistedContent.set(item.nextPath, item.persisted ?? item.content);
+          room.observedHash.delete(item.nextPath);
           room.dirtyPaths.delete(item.nextPath);
           room.pendingExternalDiskContent.delete(item.nextPath);
           room.pendingCommentSources.delete(item.nextPath);
@@ -768,6 +785,7 @@ export class CollaborationService {
           replaceText(this.trackedText(room, destination), editorText(promotedRaw));
           room.allowedPaths.add(destination);
           room.persistedContent.set(destination, promotedRaw);
+          room.observedHash.delete(destination);
           room.dirtyPaths.delete(destination);
           room.pendingExternalDiskContent.delete(destination);
           room.pendingCommentSources.delete(destination);
@@ -776,6 +794,7 @@ export class CollaborationService {
           replaceText(this.trackedText(room, destination), "");
           room.allowedPaths.delete(destination);
           room.persistedContent.delete(destination);
+          room.observedHash.delete(destination);
           room.dirtyPaths.delete(destination);
           room.pendingExternalDiskContent.delete(destination);
           room.pendingCommentSources.delete(destination);
@@ -826,6 +845,7 @@ export class CollaborationService {
         replaceText(this.trackedText(room, candidate), "");
         room.allowedPaths.delete(candidate);
         room.persistedContent.delete(candidate);
+        room.observedHash.delete(candidate);
         room.pendingExternalDiskContent.delete(candidate);
         room.dirtyPaths.delete(candidate);
       }
@@ -1239,14 +1259,17 @@ export class CollaborationService {
       persistedContent: new Map(),
       pendingExternalDiskContent: new Map(),
       observedContent: new Map(),
+      observedHash: new Map(),
       dirtyPaths: new Set(),
       pendingEditSegments: [],
       pendingCommentEdits: new Map(),
       pendingCommentSources: new Map(),
       textObservers: new Map(),
       saveTimer: null,
+      saveMaxWaitTimer: null,
       saveRetryCount: 0,
       stateSaveTimer: null,
+      stateSaveMaxWaitTimer: null,
       stateSaveRetryCount: 0,
       stateDirty: true,
       cleanupTimer: null,
@@ -1358,15 +1381,18 @@ export class CollaborationService {
       // markers are ephemeral metadata. They are reconstructed from SQLite
       // and the source tree after a restart, so do not encode and synchronously
       // rewrite the complete Yjs document for every metadata-only event.
-      if (origin !== META_ORIGIN) this.scheduleStateSave(room);
-      if (origin !== DISK_ORIGIN && origin !== HTTP_ORIGIN && origin !== META_ORIGIN) {
-        if (activeSync && origin === activeSync.connection && !activeSync.nonMetaTouched) return;
+      // Schedule source flush before state-only persistence so equal-delay
+      // timers coalesce into one flushReleasedRoom() pass (while stateSaveTimer
+      // still runs independently behind a snapshot barrier).
+      if (origin !== DISK_ORIGIN && origin !== HTTP_ORIGIN && origin !== META_ORIGIN
+        && !(activeSync && origin === activeSync.connection && !activeSync.nonMetaTouched)) {
         if (origin && typeof origin === "object" && "user" in origin) {
           room.lastModifiedUserId = (origin as Connection).user.id;
         }
         if (isExternalOrigin(origin) && origin.externalUserId) room.lastModifiedUserId = origin.externalUserId;
         this.scheduleSave(room);
       }
+      if (origin !== META_ORIGIN) this.scheduleStateSave(room);
     });
     room.awareness.on("update", ({ added, updated, removed }: {
       added: number[]; updated: number[]; removed: number[];
@@ -1470,6 +1496,7 @@ export class CollaborationService {
     // mutation on a newly created or moved empty file sees its true pre-edit
     // baseline instead of post-mutation text.toString().
     room.observedContent.set(filePath, text.toString());
+    room.observedHash.delete(filePath);
     const observer = (event: Y.YTextEvent, transaction: Y.Transaction): void => {
       const before = room.observedContent.get(filePath) ?? "";
       const after = text.toString();
@@ -1479,6 +1506,7 @@ export class CollaborationService {
         // edit record; keeping this mirror current prevents later edits from
         // being mapped across such a replacement.
         room.observedContent.set(filePath, after);
+        if (before !== after) room.observedHash.delete(filePath);
         room.pendingCommentEdits.delete(filePath);
         if (transaction.origin === HTTP_ORIGIN) room.pendingCommentSources.delete(filePath);
         return;
@@ -1491,12 +1519,13 @@ export class CollaborationService {
         room.doc.transact(() => replaceText(text, ""), DISK_ORIGIN);
         return;
       }
+      let nextHash: string | undefined;
       if (isConnectionOrigin(transaction.origin) && before !== after) {
         const connection = transaction.origin;
-        this.recordEditStep(room, filePath, connection.user.id, event, before, after, this.activeFormatLease(room, filePath)?.connection === connection);
+        nextHash = this.recordEditStep(room, filePath, connection.user.id, event, before, after, this.activeFormatLease(room, filePath)?.connection === connection);
       }
       if (isExternalOrigin(transaction.origin) && transaction.origin.externalUserId && before !== after) {
-        this.recordEditStep(room, filePath, transaction.origin.externalUserId, event, before, after, false, transaction.origin.agent === true);
+        nextHash = this.recordEditStep(room, filePath, transaction.origin.externalUserId, event, before, after, false, transaction.origin.agent === true);
       }
       if (before !== after) {
         const edits: SourceCommentEdit[] = [];
@@ -1523,6 +1552,8 @@ export class CollaborationService {
         room.pendingCommentEdits.set(filePath, batches);
       }
       room.observedContent.set(filePath, after);
+      if (nextHash !== undefined) room.observedHash.set(filePath, nextHash);
+      else if (before !== after) room.observedHash.delete(filePath);
       room.dirtyPaths.add(filePath);
     };
     text.observe(observer);
@@ -1544,14 +1575,16 @@ export class CollaborationService {
     after: string,
     formatted = false,
     hasAgent = false
-  ): void {
+  ): string | undefined {
     const spans = editSpansFromYDelta(event.delta, before, after);
-    if (!spans.length) return;
+    if (!spans.length) return undefined;
     const createdAt = new Date().toISOString();
     const kind: EditHistorySegmentInput["kind"] = formatted ? "format" : "edit";
+    const beforeHash = room.observedHash.get(filePath) ?? hashText(before);
+    const afterHash = hashText(after);
     const step: EditHistoryStep = {
-      beforeHash: hashText(before),
-      afterHash: hashText(after),
+      beforeHash,
+      afterHash,
       createdAt,
       spans
     };
@@ -1569,7 +1602,7 @@ export class CollaborationService {
       previous.steps.push(step);
       previous.afterHash = step.afterHash;
       previous.updatedAt = createdAt;
-      return;
+      return afterHash;
     }
     room.pendingEditSegments.push({
       filePath,
@@ -1582,6 +1615,7 @@ export class CollaborationService {
       updatedAt: createdAt,
       steps: [step]
     });
+    return afterHash;
   }
 
   private handleMessage(room: Room, connection: Connection, bytes: Uint8Array): void {
@@ -2066,23 +2100,40 @@ export class CollaborationService {
     }
   }
 
+  private clearSaveTimers(room: Room): void {
+    if (room.saveTimer) clearTimeout(room.saveTimer);
+    if (room.saveMaxWaitTimer) clearTimeout(room.saveMaxWaitTimer);
+    room.saveTimer = null;
+    room.saveMaxWaitTimer = null;
+  }
+
+  private clearStateSaveTimers(room: Room): void {
+    if (room.stateSaveTimer) clearTimeout(room.stateSaveTimer);
+    if (room.stateSaveMaxWaitTimer) clearTimeout(room.stateSaveMaxWaitTimer);
+    room.stateSaveTimer = null;
+    room.stateSaveMaxWaitTimer = null;
+  }
+
   private scheduleSave(room: Room): void {
     if (this.closed) return;
     room.saveRetryCount = 0;
     if (room.saveTimer) clearTimeout(room.saveTimer);
     room.saveTimer = setTimeout(() => this.runScheduledSave(room), SAVE_DELAY_MS);
+    if (!room.saveMaxWaitTimer) {
+      room.saveMaxWaitTimer = setTimeout(() => this.runScheduledSave(room), SAVE_MAX_WAIT_MS);
+    }
   }
 
   private scheduleSaveRetry(room: Room): void {
     if (this.closed || this.hasSnapshotBarrier(room)) return;
-    if (room.saveTimer) clearTimeout(room.saveTimer);
+    this.clearSaveTimers(room);
     const delay = Math.min(SAVE_RETRY_MAX_MS, SAVE_RETRY_BASE_MS * (2 ** Math.min(room.saveRetryCount, 4)));
     room.saveRetryCount = Math.min(room.saveRetryCount + 1, 4);
     room.saveTimer = setTimeout(() => this.runScheduledSave(room), delay);
   }
 
   private runScheduledSave(room: Room): void {
-    room.saveTimer = null;
+    this.clearSaveTimers(room);
     if (this.closed || this.rooms.get(room.projectId) !== room) return;
     try {
       this.flushRoom(room);
@@ -2097,18 +2148,21 @@ export class CollaborationService {
     room.stateSaveRetryCount = 0;
     if (room.stateSaveTimer) clearTimeout(room.stateSaveTimer);
     room.stateSaveTimer = setTimeout(() => this.runScheduledStateSave(room), STATE_SAVE_DELAY_MS);
+    if (!room.stateSaveMaxWaitTimer) {
+      room.stateSaveMaxWaitTimer = setTimeout(() => this.runScheduledStateSave(room), STATE_SAVE_MAX_WAIT_MS);
+    }
   }
 
   private scheduleStateSaveRetry(room: Room): void {
     if (this.closed) return;
-    if (room.stateSaveTimer) clearTimeout(room.stateSaveTimer);
+    this.clearStateSaveTimers(room);
     const delay = Math.min(SAVE_RETRY_MAX_MS, SAVE_RETRY_BASE_MS * (2 ** Math.min(room.stateSaveRetryCount, 4)));
     room.stateSaveRetryCount = Math.min(room.stateSaveRetryCount + 1, 4);
     room.stateSaveTimer = setTimeout(() => this.runScheduledStateSave(room), delay);
   }
 
   private runScheduledStateSave(room: Room): void {
-    room.stateSaveTimer = null;
+    this.clearStateSaveTimers(room);
     if (this.closed || this.rooms.get(room.projectId) !== room) return;
     try {
       this.persistRoomState(room);
@@ -2118,10 +2172,9 @@ export class CollaborationService {
     }
   }
 
-  private persistRoomState(room: Room, overrides?: readonly DiskOverride[]): void {
-    this.rejectOversizedTexts(room);
-    if (room.stateSaveTimer) clearTimeout(room.stateSaveTimer);
-    room.stateSaveTimer = null;
+  private persistRoomState(room: Room, overrides?: readonly DiskOverride[], skipOversizeCheck = false): void {
+    if (!skipOversizeCheck) this.rejectOversizedTexts(room);
+    this.clearStateSaveTimers(room);
     if (room.discardedSuggestionPaths.size > 0) {
       // Roll back invalidated suggestion journals BEFORE overwriting
       // collaboration.bin so a later DB error cannot lose the discard state.
@@ -2385,8 +2438,7 @@ export class CollaborationService {
 
   private flushRoom(room: Room): CollaborationSaveReceipt {
     if (this.hasSnapshotBarrier(room)) {
-      if (room.saveTimer) clearTimeout(room.saveTimer);
-      room.saveTimer = null;
+      this.clearSaveTimers(room);
       if (this.roomNeedsFlush(room)) {
         room.snapshotFlushPending = true;
       }
@@ -2408,10 +2460,10 @@ export class CollaborationService {
   private flushReleasedRoom(room: Room): CollaborationSaveReceipt {
     this.externalSources.get(room.projectId)?.beforeFlush([...room.dirtyPaths]);
     const startedAt = performance.now();
-    const rejectedDuringFlush = this.rejectOversizedTexts(room);
-    this.persistRoomState(room);
-    if (room.saveTimer) clearTimeout(room.saveTimer);
-    room.saveTimer = null;
+    const prepared = new Map<string, PreparedDirtyFile>();
+    const rejectedDuringFlush = this.rejectOversizedTexts(room, prepared);
+    this.persistRoomState(room, undefined, true);
+    this.clearSaveTimers(room);
     let changed = false;
     const changedPaths: string[] = [];
     const sourceFileSizes: PersistedSourceSize[] = [];
@@ -2424,15 +2476,17 @@ export class CollaborationService {
         finalizedPaths.add(filePath);
         continue;
       }
-      const next = this.trackedText(room, filePath).toString();
-      const previous = room.persistedContent.get(filePath) ?? "";
-      if (next === editorText(previous)) {
+      const entry = prepared.get(filePath);
+      const next = entry ? entry.next : (room.observedContent.get(filePath) ?? this.trackedText(room, filePath).toString());
+      const previous = entry ? entry.previous : (room.persistedContent.get(filePath) ?? "");
+      const previousLogical = entry ? entry.previousLogical : editorText(previous);
+      if (next === previousLogical) {
         room.dirtyPaths.delete(filePath);
         finalizedPaths.add(filePath);
         continue;
       }
-      const output = this.renderRoomDiskText(room, filePath, next);
-      const size = Buffer.byteLength(output, "utf8");
+      const output = entry ? entry.output : this.renderRoomDiskText(room, filePath, next);
+      const size = entry ? entry.size : Buffer.byteLength(output, "utf8");
       if (size > maxCollaborativeFileBytes(this.config)) {
         failedPaths.push(filePath);
         continue;
@@ -2640,8 +2694,8 @@ export class CollaborationService {
 
   private disposeRoom(room: Room): void {
     if (room.cleanupTimer) clearTimeout(room.cleanupTimer);
-    if (room.saveTimer) clearTimeout(room.saveTimer);
-    if (room.stateSaveTimer) clearTimeout(room.stateSaveTimer);
+    this.clearSaveTimers(room);
+    this.clearStateSaveTimers(room);
     for (const connection of room.connections) {
       if (connection.protocolTimer) clearTimeout(connection.protocolTimer);
       if (connection.sessionTimer) clearTimeout(connection.sessionTimer);
@@ -2655,6 +2709,7 @@ export class CollaborationService {
     room.pendingProjectMetadata = null;
     room.pendingPersistEvents.splice(0);
     room.pendingExternalDiskContent.clear();
+    room.observedHash.clear();
     room.rejectedPaths.clear();
     room.discardedSuggestionPaths.clear();
     room.awarenessOwners.clear();
@@ -2665,14 +2720,26 @@ export class CollaborationService {
     room.doc.destroy();
   }
 
-  private rejectOversizedTexts(room: Room): string[] {
+  private rejectOversizedTexts(room: Room, prepared?: Map<string, PreparedDirtyFile>): string[] {
     const rejected: string[] = [];
     const limit = maxCollaborativeFileBytes(this.config);
     for (const filePath of [...room.dirtyPaths]) {
+      if (!room.allowedPaths.has(filePath)) continue;
       const text = this.trackedText(room, filePath);
+      const next = room.observedContent.get(filePath) ?? text.toString();
       const previous = room.persistedContent.get(filePath) ?? "";
-      if (Buffer.byteLength(this.renderRoomDiskText(room, filePath, text.toString()), "utf8") <= limit) continue;
-      room.doc.transact(() => replaceText(text, editorText(previous)), DISK_ORIGIN);
+      const previousLogical = editorText(previous);
+      if (next === previousLogical) {
+        prepared?.set(filePath, { next, previous, previousLogical, output: previous, size: 0 });
+        continue;
+      }
+      const output = this.renderRoomDiskText(room, filePath, next);
+      const size = Buffer.byteLength(output, "utf8");
+      if (size <= limit) {
+        prepared?.set(filePath, { next, previous, previousLogical, output, size });
+        continue;
+      }
+      room.doc.transact(() => replaceText(text, previousLogical), DISK_ORIGIN);
       room.dirtyPaths.delete(filePath);
       room.pendingExternalDiskContent.delete(filePath);
       if (!room.pendingCommentSources.has(filePath)) room.pendingCommentEdits.delete(filePath);

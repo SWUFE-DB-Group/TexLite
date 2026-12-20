@@ -2,9 +2,16 @@ import { makeDiff } from "@sanity/diff-match-patch";
 import { editorText } from "./sourceLines.js";
 import type { DatabaseConnection } from "./db.js";
 import { cleanupTextDiff } from "../shared/textDiff.js";
-import { anchorSource, mapSourceAnchor, sourceAnchorAt, type AnchorChange } from "../shared/sourceCommentAnchors.js";
+import {
+  ANCHOR_CONTEXT_SIZE,
+  anchorSource,
+  mapSourceAnchor,
+  sourceAnchorAt,
+  type AnchorChange,
+  type SourceAnchor
+} from "../shared/sourceCommentAnchors.js";
+import { SourceRope } from "./sourceRope.js";
 export type { SourceAnchor } from "../shared/sourceCommentAnchors.js";
-import type { SourceAnchor } from "../shared/sourceCommentAnchors.js";
 
 export interface AnchorRow {
   anchor_normalized: number;
@@ -93,19 +100,66 @@ export function reanchorFileComments(
     contextAfter: comment.context_after, orphaned: Boolean(comment.orphaned)
   }));
   let anchors = originalAnchors;
-  let replayed = oldSource;
-  for (const batch of editBatches ?? []) {
-    let after = "";
-    let cursor = 0;
-    for (const edit of batch) {
-      after += replayed.slice(cursor, edit.from) + edit.insert;
-      cursor = edit.to;
+  let chainMatched = false;
+  if (editBatches?.length) {
+    let replayed = SourceRope.from(oldSource);
+    const currentAnchors = originalAnchors.slice();
+    // An attached anchor whose selection and +/-48 context already match the
+    // current rope shifts in O(1) when a batch makes no edits inside its window.
+    const contextVerified = new Uint8Array(currentAnchors.length);
+    let validChain = true;
+    for (const batch of editBatches) {
+      const nextRope = replayed.applyEdits(batch);
+      if (!nextRope) {
+        validChain = false;
+        break;
+      }
+      const batchLen = batch.length;
+      const batchMinFrom = batchLen ? batch[0].from : 0;
+      const batchMaxTo = batchLen ? batch[batchLen - 1].to : -1;
+      const batchTotalDelta = nextRope.length - replayed.length;
+      for (let i = 0; i < currentAnchors.length; i += 1) {
+        const anchor = currentAnchors[i];
+        if (!anchor.orphaned && contextVerified[i] === 1) {
+          const leftBound = anchor.startOffset - ANCHOR_CONTEXT_SIZE;
+          const rightBound = anchor.endOffset + ANCHOR_CONTEXT_SIZE;
+          if (!batchLen || batchMinFrom >= rightBound) continue;
+          if (batchMaxTo <= leftBound) {
+            if (batchTotalDelta !== 0) {
+              currentAnchors[i] = {
+                ...anchor,
+                startOffset: anchor.startOffset + batchTotalDelta,
+                endOffset: anchor.endOffset + batchTotalDelta
+              };
+            }
+            continue;
+          }
+          if (batchLen > 1) {
+            const shiftBefore = untouchedShiftBefore(batch, leftBound, rightBound);
+            if (shiftBefore !== null) {
+              if (shiftBefore !== 0) {
+                currentAnchors[i] = {
+                  ...anchor,
+                  startOffset: anchor.startOffset + shiftBefore,
+                  endOffset: anchor.endOffset + shiftBefore
+                };
+              }
+              continue;
+            }
+          }
+        }
+        const mapped = mapSourceAnchor(anchor, replayed, nextRope, batch);
+        currentAnchors[i] = mapped;
+        contextVerified[i] = mapped.orphaned ? 0 : 1;
+      }
+      replayed = nextRope;
     }
-    after += replayed.slice(cursor);
-    anchors = anchors.map((anchor) => mapSourceAnchor(anchor, anchorSource(replayed), anchorSource(after), batch));
-    replayed = after;
+    if (validChain && replayed.equals(newSource)) {
+      anchors = currentAnchors;
+      chainMatched = true;
+    }
   }
-  if (!editBatches?.length || replayed !== newSource) {
+  if (!chainMatched) {
     const diffs = cleanupTextDiff(makeDiff(oldSource, newSource, { checkLines: true, timeout: 1 }), "semantic");
     const changes: AnchorChange[] = [];
     let offset = 0;
@@ -122,20 +176,40 @@ export function reanchorFileComments(
       }
     }
     if (pending) changes.push(pending);
-    anchors = originalAnchors.map((anchor) => mapSourceAnchor(anchor, anchorSource(oldSource), anchorSource(newSource), changes));
+    const oldView = anchorSource(oldSource);
+    const newView = anchorSource(newSource);
+    anchors = originalAnchors.map((anchor) => mapSourceAnchor(anchor, oldView, newView, changes));
   }
   const update = db.prepare(`UPDATE comments SET selected_text = ?, start_offset = ?, end_offset = ?,
     context_before = ?, context_after = ?, orphaned = ?, updated_at = ? WHERE id = ?`);
+  const updatedAt = new Date().toISOString();
 
   db.transaction(() => {
     for (const [index, comment] of comments.entries()) {
       const anchor = anchors[index]!;
       update.run(
         anchor.selectedText, anchor.startOffset, anchor.endOffset,
-        anchor.contextBefore, anchor.contextAfter, Number(anchor.orphaned), new Date().toISOString(), comment.id
+        anchor.contextBefore, anchor.contextAfter, Number(anchor.orphaned), updatedAt, comment.id
       );
     }
   })();
+}
+
+function untouchedShiftBefore(
+  batch: readonly AnchorChange[],
+  leftBound: number,
+  rightBound: number
+): number | null {
+  let delta = 0;
+  for (const change of batch) {
+    if (change.to <= leftBound) {
+      delta += change.insertLength - (change.to - change.from);
+      continue;
+    }
+    if (change.from >= rightBound) break;
+    return null;
+  }
+  return delta;
 }
 
 export function offsetToLine(source: string, offsetInput: number): number {
