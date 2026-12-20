@@ -85,7 +85,15 @@ const MAX_EDIT_SPANS_PER_STEP = 96;
 // present when the operation finished. The database and retained manifests
 // are the authority for a later workspace open.
 const COMPLETED_COMPILE_STATE_TTL_MS = 60_000;
-const EPHEMERAL_META_KEYS = ["compileStates", "filesEvent", "sourceFileSizes", "commentsRevision", "dictionaryRevision", "historyWarning"] as const;
+const EPHEMERAL_META_KEYS = [
+  "compileStates",
+  "filesEvent",
+  "sourceFileSizes",
+  "commentsRevision",
+  "dictionaryRevision",
+  "chktexSettingsRevision",
+  "historyWarning"
+] as const;
 const COLORS = [
   ["#1677c8", "#1677c833"], ["#d65745", "#d6574533"], ["#16866a", "#16866a33"],
   ["#9a58b5", "#9a58b533"], ["#d27b18", "#d27b1833"], ["#3f7d20", "#3f7d2033"],
@@ -101,6 +109,7 @@ interface Connection {
   awarenessClientId: number | null;
   protocolVerified: boolean;
   wantsAgentReview: boolean;
+  wantsMetadata: boolean;
   protocolTimer: NodeJS.Timeout | null;
 }
 
@@ -117,6 +126,14 @@ interface FormatLeaseWaiter {
   path: string;
   requestId: string;
   connection: Connection;
+}
+
+interface ActiveClientSync {
+  connection: Connection;
+  metaTouched: boolean;
+  nonMetaTouched: boolean;
+  allUpdates: Uint8Array[];
+  serverCorrections: Uint8Array[];
 }
 
 interface Room {
@@ -161,7 +178,7 @@ interface Room {
   pendingFlushes: Array<{ connection: Connection; requestId: string }>;
   rejectedPaths: Set<string>;
   discardedSuggestionPaths: Set<string>;
-  compileMetaValidationPending: boolean;
+  activeClientSync: ActiveClientSync | null;
   formatLeases: Map<string, FormatLease>;
   formatLeaseWaiters: Map<string, FormatLeaseWaiter[]>;
 }
@@ -1015,7 +1032,7 @@ export class CollaborationService {
   private clearRecoveredMetadata(room: Room): boolean {
     let changed = false;
     room.doc.transact(() => {
-      for (const key of EPHEMERAL_META_KEYS) {
+      for (const key of new Set<string>([...EPHEMERAL_META_KEYS, ...room.meta.keys()])) {
         if (!room.meta.has(key)) continue;
         room.meta.delete(key);
         changed = true;
@@ -1236,7 +1253,7 @@ export class CollaborationService {
       pendingFlushes: [],
       rejectedPaths: new Set(),
       discardedSuggestionPaths: new Set(),
-      compileMetaValidationPending: false,
+      activeClientSync: null,
       formatLeases: new Map(),
       formatLeaseWaiters: new Map()
     };
@@ -1297,21 +1314,44 @@ export class CollaborationService {
     }, DISK_ORIGIN);
     const rejectedRecoveredPaths = this.rejectOversizedTexts(room);
     recoveredDirty = room.dirtyPaths.size > 0;
-    room.meta.observe((_event, transaction) => {
-      if (isConnectionOrigin(transaction.origin)) room.compileMetaValidationPending = true;
+    room.meta.observe((event, transaction) => {
+      // Only publish actual server events, never the repair of a replayed update.
+      if (transaction.origin !== META_ORIGIN || room.activeClientSync) return;
+      const packet = metadataMessage(room, event.changes.keys.keys());
+      const now = Date.now();
+      for (const peer of room.connections) {
+        if (peer.wantsMetadata && peer.session.expiresAt > now) send(peer.socket, packet);
+      }
+    });
+    const metaType = room.meta as unknown as Y.AbstractType<Y.YEvent<any>>;
+    room.doc.on("afterTransaction", (transaction) => {
+      const activeSync = room.activeClientSync;
+      if (!activeSync || transaction.origin !== activeSync.connection) return;
+      if (transaction.changed.has(metaType) || transaction.changedParentTypes.has(metaType)) {
+        activeSync.metaTouched = true;
+      }
+      for (const type of transaction.changed.keys()) {
+        if (!isWithinMeta(type, metaType)) {
+          activeSync.nonMetaTouched = true;
+          break;
+        }
+      }
     });
     room.doc.on("update", (update, origin) => {
-      this.broadcast(room, syncUpdateMessage(update), origin instanceof Object && "socket" in origin ? origin as Connection : null);
+      const activeSync = room.activeClientSync;
+      if (activeSync?.metaTouched) {
+        activeSync.allUpdates.push(update);
+        if (origin !== activeSync.connection) activeSync.serverCorrections.push(update);
+      } else {
+        this.broadcast(room, syncUpdateMessage(update), isConnectionOrigin(origin) ? origin : null);
+      }
       // Compile state, file-list revisions, and comment/dictionary revision
       // markers are ephemeral metadata. They are reconstructed from SQLite
       // and the source tree after a restart, so do not encode and synchronously
       // rewrite the complete Yjs document for every metadata-only event.
       if (origin !== META_ORIGIN) this.scheduleStateSave(room);
-      if (room.compileMetaValidationPending) {
-        room.compileMetaValidationPending = false;
-        this.sanitizeCompileStates(room);
-      }
       if (origin !== DISK_ORIGIN && origin !== HTTP_ORIGIN && origin !== META_ORIGIN) {
+        if (activeSync && origin === activeSync.connection && !activeSync.nonMetaTouched) return;
         if (origin && typeof origin === "object" && "user" in origin) {
           room.lastModifiedUserId = (origin as Connection).user.id;
         }
@@ -1383,7 +1423,7 @@ export class CollaborationService {
     const session = { id: sessionId, expiresAt: Date.parse(active.expires_at) };
     const connection: Connection = {
       socket, user: account, session, sessionTimer: null, awarenessClientId: null, protocolVerified: false,
-      wantsAgentReview: false, protocolTimer: null
+      wantsAgentReview: false, wantsMetadata: false, protocolTimer: null
     };
     room.connections.add(connection);
     socket.binaryType = "arraybuffer";
@@ -1580,6 +1620,11 @@ export class CollaborationService {
         if (connection.protocolTimer) clearTimeout(connection.protocolTimer);
         connection.protocolTimer = null;
         this.sanitizeCompileStates(room);
+        connection.wantsMetadata = decoding.hasContent(decoder) && decoding.readVarUint(decoder) === 1;
+        if (connection.wantsMetadata) {
+          // Compile states follow separately with database-only runs included.
+          send(connection.socket, metadataMessage(room, EPHEMERAL_META_KEYS.filter((key) => key !== "compileStates")));
+        }
         this.sendSyncStep1(room, connection.socket);
         this.sendCompileStates(room, connection.socket);
         this.sendAwareness(room, connection.socket);
@@ -1598,11 +1643,18 @@ export class CollaborationService {
         // Read-only browsers may still carry a stale IndexedDB document. Do
         // not apply their source updates, but always send the authoritative
         // ephemeral compile state back to them.
-        if (canEdit(current)) syncProtocol.readSyncStep2(decoder, room.doc, connection);
+        if (canEdit(current)) {
+          this.applyClientSyncUpdate(room, connection, () => syncProtocol.readSyncStep2(decoder, room.doc, connection));
+        }
+        if (!connection.wantsMetadata && this.historyWarnings.has(room.projectId)) {
+          room.doc.transact(() => room.meta.set("historyWarning", true), META_ORIGIN);
+        }
         this.sanitizeCompileStates(room);
         this.sendCompileStates(room, connection.socket);
       } else if (canEdit(current)) {
-        if (syncType === syncProtocol.messageYjsUpdate) syncProtocol.readUpdate(decoder, room.doc, connection);
+        if (syncType === syncProtocol.messageYjsUpdate) {
+          this.applyClientSyncUpdate(room, connection, () => syncProtocol.readUpdate(decoder, room.doc, connection));
+        }
       }
       if (encoding.length(encoder) > 1) send(connection.socket, encoding.toUint8Array(encoder));
       return;
@@ -1660,6 +1712,59 @@ export class CollaborationService {
       }
     });
     applyAwarenessUpdate(room.awareness, sanitized, connection);
+  }
+
+  /**
+   * Apply a client Yjs sync/update packet while keeping `texlite:meta` strictly
+   * server-authored. A reconnecting browser with an older IndexedDB cache can
+   * replay obsolete `filesEvent`, `historyWarning`, compile states, or revision
+   * markers after a cold room restart; restore the authoritative map before any
+   * peer sees the update and send the corrective update back to the sender.
+   */
+  private applyClientSyncUpdate(room: Room, connection: Connection, apply: () => void): void {
+    const authoritativeMeta = room.meta.size > 0 ? new Map<string, unknown>(room.meta.entries()) : null;
+    const activeSync: ActiveClientSync = {
+      connection,
+      metaTouched: false,
+      nonMetaTouched: false,
+      allUpdates: [],
+      serverCorrections: []
+    };
+    room.activeClientSync = activeSync;
+    let applied = false;
+    try {
+      apply();
+      applied = true;
+    } finally {
+      if (activeSync.metaTouched) {
+        room.doc.transact(() => {
+          for (const key of [...room.meta.keys()]) {
+            if (!authoritativeMeta?.has(key)) room.meta.delete(key);
+          }
+          if (authoritativeMeta) {
+            for (const [key, value] of authoritativeMeta) {
+              if (!room.meta.has(key) || room.meta.get(key) !== value) {
+                room.meta.set(key, value);
+              }
+            }
+          }
+        }, META_ORIGIN);
+      }
+      room.activeClientSync = null;
+    }
+    if (!applied || !activeSync.metaTouched) return;
+    if (activeSync.serverCorrections.length > 0) {
+      const correction = activeSync.serverCorrections.length === 1
+        ? activeSync.serverCorrections[0]
+        : Y.mergeUpdates(activeSync.serverCorrections);
+      send(connection.socket, syncUpdateMessage(correction));
+    }
+    if (room.connections.size > 1 && activeSync.allUpdates.length > 0) {
+      const broadcastUpdate = activeSync.allUpdates.length === 1
+        ? activeSync.allUpdates[0]
+        : Y.mergeUpdates(activeSync.allUpdates);
+      this.broadcast(room, syncUpdateMessage(broadcastUpdate), connection);
+    }
   }
 
   private disconnect(room: Room, connection: Connection): void {
@@ -2787,6 +2892,24 @@ function protocolMessage(epoch: string): Uint8Array {
 
 function isConnectionOrigin(origin: unknown): origin is Connection {
   return Boolean(origin && typeof origin === "object" && "socket" in origin);
+}
+
+function metadataMessage(room: Room, keys: Iterable<string>): Uint8Array {
+  const encoder = encoding.createEncoder();
+  encoding.writeVarUint(encoder, CollaborationMessageType.Metadata);
+  encoding.writeVarString(encoder, JSON.stringify(Object.fromEntries(
+    Array.from(keys, (key) => [key, room.meta.get(key) ?? null])
+  )));
+  return encoding.toUint8Array(encoder);
+}
+
+function isWithinMeta(type: Y.AbstractType<Y.YEvent<any>>, meta: Y.AbstractType<Y.YEvent<any>>): boolean {
+  let current: Y.AbstractType<Y.YEvent<any>> | null = type;
+  while (current) {
+    if (current === meta) return true;
+    current = current.parent;
+  }
+  return false;
 }
 
 function isExternalOrigin(origin: unknown): origin is { externalUserId: string | null; exact?: boolean; agent?: boolean } {

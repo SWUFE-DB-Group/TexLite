@@ -825,13 +825,20 @@ describe("project collaboration", () => {
     const projectId = created.json().project.id as string;
     const staleRunId = randomUUID();
     const persisted = new Y.Doc();
-    persisted.getMap("texlite:meta").set("compileStates", {
+    const persistedMeta = persisted.getMap("texlite:meta");
+    persistedMeta.set("compileStates", {
       "main.tex": {
         mainFile: "main.tex", runId: staleRunId, status: "running",
         requestedBy: { id: adminId, username: "admin", name: "Administrator" },
         updatedAt: new Date().toISOString()
       }
     });
+    persistedMeta.set("chktexSettingsRevision", "stale-chktex-revision");
+    persistedMeta.set("filesEvent", { kind: "delete", path: "sec1.tex", revision: "stale-file-event" });
+    persistedMeta.set("commentsRevision", "stale-comments");
+    persistedMeta.set("dictionaryRevision", "stale-dictionary");
+    persistedMeta.set("historyWarning", true);
+    persistedMeta.set("sourceFileSizes", [{ path: "main.tex", size: 1, mtimeMs: 1 }]);
     const statePath = collaborationStatePath(config, projectId);
     fs.mkdirSync(path.dirname(statePath), { recursive: true });
     fs.writeFileSync(statePath, Y.encodeStateAsUpdate(persisted));
@@ -843,17 +850,118 @@ describe("project collaboration", () => {
       await waitFor(() => peer.authoritativeCompileStates !== null);
       expect(peer.authoritativeCompileStates).toEqual({});
       await waitFor(() => {
-        const state = peer.doc.getMap("texlite:meta").get("compileStates");
-        return state === undefined;
+        const meta = peer.doc.getMap("texlite:meta");
+        return meta.size === 0;
       });
       await waitFor(() => {
         const repaired = new Y.Doc();
         try {
           Y.applyUpdate(repaired, collaborationStateUpdate(fs.readFileSync(statePath)));
-          return repaired.getMap("texlite:meta").get("compileStates") === undefined;
+          return repaired.getMap("texlite:meta").size === 0;
         } finally { repaired.destroy(); }
       });
     } finally { peer.destroy(); }
+  });
+
+  it("quarantines stale texlite:meta replayed via SyncStep2 after a cold restart without dropping source edits", async () => {
+    const created = await app.inject({
+      method: "POST", url: "/api/projects", headers: { cookie: adminCookie }, payload: { name: "Stale meta replay" }
+    });
+    const projectId = created.json().project.id as string;
+    const identity = { id: adminId, username: "admin", name: "Administrator" };
+    const createdFile = await app.inject({
+      method: "POST", url: `/api/projects/${projectId}/file`, headers: { cookie: adminCookie },
+      payload: { path: "sec1.tex", content: "Recreated section.\n" }
+    });
+    expect(createdFile.statusCode).toBe(201);
+
+    const livePeer = await TestPeer.connect(app, projectId, adminCookie, identity);
+    const liveObservedChanges: Array<{ keys: string[]; meta: Record<string, unknown> }> = [];
+    livePeer.doc.getMap("texlite:meta").observe((event) => {
+      if (event.changes.keys.size === 0) return;
+      liveObservedChanges.push({
+        keys: [...event.changes.keys.keys()],
+        meta: livePeer.doc.getMap("texlite:meta").toJSON()
+      });
+    });
+
+    // Simulate a stale IndexedDB cache from an older server session where
+    // sec1.tex had been deleted before a cold room restart, alongside a real
+    // offline text edit that must still merge cleanly.
+    const staleCache = new Y.Doc();
+    staleCache.clientID = 0xffff_fffe;
+    const staleMeta = staleCache.getMap("texlite:meta");
+    staleMeta.set("filesEvent", { kind: "delete", path: "sec1.tex", revision: "stale-delete-rev" });
+    staleMeta.set("historyWarning", true);
+    staleMeta.set("commentsRevision", "stale-comments-rev");
+    staleMeta.set("dictionaryRevision", "stale-dictionary-rev");
+    staleMeta.set("chktexSettingsRevision", "stale-chktex-rev");
+    staleMeta.set("sourceFileSizes", [{ path: "sec1.tex", size: 999, mtimeMs: 1 }]);
+    staleCache.getText("source:sec1.tex").insert(0, "% offline edit\n");
+    const staleBytes = Y.encodeStateAsUpdate(staleCache);
+    staleCache.destroy();
+
+    const reconnectingPeer = await TestPeer.connect(app, projectId, adminCookie, identity, (doc) => {
+      Y.applyUpdate(doc, staleBytes, REMOTE_ORIGIN);
+    });
+    try {
+      await waitFor(() => livePeer.doc.getText("source:sec1.tex").toString().includes("% offline edit\n"));
+      await waitFor(() => reconnectingPeer.doc.getMap("texlite:meta").size === 0);
+      expect(livePeer.doc.getMap("texlite:meta").toJSON()).toEqual({});
+      expect(liveObservedChanges).toEqual([]);
+    } finally {
+      reconnectingPeer.destroy();
+      livePeer.destroy();
+    }
+  });
+
+  it("keeps live server texlite:meta when a reconnecting peer replays a higher-clientID stale entry", async () => {
+    const created = await app.inject({
+      method: "POST", url: "/api/projects", headers: { cookie: adminCookie }, payload: { name: "Higher clientID stale meta" }
+    });
+    const projectId = created.json().project.id as string;
+    const identity = { id: adminId, username: "admin", name: "Administrator" };
+
+    const livePeer = await TestPeer.connect(app, projectId, adminCookie, identity);
+    try {
+      const createdFile = await app.inject({
+        method: "POST", url: `/api/projects/${projectId}/file`, headers: { cookie: adminCookie },
+        payload: { path: "sec1.tex", content: "Live section.\n" }
+      });
+      expect(createdFile.statusCode).toBe(201);
+      await waitFor(() => (livePeer.doc.getMap("texlite:meta").get("filesEvent") as { path?: string } | undefined)?.path === "sec1.tex");
+      const liveEvent = livePeer.doc.getMap("texlite:meta").get("filesEvent") as { kind: string; path: string; revision: string };
+      expect(liveEvent.kind).toBe("update");
+
+      const seenRevisions: string[] = [];
+      livePeer.doc.getMap("texlite:meta").observe((event) => {
+        if (!event.changes.keys.has("filesEvent")) return;
+        const next = livePeer.doc.getMap("texlite:meta").get("filesEvent") as { revision?: string } | undefined;
+        if (next?.revision) seenRevisions.push(next.revision);
+      });
+
+      const staleCache = new Y.Doc();
+      staleCache.clientID = 0xffff_fffe;
+      staleCache.getMap("texlite:meta").set("filesEvent", { kind: "delete", path: "sec1.tex", revision: "stale-higher-id" });
+      const staleBytes = Y.encodeStateAsUpdate(staleCache);
+      staleCache.destroy();
+
+      const reconnectingPeer = await TestPeer.connect(app, projectId, adminCookie, identity, (doc) => {
+        Y.applyUpdate(doc, staleBytes, REMOTE_ORIGIN);
+      });
+      try {
+        await waitFor(() => {
+          const event = reconnectingPeer.doc.getMap("texlite:meta").get("filesEvent") as { revision?: string } | undefined;
+          return event?.revision === liveEvent.revision;
+        });
+        expect(livePeer.doc.getMap("texlite:meta").get("filesEvent")).toEqual(liveEvent);
+        expect(seenRevisions).not.toContain("stale-higher-id");
+      } finally {
+        reconnectingPeer.destroy();
+      }
+    } finally {
+      livePeer.destroy();
+    }
   });
 
   it("removes a replayed completed compile state when it is no longer the latest run", async () => {
@@ -1137,6 +1245,105 @@ describe("project collaboration", () => {
       service.setHistoryWarning(projectId, false);
       expect(recreated.meta.get("historyWarning")).toBe(false);
     } finally {
+      service.destroy();
+    }
+  });
+
+  it("sends metadata snapshots and updates directly to readers without accepting cached source edits", async () => {
+    const created = await app.inject({
+      method: "POST", url: "/api/projects", headers: { cookie: adminCookie }, payload: { name: "Read-only metadata" }
+    });
+    const projectId = created.json().project.id as string;
+    const reader = await createUser(app, adminCookie, "metadata-reader", "Metadata reader");
+    const cookie = await login(app, "metadata-reader", "reader-password");
+    expect((await app.inject({
+      method: "PUT", url: `/api/projects/${projectId}/members/${reader.id}`,
+      headers: { cookie: adminCookie }, payload: { permission: "read" }
+    })).statusCode).toBe(200);
+    const service = new CollaborationService(config, db);
+    const metadata: Record<string, unknown> = {};
+    const peer = createFakeSocketPeer(metadata);
+    const writer = createFakeSocketPeer();
+    const cached = new Y.Doc();
+    try {
+      cached.clientID = 0xffff_fffe;
+      cached.getMap("texlite:meta").set("commentsRevision", "stale");
+      cached.getText("source:main.tex").insert(0, "reader-only edit");
+      Y.applyUpdate(peer.doc, Y.encodeStateAsUpdate(cached), REMOTE_ORIGIN);
+      const user = (id: string) => db.prepare("SELECT * FROM users WHERE id = ?").get(id) as UserRow;
+      await service.connect(writer.socket, projectId, user(adminId), sessionId(adminCookie));
+      service.signalComments(projectId);
+      service.setHistoryWarning(projectId, true);
+      await service.connect(peer.socket, projectId, user(reader.id), sessionId(cookie));
+      const initial = metadata.commentsRevision;
+      expect(initial).toEqual(expect.any(String));
+      expect(initial).not.toBe("stale");
+      expect(metadata.historyWarning).toBe(true);
+      service.signalComments(projectId);
+      service.setHistoryWarning(projectId, false);
+      service.signalCompilerSettings(projectId);
+      expect(metadata.commentsRevision).not.toBe(initial);
+      expect(metadata.historyWarning).toBe(false);
+      expect(metadata.chktexSettingsRevision).toEqual(expect.any(String));
+      expect(writer.doc.getText("source:main.tex").toString()).not.toContain("reader-only edit");
+    } finally {
+      peer.close(); writer.close(); service.destroy();
+      peer.doc.destroy(); writer.doc.destroy(); cached.destroy();
+    }
+  });
+
+  it("re-asserts an active history warning on reconnect and skips source saves on meta-only replays", async () => {
+    const created = await app.inject({
+      method: "POST", url: "/api/projects", headers: { cookie: adminCookie }, payload: { name: "History warning reconnect" }
+    });
+    const projectId = created.json().project.id as string;
+    const adminUser = db.prepare("SELECT * FROM users WHERE id = ?").get(adminId) as UserRow;
+    const service = new CollaborationService(config, db);
+    const internals = service as unknown as {
+      rooms: Map<string, { lastModifiedUserId: string | null; saveTimer: NodeJS.Timeout | null }>;
+    };
+    const first = createFakeSocketPeer();
+    const reloaded = createFakeSocketPeer();
+    const staleMetaOnly = createFakeSocketPeer();
+    try {
+      await service.connect(first.socket, projectId, adminUser, sessionId(adminCookie));
+      service.setHistoryWarning(projectId, true);
+      expect(first.doc.getMap("texlite:meta").get("historyWarning")).toBe(true);
+
+      // Simulate a reloaded tab whose IndexedDB already contains the room's
+      // earlier historyWarning item (so SyncStep2 alone would be empty).
+      Y.applyUpdate(reloaded.doc, Y.encodeStateAsUpdate(first.doc), REMOTE_ORIGIN);
+      const observedWarnings: boolean[] = [];
+      reloaded.doc.getMap("texlite:meta").observe((event, transaction) => {
+        if (transaction.origin !== REMOTE_ORIGIN || !event.changes.keys.has("historyWarning")) return;
+        observedWarnings.push(reloaded.doc.getMap("texlite:meta").get("historyWarning") === true);
+      });
+      await service.connect(reloaded.socket, projectId, adminUser, sessionId(adminCookie));
+      expect(observedWarnings).toEqual([true]);
+
+      // A reconnecting peer with ONLY stale texlite:meta (no source changes)
+      // must be quarantined without arming a disk save or changing author metadata.
+      const room = internals.rooms.get(projectId)!;
+      room.lastModifiedUserId = null;
+      if (room.saveTimer) clearTimeout(room.saveTimer);
+      room.saveTimer = null;
+      const stale = new Y.Doc();
+      stale.clientID = 0xffff_fffd;
+      stale.getMap("texlite:meta").set("filesEvent", { kind: "delete", path: "main.tex", revision: "stale-only" });
+      Y.applyUpdate(staleMetaOnly.doc, Y.encodeStateAsUpdate(stale), REMOTE_ORIGIN);
+      stale.destroy();
+
+      await service.connect(staleMetaOnly.socket, projectId, adminUser, sessionId(adminCookie));
+      expect(staleMetaOnly.doc.getMap("texlite:meta").get("filesEvent")).toBeUndefined();
+      expect(room.lastModifiedUserId).toBeNull();
+      expect(room.saveTimer).toBeNull();
+    } finally {
+      first.close();
+      reloaded.close();
+      staleMetaOnly.close();
+      first.doc.destroy();
+      reloaded.doc.destroy();
+      staleMetaOnly.doc.destroy();
       service.destroy();
     }
   });
@@ -2501,7 +2708,7 @@ describe("project collaboration", () => {
   });
 });
 
-function createFakeSocketPeer(): {
+function createFakeSocketPeer(metadata?: Record<string, unknown>): {
   socket: WebSocket;
   doc: Y.Doc;
   close: () => void;
@@ -2524,11 +2731,17 @@ function createFakeSocketPeer(): {
         encoding.writeVarUint(ack, MESSAGE_PROTOCOL);
         encoding.writeVarString(ack, epoch);
         encoding.writeVarUint(ack, COLLABORATION_PROTOCOL_VERSION);
+        if (metadata) {
+          encoding.writeVarUint(ack, 0);
+          encoding.writeVarUint(ack, 1);
+        }
         emitter.emit("message", encoding.toUint8Array(ack));
         const sync = encoding.createEncoder();
         encoding.writeVarUint(sync, MESSAGE_SYNC);
         syncProtocol.writeSyncStep1(sync, doc);
         emitter.emit("message", encoding.toUint8Array(sync));
+      } else if (messageType === CollaborationMessageType.Metadata && metadata) {
+        Object.assign(metadata, JSON.parse(decoding.readVarString(decoder)));
       } else if (messageType === MESSAGE_SYNC) {
         const reply = encoding.createEncoder();
         encoding.writeVarUint(reply, MESSAGE_SYNC);
@@ -2607,8 +2820,15 @@ class TestPeer {
     });
   }
 
-  static async connect(app: FastifyInstance, projectId: string, cookie: string, user: PeerUser): Promise<TestPeer> {
+  static async connect(
+    app: FastifyInstance,
+    projectId: string,
+    cookie: string,
+    user: PeerUser,
+    seed?: (doc: Y.Doc) => void
+  ): Promise<TestPeer> {
     const peer = new TestPeer(user);
+    seed?.(peer.doc);
     const socket = await app.injectWS(
       `/api/collaboration/${projectId}`,
       { headers: { cookie } },

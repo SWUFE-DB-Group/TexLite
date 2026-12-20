@@ -160,6 +160,9 @@ export class ProjectCollaboration {
     previous: Project["permission"]
   ) => void>();
   private readonly protocolUpgradeListeners = new Set<() => void>();
+  private readonly metadataListeners = new Set<(patch: ReadonlyMap<string, unknown>) => void>();
+  private directMetadata = false;
+  private providerCompileValue: unknown;
   private readonly compileStateListeners = new Set<() => void>();
   private readonly agentReviewListeners = new Set<() => void>();
   private readonly flushRequests = new Map<string, {
@@ -194,7 +197,7 @@ export class ProjectCollaboration {
    * items for the lifetime of the project page.
    */
   private readonly undoManagers = new Map<string, Y.UndoManager>();
-  private authoritativeCompileStates: SharedCompileStates | null = null;
+  private liveCompileStates: SharedCompileStates = {};
   private readonly metaObserver: (event: Y.YMapEvent<unknown>, transaction: Y.Transaction) => void;
   private readonly localDraftTransactionObserver: (transaction: Y.Transaction) => void;
 
@@ -250,13 +253,14 @@ export class ProjectCollaboration {
     this.awareness = this.provider.awareness;
     const meta = this.doc.getMap("texlite:meta");
     this.metaObserver = (event, transaction) => {
-      // A server-originated compile-state update supersedes the one-shot
-      // handshake snapshot. Local IndexedDB updates deliberately do not clear
-      // it, otherwise an old offline metadata entry could win the race.
-      if (transaction.origin === this.provider && event.keysChanged.has("compileStates")) {
-        this.authoritativeCompileStates = null;
-        this.notifyCompileStateListeners();
-      }
+      if (this.directMetadata || transaction.origin !== this.provider) return;
+      const change = event.changes.keys.get("compileStates");
+      // On legacy servers a higher-ID tombstone can delete a cached value.
+      // Only a deletion of a previously observed live value clears live state.
+      if (!change || (change.action === "delete" && change.oldValue !== this.providerCompileValue)) return;
+      this.providerCompileValue = meta.get("compileStates");
+      this.liveCompileStates = sharedCompileStates(this.providerCompileValue);
+      this.notifyCompileStateListeners();
     };
     meta.observe(this.metaObserver);
     this.provider.messageHandlers[MESSAGE_FLUSH] = (_encoder, decoder) => {
@@ -339,6 +343,7 @@ export class ProjectCollaboration {
       encoding.writeVarString(acknowledgement, epoch);
       encoding.writeVarUint(acknowledgement, COLLABORATION_PROTOCOL_VERSION);
       encoding.writeVarUint(acknowledgement, 1); // Supports agent review invalidations.
+      encoding.writeVarUint(acknowledgement, 1); // Supports direct server metadata.
       socket.send(encoding.toUint8Array(acknowledgement));
       const sync = encoding.createEncoder();
       encoding.writeVarUint(sync, MESSAGE_SYNC);
@@ -378,6 +383,18 @@ export class ProjectCollaboration {
       // unknown packet while the page transitions to a fresh epoch.
       decoding.readVarString(decoder);
     };
+    this.provider.messageHandlers[CollaborationMessageType.Metadata] = (_encoder, decoder) => {
+      let payload: unknown;
+      try { payload = JSON.parse(decoding.readVarString(decoder)); } catch { return; }
+      if (!payload || typeof payload !== "object" || Array.isArray(payload)) return;
+      this.directMetadata = true;
+      const patch = new Map<string, unknown>(Object.entries(payload));
+      if (patch.has("compileStates")) {
+        this.liveCompileStates = sharedCompileStates(patch.get("compileStates"));
+        this.notifyCompileStateListeners();
+      }
+      for (const listener of this.metadataListeners) listener(patch);
+    };
     this.provider.messageHandlers[MESSAGE_COMPILE_STATES] = (_encoder, decoder) => {
       let states: SharedCompileStates = {};
       try {
@@ -386,7 +403,7 @@ export class ProjectCollaboration {
         // A malformed optional metadata packet must never prevent source
         // editing; treating it as an empty snapshot is the safe fallback.
       }
-      this.authoritativeCompileStates = states;
+      this.liveCompileStates = states;
       this.notifyCompileStateListeners();
     };
     this.provider.messageHandlers[MESSAGE_AGENT_REVIEW] = () => {
@@ -434,7 +451,9 @@ export class ProjectCollaboration {
     };
     this.provider.on("status", ({ status }) => {
       if (status === "disconnected") {
-        this.authoritativeCompileStates = null;
+        this.directMetadata = false;
+        this.providerCompileValue = undefined;
+        this.liveCompileStates = {};
         this.notifyCompileStateListeners();
         this.rejectFlushes(new Error("Collaboration connection closed"));
         this.rejectFormatLeaseRequests(new Error("Collaboration connection closed"));
@@ -484,9 +503,16 @@ export class ProjectCollaboration {
     return this.doc.getMap("texlite:meta");
   }
 
-  /** Return server-validated compile states when the handshake supplied one. */
+  /** Return server-validated compile states from the live connection. */
   compileStates(): SharedCompileStates {
-    return this.authoritativeCompileStates ?? sharedCompileStates(this.meta.get("compileStates"));
+    return this.liveCompileStates;
+  }
+
+  get hasDirectMetadata(): boolean { return this.directMetadata; }
+
+  onMetadata(listener: (patch: ReadonlyMap<string, unknown>) => void): () => void {
+    this.metadataListeners.add(listener);
+    return () => this.metadataListeners.delete(listener);
   }
 
   onCompileStates(listener: () => void): () => void {
@@ -791,6 +817,7 @@ export class ProjectCollaboration {
     this.draftListeners.clear();
     this.draftResetFailureListeners.clear();
     this.protocolUpgradeListeners.clear();
+    this.metadataListeners.clear();
     this.compileStateListeners.clear();
     this.agentReviewListeners.clear();
     this.rejectFormatLeaseRequests(new Error("Collaboration connection closed"));

@@ -49,6 +49,7 @@ vi.mock("../src/client/collaboration", async () => {
       compileStates = () => ({});
       formatLeaseStates = () => [];
       setPermission = (permission: Project["permission"]) => { this.currentPermission = permission; };
+      onMetadata = () => () => {};
       onCompileStates = (listener: () => void) => this.subscribe(listener);
       onProtocolUpgrade = (listener: () => void) => this.subscribe(listener);
       onDraftResetFailure = (listener: () => void) => this.subscribe(listener);

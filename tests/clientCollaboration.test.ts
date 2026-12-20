@@ -263,4 +263,84 @@ describe("collaboration in the browser", () => {
     expect(onChange).toHaveBeenLastCalledWith(null);
     expect(session.formatLeaseStates()).toEqual([]);
   });
+
+  it("uses direct metadata despite a reader's higher-clientID cache and ignores subsequent Yjs shadows", () => {
+    const session = openProject();
+    session.setPermission("read");
+    const cached = new Y.Doc();
+    const server = new Y.Doc();
+    cached.clientID = 900;
+    server.clientID = 100;
+    cached.getMap("texlite:meta").set("commentsRevision", "stale");
+    Y.applyUpdate(session.doc, Y.encodeStateAsUpdate(cached), "indexeddb");
+    const patches: unknown[] = [];
+    session.onMetadata((patch) => patches.push(patch.get("commentsRevision")));
+    for (const revision of ["first", "second"]) {
+      const packet = encoding.createEncoder();
+      encoding.writeVarString(packet, JSON.stringify({
+        commentsRevision: revision,
+        compileStates: { "main.tex": {
+          mainFile: "main.tex", runId: revision, status: "running",
+          requestedBy: { id: "writer", username: "writer", name: "Writer" }, updatedAt: "2026-11-22T12:05:00.000Z"
+        } }
+      }));
+      receive(session, CollaborationMessageType.Metadata, packet);
+      server.getMap("texlite:meta").set("commentsRevision", revision);
+      server.getMap("texlite:meta").set("compileStates", {});
+      Y.applyUpdate(session.doc, Y.encodeStateAsUpdate(server), session.provider);
+      expect(session.meta.get("commentsRevision")).toBe("stale");
+      expect(session.compileStates()["main.tex"]?.runId).toBe(revision);
+    }
+    expect(patches).toEqual(["first", "second"]);
+    cached.destroy(); server.destroy();
+  });
+
+  it.each([100, 900])("preserves handshake compileStates across cached tombstones from client %i", (peerId) => {
+    const stale = {
+      "main.tex": {
+        mainFile: "main.tex", runId: "stale-run", status: "running",
+        requestedBy: { id: "writer", username: "writer", name: "Writer" }, updatedAt: "2026-11-22T12:00:00.000Z"
+      }
+    };
+    const live = {
+      "main.tex": {
+        mainFile: "main.tex", runId: "live-run", status: "queued",
+        requestedBy: { id: "writer", username: "writer", name: "Writer" }, updatedAt: "2026-11-22T12:05:00.000Z"
+      }
+    };
+    const cached = new Y.Doc();
+    cached.clientID = 500;
+    cached.getMap("texlite:meta").set("compileStates", stale);
+    cachedDocuments.set("texlite:writer:project", Y.encodeStateAsUpdate(cached));
+    cached.destroy();
+
+    const session = openProject();
+    (session.persistence as unknown as { hydrate(): void }).hydrate();
+    expect(session.compileStates()).toEqual({});
+
+    const handshake = encoding.createEncoder();
+    encoding.writeVarString(handshake, JSON.stringify(live));
+    receive(session, CollaborationMessageType.CompileStates, handshake);
+    expect(session.compileStates()).toEqual(live);
+
+    // A quarantined add+delete tombstone from another peer's stale SyncStep2
+    // can lose the conflict or delete the cached value. Neither case should
+    // erase the handshake compile state.
+    const server = new Y.Doc();
+    const stalePeer = new Y.Doc();
+    stalePeer.clientID = peerId;
+    stalePeer.getMap("texlite:meta").set("compileStates", stale);
+    const beforeSV = Y.encodeStateVector(server);
+    Y.applyUpdate(server, Y.encodeStateAsUpdate(stalePeer));
+    server.getMap("texlite:meta").delete("compileStates");
+    const tombstone = Y.encodeStateAsUpdate(server, beforeSV);
+    stalePeer.destroy();
+    server.destroy();
+
+    Y.applyUpdate(session.doc, tombstone, session.provider);
+    expect(session.compileStates()).toEqual(live);
+
+    session.provider.emit("status", [{ status: "disconnected" }]);
+    expect(session.compileStates()).toEqual({});
+  });
 });

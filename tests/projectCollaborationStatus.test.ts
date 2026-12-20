@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { EventEmitter } from "node:events";
 import { act, createElement, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -7,8 +8,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 import type { ProjectCollaboration, SharedCompileState } from "../src/client/collaboration";
 import { collaborationSaveState } from "../src/client/workspace/collaborationStatus";
+import { useWorkspaceRefresh } from "../src/client/workspace/useWorkspaceRefresh";
 import { useProjectCollaboration } from "../src/client/workspace/useProjectCollaboration";
 import { useProjectCompilation, type LatestCompileResponse } from "../src/client/workspace/useProjectCompilation";
+import { useProjectMentions } from "../src/client/workspace/useProjectMentions";
 import type { Project } from "../src/client/types";
 import { api } from "../src/client/api";
 import "../src/client/i18n";
@@ -27,9 +30,11 @@ class ControlledCollaboration {
   readonly meta = this.doc.getMap("texlite:meta");
   readonly protocolListeners = new Set<() => void>();
   readonly permissionListeners = new Set<Parameters<ProjectCollaboration["onPermissionChanged"]>[0]>();
+  readonly metadataListeners = new Set<Parameters<ProjectCollaboration["onMetadata"]>[0]>();
   readonly compileListeners = new Set<() => void>();
   readonly leaseListeners = new Set<() => void>();
   readonly draftListeners = new Set<() => void>();
+  hasDirectMetadata = false;
   connected = false;
   synced = false;
   currentPermission = "edit";
@@ -44,6 +49,7 @@ class ControlledCollaboration {
     this.transport("connecting");
   });
   readonly setPermission = (permission: string) => { this.currentPermission = permission; };
+  readonly onMetadata = (listener: Parameters<ProjectCollaboration["onMetadata"]>[0]) => subscribe(this.metadataListeners, listener);
   readonly onCompileStates = (listener: () => void) => subscribe(this.compileListeners, listener);
   readonly onFormatLeaseState = (listener: () => void) => subscribe(this.leaseListeners, listener);
   readonly onDraftReady = (listener: () => void) => subscribe(this.draftListeners, listener);
@@ -306,29 +312,230 @@ describe("workspace collaboration connection status", () => {
     expect(collaboration.hasWritableDraft).toBe(true);
   });
 
-  it("does not clear live metadata just because an open socket needs to synchronize again", async () => {
+  it("retains revision markers across temporary disconnects while clearing live transport state", async () => {
     const compile: SharedCompileState = {
       mainFile: "main.tex", runId: "run", status: "running",
       requestedBy: { id: "alice", username: "alice", name: "Alice" }, updatedAt: "2026-10-26T00:00:00Z"
     };
+    const fileEvent = { kind: "delete" as const, path: "old.tex", revision: "files-rev-1" };
     collaboration.compileStates.mockReturnValue({ "main.tex": compile });
-    collaboration.meta.set("commentsRevision", "revision");
     await render(true);
     await connect();
+    await act(async () => {
+      collaboration.doc.transact(() => {
+        collaboration.meta.set("commentsRevision", "revision");
+        collaboration.meta.set("filesEvent", fileEvent);
+        collaboration.meta.set("dictionaryRevision", "dict-1");
+        collaboration.meta.set("chktexSettingsRevision", "chktex-1");
+        collaboration.meta.set("historyWarning", true);
+      }, collaboration.provider);
+    });
     expect(current.compileState).toEqual(compile);
     expect(current.commentsRevision).toBe("revision");
+    expect(current.filesEvent).toEqual(fileEvent);
+    expect(current.dictionaryRevision).toBe("dict-1");
+    expect(current.compilerSettingsRevision).toBe("chktex-1");
+    expect(current.historyWarning).toBe(true);
     await act(async () => collaboration.synchronize(false));
     expect(current.status).toBe("syncing");
     expect(current.synced).toBe(false);
     expect(current.compileState).toEqual(compile);
     expect(current.commentsRevision).toBe("revision");
+    expect(current.filesEvent).toBe(fileEvent);
+    expect(current.historyWarning).toBe(true);
     await act(async () => collaboration.provider.emit("connection-error"));
     expect(current.status).toBe("disconnected");
     expect(current.compileState).toBeNull();
-    expect(current.commentsRevision).toBe("");
+    expect(current.historyWarning).toBe(false);
+    expect(current.commentsRevision).toBe("revision");
+    expect(current.filesEvent).toBe(fileEvent);
+    expect(current.dictionaryRevision).toBe("dict-1");
+    expect(current.compilerSettingsRevision).toBe("chktex-1");
     await connect();
     expect(current.compileState).toEqual(compile);
     expect(current.commentsRevision).toBe("revision");
+    expect(current.filesEvent).toBe(fileEvent);
+
+    await act(async () => {
+      collaboration.doc.transact(() => {
+        collaboration.meta.set("commentsRevision", "revision-2");
+        collaboration.meta.set("filesEvent", { kind: "delete", path: "old.tex", revision: "files-rev-1" });
+      }, collaboration.provider);
+    });
+    expect(current.commentsRevision).toBe("revision-2");
+    expect(current.filesEvent).toBe(fileEvent);
+  });
+
+  it("ignores local IndexedDB texlite:meta hydration before and after sync", async () => {
+    const staleDoc = new Y.Doc();
+    staleDoc.clientID = 900;
+    const staleMeta = staleDoc.getMap("texlite:meta");
+    staleMeta.set("filesEvent", { kind: "delete", path: "sec1.tex", revision: "stale-files" });
+    staleMeta.set("historyWarning", true);
+    staleMeta.set("commentsRevision", "stale-comments");
+    staleMeta.set("dictionaryRevision", "stale-dict");
+    staleMeta.set("chktexSettingsRevision", "stale-chktex");
+    staleMeta.set("sourceFileSizes", [{ path: "sec1.tex", size: 42, mtimeMs: 1000 }]);
+    const staleBytes = Y.encodeStateAsUpdate(staleDoc);
+    staleDoc.destroy();
+
+    Y.applyUpdate(collaboration.doc, staleBytes, "indexeddb");
+    await render(true);
+    await connect();
+    expect(current.filesEvent).toBeNull();
+    expect(current.historyWarning).toBe(false);
+    expect(current.commentsRevision).toBe("");
+    expect(current.dictionaryRevision).toBe("");
+    expect(current.compilerSettingsRevision).toBe("");
+    expect(current.persistedSourceSizes.size).toBe(0);
+
+    // Even when a lower-clientID server update arrives before the server's
+    // corrective overwrite and loses LWW to the stale IndexedDB entry, the
+    // unchanged key must not surface the stale IndexedDB filesEvent.
+    const lowerServer = new Y.Doc();
+    lowerServer.clientID = 500;
+    lowerServer.getMap("texlite:meta").set("filesEvent", { kind: "update", path: "sec1.tex", revision: "live-files" });
+    const lowerServerUpdate = Y.encodeStateAsUpdate(lowerServer);
+    lowerServer.destroy();
+
+    await act(async () => {
+      Y.applyUpdate(collaboration.doc, lowerServerUpdate, collaboration.provider);
+    });
+    expect(current.filesEvent).toBeNull();
+
+    // A later non-provider local transaction must remain ignored as well.
+    await act(async () => {
+      collaboration.doc.transact(() => {
+        collaboration.meta.set("historyWarning", true);
+        collaboration.meta.set("commentsRevision", "local-only");
+      }, "indexeddb");
+    });
+    expect(current.historyWarning).toBe(false);
+    expect(current.commentsRevision).toBe("");
+
+    // Genuine provider updates still apply cleanly.
+    await act(async () => {
+      collaboration.doc.transact(() => {
+        collaboration.meta.set("filesEvent", { kind: "update", path: "sec1.tex", revision: "live-files-2" });
+        collaboration.meta.set("commentsRevision", "live-comments");
+        collaboration.meta.set("historyWarning", true);
+      }, collaboration.provider);
+    });
+    expect(current.filesEvent).toEqual({ kind: "update", path: "sec1.tex", revision: "live-files-2" });
+    expect(current.commentsRevision).toBe("live-comments");
+    expect(current.historyWarning).toBe(true);
+  });
+
+  it("uses direct patches once and ignores shadowed Yjs events after negotiation", async () => {
+    await render(true);
+    await connect();
+    collaboration.hasDirectMetadata = true;
+    const publish = (values: Record<string, unknown>) => {
+      for (const listener of collaboration.metadataListeners) listener(new Map(Object.entries(values)));
+    };
+    const filesEvent = { kind: "update", path: "main.tex", revision: "live" };
+    await act(async () => {
+      publish({ filesEvent, historyWarning: true, commentsRevision: "live" });
+      publish({ sourceFileSizes: [{ path: "main.tex", size: 42, mtimeMs: 10 }] });
+      collaboration.doc.transact(() => {
+        collaboration.meta.set("commentsRevision", "old");
+        collaboration.meta.set("historyWarning", false);
+      }, collaboration.provider);
+    });
+    expect(current.historyWarning).toBe(true);
+    expect(current.commentsRevision).toBe("live");
+    await act(async () => collaboration.transport("disconnected"));
+    await connect();
+    await act(async () => publish({ filesEvent: { ...filesEvent }, historyWarning: true }));
+    expect(current.filesEvent).toBe(filesEvent);
+    expect(current.persistedSourceSizes.get("main.tex")?.size).toBe(42);
+    expect(current.historyWarning).toBe(true);
+  });
+
+  it("retries only failed or unfinished reads on reconnect, without replaying UI actions", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    let refresh!: ReturnType<typeof useWorkspaceRefresh>;
+    function Workspace() {
+      current = useProjectCollaboration(collaboration.client, "main.tex", "edit", true);
+      refresh = useWorkspaceRefresh("paper", current.status);
+      useProjectMentions("paper", current.commentsRevision, vi.fn());
+      return null;
+    }
+    vi.mocked(api).mockReset().mockRejectedValueOnce(new Error("offline")).mockResolvedValue({ mentions: [] });
+    const files = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue(undefined);
+    const dictionary = vi.fn().mockResolvedValue(undefined);
+    const settings = vi.fn().mockImplementationOnce(() => new Promise(() => {})).mockResolvedValue(undefined);
+    try {
+      await act(async () => root.render(createElement(QueryClientProvider, { client }, createElement(Workspace))));
+      await connect();
+      await act(async () => {
+        refresh("files", files);
+        refresh("dictionary", dictionary);
+        refresh("settings", settings);
+      });
+      await act(async () => collaboration.transport("disconnected"));
+      await act(async () => collaboration.transport("connected"));
+      expect(files).toHaveBeenCalledOnce();
+      await act(async () => collaboration.synchronize(true));
+      expect(files).toHaveBeenCalledTimes(2);
+      expect(settings.mock.calls[0][0].aborted).toBe(true);
+      expect(settings).toHaveBeenCalledTimes(2);
+      expect(dictionary).toHaveBeenCalledOnce();
+      expect(api).toHaveBeenCalledTimes(2);
+      await act(async () => collaboration.transport("disconnected"));
+      await connect();
+      expect(files).toHaveBeenCalledTimes(2);
+      expect(settings).toHaveBeenCalledTimes(2);
+      expect(api).toHaveBeenCalledTimes(2);
+    } finally { client.clear(); }
+  });
+
+  it("does not trigger offline mention refetches or reconnect replay storms on transient disconnects", async () => {
+    vi.mocked(api).mockReset();
+    vi.mocked(api).mockResolvedValue({ mentions: [] });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const onError = vi.fn();
+
+    function MentionsHarness() {
+      current = useProjectCollaboration(collaboration.client, "main.tex", "edit", true);
+      useProjectMentions("paper", current.commentsRevision, onError);
+      return null;
+    }
+
+    try {
+      await act(async () => {
+        root.render(createElement(QueryClientProvider, { client: queryClient }, createElement(MentionsHarness)));
+      });
+      await connect();
+      expect(vi.mocked(api)).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        collaboration.doc.transact(() => {
+          collaboration.meta.set("commentsRevision", "rev-1");
+        }, collaboration.provider);
+      });
+      expect(vi.mocked(api)).toHaveBeenCalledTimes(2);
+
+      // Temporary disconnect and reconnect without a newer revision must not
+      // trigger either an offline failure fetch or a redundant reconnect fetch.
+      await act(async () => {
+        collaboration.provider.emit("connection-close");
+        collaboration.transport("disconnected");
+      });
+      await connect();
+      expect(vi.mocked(api)).toHaveBeenCalledTimes(2);
+      expect(onError).not.toHaveBeenCalled();
+
+      // A genuine new revision after reconnect still refreshes mentions once.
+      await act(async () => {
+        collaboration.doc.transact(() => {
+          collaboration.meta.set("commentsRevision", "rev-2");
+        }, collaboration.provider);
+      });
+      expect(vi.mocked(api)).toHaveBeenCalledTimes(3);
+    } finally {
+      queryClient.clear();
+    }
   });
 
   it("keeps a manual reconnect pending until the next handshake completes", async () => {

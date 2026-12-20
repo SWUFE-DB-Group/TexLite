@@ -18,6 +18,7 @@ import { useProjectComments, type SourceSelection } from "../workspace/useProjec
 import { resolvePendingCommentFocus } from "../workspace/commentNavigation";
 import { useProjectMentions } from "../workspace/useProjectMentions";
 import { DiscussionQueryProvider } from "../workspace/DiscussionQueryProvider";
+import { useWorkspaceRefresh } from "../workspace/useWorkspaceRefresh";
 import { useProjectCollaboration } from "../workspace/useProjectCollaboration";
 import { ProjectCollaborationSession } from "../workspace/ProjectCollaborationSession";
 import { useTikzFigurePdf } from "../workspace/useTikzFigurePdf";
@@ -268,8 +269,6 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
   const completionRequest = useRef<AbortController | null>(null);
   const completionScopeProject = useRef<string | null>(null);
   const outlineRequest = useRef<AbortController | null>(null);
-  const dictionaryRequest = useRef<AbortController | null>(null);
-  const refreshRequest = useRef<AbortController | null>(null);
   const wordCountRequest = useRef<AbortController | null>(null);
   const mentionTargetRequest = useRef<AbortController | null>(null);
   const referenceNavigationRequest = useRef<AbortController | null>(null);
@@ -384,6 +383,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
     discardLocalDraft
   } = useProjectCollaboration(collaboration, activeMainFile, project?.permission ?? "read", project?.id === projectId, updateProjectPermission);
 
+  const refreshWorkspace = useWorkspaceRefresh(projectId, collaborationStatus);
   const { unreadMentions, mentionsError, markMentionRead, markAllMentionsRead } = useProjectMentions(projectId, commentsRevision, setError,
     (count, all) => onMentionsReadRef.current?.(count, all));
 
@@ -547,20 +547,9 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
       if (controller && outlineRequest.current === controller) outlineRequest.current = null;
     }
   };
-  const loadDictionary = async (options: LoadOptions = {}) => {
-    dictionaryRequest.current?.abort();
-    dictionaryRequest.current = null;
-    const controller = options.signal ? null : new AbortController();
-    if (controller) dictionaryRequest.current = controller;
-    try {
-      const result = await api<{ words: string[] }>(`/api/projects/${projectId}/dictionary`, { signal: options.signal ?? controller?.signal });
-      if (!options.isCurrent || options.isCurrent()) setDictionaryWords(result.words);
-    } catch (error) {
-      if (isAbortError(error)) return;
-      if (!options.isCurrent || options.isCurrent()) setDictionaryWords([]);
-    } finally {
-      if (controller && dictionaryRequest.current === controller) dictionaryRequest.current = null;
-    }
+  const loadDictionary = async (signal: AbortSignal) => {
+    const result = await api<{ words: string[] }>(`/api/projects/${projectId}/dictionary`, { signal });
+    if (!signal.aborted) setDictionaryWords(result.words);
   };
   useEffect(() => {
     let cancelled = false;
@@ -587,6 +576,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
     const filesLoadRequest = api<{ files: FileEntry[] }>(`/api/projects/${projectId}/files`, { signal: controller.signal })
       .then((result) => { if (isCurrent()) setFiles(result.files); })
       .catch((e) => { if (isCurrent()) setError(errorMessage(e)); });
+    let cancelDictionary: (() => void) | undefined;
     let deferredTimer: number | null = null;
     void Promise.allSettled([projectRequest, filesLoadRequest]).then(() => {
       if (!isCurrent() || !projectLoaded) return;
@@ -594,20 +584,17 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
       // and retained-PDF requests finish and paint before starting these.
       deferredTimer = window.setTimeout(() => {
         if (!isCurrent()) return;
-        void Promise.all([
-          loadCompletionIndex({ signal: controller.signal, isCurrent }, activeMainFileRef.current || initialMainFile),
-          loadDictionary({ signal: controller.signal, isCurrent })
-        ]);
+        void loadCompletionIndex({ signal: controller.signal, isCurrent }, activeMainFileRef.current || initialMainFile);
+        cancelDictionary = refreshWorkspace("dictionary", loadDictionary);
       }, 0);
     });
     return () => {
       cancelled = true;
       if (deferredTimer !== null) window.clearTimeout(deferredTimer);
+      cancelDictionary?.();
       controller.abort();
       completionRequest.current?.abort(); completionRequest.current = null;
       outlineRequest.current?.abort(); outlineRequest.current = null;
-      dictionaryRequest.current?.abort(); dictionaryRequest.current = null;
-      refreshRequest.current?.abort(); refreshRequest.current = null;
     };
   }, [projectId, preload]);
 
@@ -659,22 +646,19 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
   }, [mentionId, project?.id, projectId]);
 
   useEffect(() => {
-    if (dictionaryRevision) void loadDictionary();
-  }, [dictionaryRevision, projectId]);
+    if (dictionaryRevision) return refreshWorkspace("dictionary", loadDictionary);
+  }, [dictionaryRevision, projectId, refreshWorkspace]);
 
   useEffect(() => {
     if (!compilerSettingsRevision) return;
-    const controller = new AbortController();
-    void api<{ project: Project }>(`/api/projects/${projectId}`, { signal: controller.signal })
-      .then(({ project: currentProject }) => {
-        if (controller.signal.aborted) return;
-        setProject((current) => current
-          ? { ...current, engine: currentProject.engine, chktexEnabled: currentProject.chktexEnabled, texFmtConfig: currentProject.texFmtConfig }
-          : currentProject);
-      })
-      .catch((error) => { if (!isAbortError(error)) setError(errorMessage(error)); });
-    return () => controller.abort();
-  }, [compilerSettingsRevision, projectId]);
+    return refreshWorkspace("settings", async (signal) => {
+      const { project: settings } = await api<{ project: Project }>(`/api/projects/${projectId}`, { signal });
+      if (signal.aborted) return;
+      setProject((current) => current?.id === projectId
+        ? { ...current, engine: settings.engine, chktexEnabled: settings.chktexEnabled, texFmtConfig: settings.texFmtConfig }
+        : current);
+    }, (error) => setError(errorMessage(error)));
+  }, [compilerSettingsRevision, projectId, refreshWorkspace]);
 
   useEffect(() => {
     if (!filesEvent) return;
@@ -711,26 +695,27 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
       setResourcePreview((current) => current && pathContains(filesEvent.path!, current.path) ? null : current);
       updateOpenTabs((current) => current.filter((filePath) => !pathContains(filesEvent.path!, filePath)));
     }
-    refreshRequest.current?.abort();
-    const controller = new AbortController();
-    refreshRequest.current = controller;
-    void Promise.all([
-      loadFiles({ signal: controller.signal }),
-      api<{ project: Project }>(`/api/projects/${projectId}`, { signal: controller.signal })
-    ]).then(([nextFiles, projectResult]) => {
+    return refreshWorkspace("files", async (signal) => {
+      const isCurrent = () => !signal.aborted;
+      const [nextFiles, projectResult] = await Promise.all([
+        loadFiles({ signal, isCurrent }),
+        api<{ project: Project }>(`/api/projects/${projectId}`, { signal })
+      ]);
+      if (signal.aborted || !nextFiles) return;
       setProject(projectResult.project);
-      if (deletedCompileTarget) setActiveMainFile(projectResult.project.mainFile);
-      if (deletedActiveFile && nextFiles) {
+      const mainFile = deletedCompileTarget && pathContains(filesEvent.path!, activeMainFileRef.current)
+        ? projectResult.project.mainFile : activeMainFileRef.current;
+      if (deletedCompileTarget) setActiveMainFile(mainFile);
+      if (deletedActiveFile) {
         const fallback = nextFiles.find((entry) => entry.type === "file" && entry.path === projectResult.project.mainFile)
           ?? nextFiles.find((entry) => entry.type === "file" && isEditableTextFile(entry.path, entry.textContent)
             && (entry.size ?? 0) <= site.maxCollaborativeFileSizeMB * 1024 * 1024);
-        setActiveFile(fallback?.path ?? "");
+        setActiveFile((current) => current || fallback?.path || "");
       }
-      void loadCompletionIndex({ signal: controller.signal });
-      void loadProjectOutline({ signal: controller.signal }, deletedCompileTarget ? projectResult.project.mainFile : activeMainFileRef.current);
-    }).catch((error) => { if (!isAbortError(error)) return; })
-      .finally(() => { if (refreshRequest.current === controller) refreshRequest.current = null; });
-  }, [filesEvent?.revision]);
+      void loadCompletionIndex({ signal, isCurrent });
+      void loadProjectOutline({ signal, isCurrent }, mainFile);
+    });
+  }, [filesEvent?.revision, projectId, refreshWorkspace]);
 
   const autosaveTimerRef = useRef<number | null>(null);
   const clearAutosaveTimer = () => {

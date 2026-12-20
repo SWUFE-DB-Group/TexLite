@@ -69,36 +69,62 @@ export function useProjectCollaboration(
   const [draftResetFailed, setDraftResetFailed] = useState(false);
   const activeMainFileRef = useRef(activeMainFile);
   const readyRef = useRef(ready);
+  const transportStatusRef = useRef(transportStatus);
   const initializedPermissionRef = useRef<{ collaboration: ProjectCollaboration; ready: boolean }>({
     collaboration,
     ready: false
   });
   activeMainFileRef.current = activeMainFile;
   readyRef.current = ready;
+  transportStatusRef.current = transportStatus;
 
   useEffect(() => {
+    if (transportStatus !== "connected") {
+      setCompileState(null);
+      return;
+    }
     const states = collaboration.compileStates();
     setCompileState(states[activeMainFile] ?? null);
-  }, [activeMainFile, collaboration]);
+  }, [activeMainFile, collaboration, transportStatus]);
 
   useEffect(() => {
+    setFilesEvent(null);
     setPersistedSourceSizes(new Map());
+    setCommentsRevision("");
+    setHistoryWarning(false);
+    setDictionaryRevision("");
+    setCompilerSettingsRevision("");
     const refreshSessions = () => updateActiveSessions(collaboration.sessions());
+    const syncCompileState = () => {
+      if (transportStatusRef.current !== "connected") {
+        setCompileState(null);
+        return;
+      }
+      const states = collaboration.compileStates();
+      setCompileState(states[activeMainFileRef.current] ?? null);
+    };
+    const updateTransportStatus = (nextStatus: Exclude<CollaborationStatus, "syncing">) => {
+      transportStatusRef.current = nextStatus;
+      setTransportStatus(nextStatus);
+    };
     const clearConnectionState = () => {
+      // Clear only ephemeral live-transport state. Retaining revision markers
+      // and the last processed filesEvent across temporary disconnects avoids
+      // firing doomed offline HTTP refetches and replaying old file events on
+      // reconnect.
       setSynced(false);
       updateActiveSessions([]);
       setCompileState(null);
-      setFilesEvent(null);
-      setCommentsRevision("");
       setHistoryWarning(false);
-      setDictionaryRevision("");
-      setCompilerSettingsRevision("");
       setFormatLeaseStates([]);
     };
     const handleStatus = ({ status: nextStatus }: { status: Exclude<CollaborationStatus, "syncing"> }) => {
-      setTransportStatus(nextStatus);
+      updateTransportStatus(nextStatus);
       if (nextStatus !== "connected") clearConnectionState();
-      else setSynced(collaboration.synced);
+      else {
+        setSynced(collaboration.synced);
+        syncCompileState();
+      }
     };
     const handleSync = (nextSynced: boolean) => {
       setSynced(nextSynced);
@@ -106,34 +132,44 @@ export function useProjectCollaboration(
       // Losing synchronization alone is not evidence of a network failure.
       if (nextSynced) {
         refreshSessions();
-        handleMeta();
+        syncCompileState();
       }
     };
     const handleConnectionFailure = () => {
-      setTransportStatus("disconnected");
+      updateTransportStatus("disconnected");
       clearConnectionState();
     };
-    const handleMeta = () => {
-      setHistoryWarning(collaboration.meta.get("historyWarning") === true);
-      const nextFilesEvent = collaboration.meta.get("filesEvent");
-      if (isFilesEvent(nextFilesEvent)) setFilesEvent(nextFilesEvent);
-      const nextCommentsRevision = collaboration.meta.get("commentsRevision");
-      if (typeof nextCommentsRevision === "string") setCommentsRevision(nextCommentsRevision);
-      const nextDictionaryRevision = collaboration.meta.get("dictionaryRevision");
-      if (typeof nextDictionaryRevision === "string") setDictionaryRevision(nextDictionaryRevision);
-      const nextCompilerSettingsRevision = collaboration.meta.get("chktexSettingsRevision");
-      if (typeof nextCompilerSettingsRevision === "string") setCompilerSettingsRevision(nextCompilerSettingsRevision);
-      const states = collaboration.compileStates();
-      setCompileState(states[activeMainFileRef.current] ?? null);
-    };
-    const handleSourceSizes = (event: YMapEvent<unknown>, transaction: Transaction) => {
-      if (transaction.origin !== collaboration.provider) return;
-      const change = event.keysChanged.has("filesEvent") ? collaboration.meta.get("filesEvent") : null;
-      const batch = event.keysChanged.has("sourceFileSizes") ? collaboration.meta.get("sourceFileSizes") : null;
-      if (!isFilesEvent(change) && !Array.isArray(batch)) return;
+    let lastFilesRevision: string | undefined;
+    const applyMetadata = (patch: ReadonlyMap<string, unknown>) => {
+      if (patch.has("historyWarning")) {
+        setHistoryWarning(patch.get("historyWarning") === true);
+      }
+      const event = patch.get("filesEvent");
+      const change = isFilesEvent(event) && event.revision !== lastFilesRevision ? event : null;
+      if (change) {
+        lastFilesRevision = change.revision;
+        setFilesEvent(change);
+      }
+      if (patch.has("commentsRevision")) {
+        const nextCommentsRevision = patch.get("commentsRevision");
+        if (typeof nextCommentsRevision === "string") setCommentsRevision(nextCommentsRevision);
+      }
+      if (patch.has("dictionaryRevision")) {
+        const nextDictionaryRevision = patch.get("dictionaryRevision");
+        if (typeof nextDictionaryRevision === "string") setDictionaryRevision(nextDictionaryRevision);
+      }
+      if (patch.has("chktexSettingsRevision")) {
+        const nextCompilerSettingsRevision = patch.get("chktexSettingsRevision");
+        if (typeof nextCompilerSettingsRevision === "string") setCompilerSettingsRevision(nextCompilerSettingsRevision);
+      }
+      if (patch.has("compileStates")) {
+        syncCompileState();
+      }
+      const batch = patch.get("sourceFileSizes");
+      if (!change && !Array.isArray(batch)) return;
       setPersistedSourceSizes((current) => {
         const next = new Map(current);
-        if (isFilesEvent(change)) {
+        if (change) {
           const roots = change.kind === "move" ? [change.source, change.destination] : [change.path];
           for (const path of next.keys()) {
             if (roots.some((root) => !root || path === root || path.startsWith(`${root}/`))) next.delete(path);
@@ -147,21 +183,22 @@ export function useProjectCollaboration(
         return next;
       });
     };
-    const handleAuthoritativeCompileStates = () => {
-      const states = collaboration.compileStates();
-      setCompileState(states[activeMainFileRef.current] ?? null);
+    const handleMeta = (event: YMapEvent<unknown>, transaction: Transaction) => {
+      // Compatibility with servers predating the direct metadata handshake.
+      if (collaboration.hasDirectMetadata || transaction.origin !== collaboration.provider) return;
+      applyMetadata(new Map(Array.from(event.changes.keys.keys(), (key) => [key, collaboration.meta.get(key)])));
     };
+    const stopMetadata = collaboration.onMetadata(applyMetadata);
     collaboration.awareness.on("change", refreshSessions);
     collaboration.provider.on("status", handleStatus);
     collaboration.provider.on("sync", handleSync);
     collaboration.provider.on("connection-close", handleConnectionFailure);
     collaboration.provider.on("connection-error", handleConnectionFailure);
     collaboration.meta.observe(handleMeta);
-    collaboration.meta.observe(handleSourceSizes);
-    const stopCompileStateListener = collaboration.onCompileStates(handleAuthoritativeCompileStates);
+    const stopCompileStateListener = collaboration.onCompileStates(syncCompileState);
     const stopProtocolUpgradeListener = collaboration.onProtocolUpgrade(() => {
       setProtocolUpgradeRequired(true);
-      setTransportStatus("disconnected");
+      updateTransportStatus("disconnected");
       clearConnectionState();
     });
     const stopDraftResetFailureListener = collaboration.onDraftResetFailure((failed) => {
@@ -187,7 +224,7 @@ export function useProjectCollaboration(
     });
     const stopPermissionListener = collaboration.onPermissionChanged((nextPermission, previousPermission) => {
       if (nextPermission === "revoked") {
-        setTransportStatus("disconnected");
+        updateTransportStatus("disconnected");
         clearConnectionState();
         return;
       }
@@ -200,15 +237,15 @@ export function useProjectCollaboration(
         });
       } else if (nextPermission !== "read") setPermissionDowngrade(null);
     });
-    refreshSessions();
-    handleMeta();
     // The provider starts disconnected intentionally. Once the caller marks
     // project access metadata ready, the separate effect below calls
     // connect(), and provider events update these values. Do not capture
     // `ready` here: this listener is installed once and would otherwise keep
     // the initial false value forever.
-    setTransportStatus(collaboration.connected ? "connected" : "connecting");
+    updateTransportStatus(collaboration.connected ? "connected" : "connecting");
     setSynced(collaboration.synced);
+    refreshSessions();
+    syncCompileState();
     return () => {
       collaboration.awareness.off("change", refreshSessions);
       collaboration.provider.off("status", handleStatus);
@@ -216,7 +253,7 @@ export function useProjectCollaboration(
       collaboration.provider.off("connection-close", handleConnectionFailure);
       collaboration.provider.off("connection-error", handleConnectionFailure);
       collaboration.meta.unobserve(handleMeta);
-      collaboration.meta.unobserve(handleSourceSizes);
+      stopMetadata();
       stopCompileStateListener();
       stopProtocolUpgradeListener();
       stopDraftResetFailureListener();
@@ -280,10 +317,12 @@ export function useProjectCollaboration(
 
   const reconnect = () => {
     if (protocolUpgradeRequired) return;
+    transportStatusRef.current = "connecting";
     setTransportStatus("connecting");
     setSynced(false);
     updateActiveSessions([]);
     setCompileState(null);
+    setHistoryWarning(false);
     setFormatLeaseStates([]);
     collaboration.reconnect();
   };

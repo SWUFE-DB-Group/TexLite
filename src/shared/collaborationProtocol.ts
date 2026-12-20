@@ -21,7 +21,9 @@ export const CollaborationMessageType = {
   // State packets may append the remaining lease duration in milliseconds.
   FormatLease: 9,
   // Sent only to the edit author, and only to clients that opt in on handshake.
-  AgentReview: 10
+  AgentReview: 10,
+  // Opt-in server metadata patches independent of the persisted Yjs document.
+  Metadata: 11
 } as const;
 
 /** Increment only for an incompatible collaboration wire change. */
