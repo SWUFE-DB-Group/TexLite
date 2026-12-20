@@ -286,49 +286,70 @@ export class CollaborationService {
       socket.close(1012, "Collaboration service is shutting down");
       return;
     }
-    const project = this.lookupProjectAccess(projectId, user);
-    if (!project) {
-      socket.close(1008, "Project access denied");
-      return;
-    }
-    const maintenanceReason = this.maintenanceProjects.get(projectId);
-    if (maintenanceReason) {
-      socket.close(1013, `Project is temporarily unavailable: ${maintenanceReason}`);
-      return;
-    }
-    const existing = this.rooms.get(projectId);
-    if (existing) {
-      this.attachConnection(existing, socket, user, sessionId);
-      return;
-    }
     const generation = this.projectGeneration(projectId);
-    const pendingKey = this.pendingConnectionKey(projectId, generation);
-    const pending = this.pendingConnections.get(pendingKey) ?? 0;
-    if (pending >= MAX_PROJECT_SESSIONS) {
-      socket.close(1013, "Project collaboration room is full");
-      return;
-    }
-    this.pendingConnections.set(pendingKey, pending + 1);
-    const initialization = this.roomInitializations.get(projectId) ?? this.initializeRoom(projectId, generation);
+    let room: Room | undefined;
+    let pendingKey: string | undefined;
     try {
-      const room = await initialization;
+      if (!this.lookupProjectAccess(projectId, user)) {
+        socket.close(1008, "Project access denied");
+        return;
+      }
+      const maintenanceReason = this.maintenanceProjects.get(projectId);
+      if (maintenanceReason) {
+        socket.close(1013, `Project is temporarily unavailable: ${maintenanceReason}`);
+        return;
+      }
+      room = this.rooms.get(projectId);
+      if (!room) {
+        const key = this.pendingConnectionKey(projectId, generation);
+        const pending = this.pendingConnections.get(key) ?? 0;
+        if (pending >= MAX_PROJECT_SESSIONS) {
+          socket.close(1013, "Project collaboration room is full");
+          return;
+        }
+        pendingKey = key;
+        this.pendingConnections.set(key, pending + 1);
+        room = await this.initializeRoom(projectId, generation);
+      }
       const currentMaintenance = this.maintenanceProjects.get(projectId);
-      if (currentMaintenance) {
-        this.disposeRoom(room);
+      if (this.closed) {
+        socket.close(1012, "Collaboration service is shutting down");
+      } else if (currentMaintenance) {
+        if (this.rooms.get(projectId) === room && room.connections.size === 0) {
+          this.destroyRoom(room, false);
+        }
         socket.close(1013, `Project is temporarily unavailable: ${currentMaintenance}`);
-      } else if (this.projectGeneration(projectId) !== generation) {
+      } else if (this.projectGeneration(projectId) !== generation || this.rooms.get(projectId) !== room) {
+        this.scheduleRoomCleanup(room);
         socket.close(1013, "Collaboration state changed; retry required");
       } else if (socket.readyState === WebSocket.OPEN) {
         this.attachConnection(room, socket, user, sessionId);
       } else {
+        this.scheduleRoomCleanup(room);
         socket.close(1000, "Collaboration connection closed during initialization");
       }
     } catch {
-      socket.close(1011, "Unable to initialize collaboration room");
+      const currentMaintenance = this.maintenanceProjects.get(projectId);
+      // An invalidated load may finish after a replacement room was created.
+      if (room && this.rooms.get(projectId) === room && room.connections.size === 0) {
+        if (currentMaintenance) this.destroyRoom(room, false);
+        else this.scheduleRoomCleanup(room);
+      }
+      if (this.closed) {
+        socket.close(1012, "Collaboration service is shutting down");
+      } else if (currentMaintenance) {
+        socket.close(1013, `Project is temporarily unavailable: ${currentMaintenance}`);
+      } else if (this.projectGeneration(projectId) !== generation) {
+        socket.close(1013, "Collaboration state changed; retry required");
+      } else {
+        socket.close(1011, "Unable to initialize collaboration room");
+      }
     } finally {
-      const count = (this.pendingConnections.get(pendingKey) ?? 1) - 1;
-      if (count > 0) this.pendingConnections.set(pendingKey, count);
-      else this.pendingConnections.delete(pendingKey);
+      if (pendingKey !== undefined) {
+        const count = (this.pendingConnections.get(pendingKey) ?? 1) - 1;
+        if (count > 0) this.pendingConnections.set(pendingKey, count);
+        else this.pendingConnections.delete(pendingKey);
+      }
     }
   }
 
@@ -1148,7 +1169,7 @@ export class CollaborationService {
     if (pending) return pending;
     const request = this.loadRoomBootstrap(projectId)
       .then((bootstrap) => {
-        if (this.closed || this.projectGeneration(projectId) !== generation) {
+        if (this.closed || this.projectGeneration(projectId) !== generation || this.maintenanceProjects.has(projectId)) {
           bootstrap.doc.destroy();
           throw new Error("Collaboration room initialization was invalidated");
         }
@@ -1248,7 +1269,23 @@ export class CollaborationService {
       bootstrap.doc.destroy();
       return existing;
     }
-    const room: Room = {
+    // Until registration, this call owns both the document and the awareness
+    // interval. No connection or idle timer can clean up a failed hydration.
+    let room: Room | undefined;
+    try {
+      room = this.allocateRoom(projectId, bootstrap);
+      this.hydrateRoom(room, bootstrap);
+      this.rooms.set(projectId, room);
+      return room;
+    } catch (error) {
+      if (room) this.disposeRoom(room);
+      else bootstrap.doc.destroy();
+      throw error;
+    }
+  }
+
+  private allocateRoom(projectId: string, bootstrap: RoomBootstrap): Room {
+    return {
       projectId,
       doc: bootstrap.doc,
       awareness: new Awareness(bootstrap.doc),
@@ -1289,6 +1326,10 @@ export class CollaborationService {
       formatLeases: new Map(),
       formatLeaseWaiters: new Map()
     };
+  }
+
+  private hydrateRoom(room: Room, bootstrap: RoomBootstrap): void {
+    const { projectId } = room;
     room.awareness.setLocalState(null);
     // A recovered Yjs document may contain metadata from a process that no
     // longer exists. The database/source tree are authoritative after a
@@ -1408,28 +1449,29 @@ export class CollaborationService {
         }
       }
     });
-    try {
-      // Persist a corrected state even when an oversized recovered document was
-      // reverted to the source file and no source write remains dirty.
-      if (recoveredDirty || rejectedRecoveredPaths.length > 0 || bootstrap.suggestionsRecovered) this.flushRoom(room);
-      else if (recoveredStateSynced) this.persistRoomState(room);
-      else {
-        if (recoveredMetadataChanged || normalizedRecovery || bootstrap.legacyState) this.scheduleStateSave(room);
-        if (!bootstrap.recoveredState || diskOverrides.length > 0) this.clearRecoveryRecords(projectId);
-      }
-    } catch (error) {
-      this.disposeRoom(room);
-      throw error;
+    // Persist a corrected state even when an oversized recovered document was
+    // reverted to the source file and no source write remains dirty.
+    if (recoveredDirty || rejectedRecoveredPaths.length > 0 || bootstrap.suggestionsRecovered) this.flushRoom(room);
+    else if (recoveredStateSynced) this.persistRoomState(room);
+    else {
+      if (recoveredMetadataChanged || normalizedRecovery || bootstrap.legacyState) this.scheduleStateSave(room);
+      if (!bootstrap.recoveredState || diskOverrides.length > 0) this.clearRecoveryRecords(projectId);
     }
-    this.rooms.set(projectId, room);
-    // A fresh room has no unsaved Yjs state yet. Delaying state persistence
-    // avoids a large synchronous write on the first connection; subsequent
-    // updates schedule the normal atomic save.
-    return room;
   }
 
   private attachConnection(room: Room, socket: WebSocket, user: UserRow, sessionId: string): void {
-    if (socket.readyState !== WebSocket.OPEN) return;
+    if (this.closed) {
+      socket.close(1012, "Collaboration service is shutting down");
+      return;
+    }
+    if (this.rooms.get(room.projectId) !== room) {
+      socket.close(1013, "Collaboration state changed; retry required");
+      return;
+    }
+    if (socket.readyState !== WebSocket.OPEN) {
+      this.scheduleRoomCleanup(room);
+      return;
+    }
     // A room can take time to initialize. Recheck before sending any data.
     const active = this.activeSessionStatement.get(sessionId, user.id, new Date().toISOString());
     const account = this.userByIdStatement.get(user.id);
@@ -1440,11 +1482,13 @@ export class CollaborationService {
     }
     if (!this.lookupProjectAccess(room.projectId, account)) {
       socket.close(1008, "Project access denied");
+      this.scheduleRoomCleanup(room);
       return;
     }
-    const maintenanceReason = this.maintenanceProjects.get(room.projectId);
+    const maintenanceReason = this.maintenanceProjects.get(room.projectId) ?? room.maintenanceReason;
     if (maintenanceReason) {
       socket.close(1013, `Project is temporarily unavailable: ${maintenanceReason}`);
+      if (room.connections.size === 0) this.destroyRoom(room, false);
       return;
     }
     if (room.connections.size >= MAX_PROJECT_SESSIONS) {
@@ -1460,20 +1504,14 @@ export class CollaborationService {
       socket, user: account, session, sessionTimer: null, awarenessClientId: null, protocolVerified: false,
       wantsAgentReview: false, wantsMetadata: false, protocolTimer: null
     };
-    room.connections.add(connection);
-    socket.binaryType = "arraybuffer";
-    socket.on("message", (data) => {
+    const onMessage = (data: RawData) => {
       try {
         this.handleMessage(room, connection, rawData(data));
       } catch {
         socket.close(1003, "Invalid collaboration message");
       }
-    });
-    socket.on("close", () => this.disconnect(room, connection));
-    socket.on("error", () => this.disconnect(room, connection));
-    connection.protocolTimer = setTimeout(() => {
-      if (!connection.protocolVerified) socket.close(4001, "Reload required");
-    }, 10_000);
+    };
+    const onDisconnect = () => this.disconnect(room, connection);
     const expire = () => {
       const remaining = session.expiresAt - Date.now();
       if (remaining > 0) {
@@ -1485,8 +1523,25 @@ export class CollaborationService {
         this.disconnect(room, connection);
       }
     };
-    expire();
-    send(socket, protocolMessage(room.epoch));
+    room.connections.add(connection);
+    try {
+      socket.binaryType = "arraybuffer";
+      socket.on("message", onMessage);
+      socket.on("close", onDisconnect);
+      socket.on("error", onDisconnect);
+      connection.protocolTimer = setTimeout(() => {
+        if (!connection.protocolVerified) socket.close(4001, "Reload required");
+      }, 10_000);
+      expire();
+      if (room.connections.has(connection)) send(socket, protocolMessage(room.epoch));
+    } catch (error) {
+      // A failed handshake may never produce a close event.
+      this.disconnect(room, connection);
+      socket.off("message", onMessage);
+      socket.off("close", onDisconnect);
+      socket.off("error", onDisconnect);
+      throw error;
+    }
   }
 
   private trackedText(room: Room, filePath: string): Y.Text {
@@ -1631,6 +1686,7 @@ export class CollaborationService {
     const current = this.lookupProjectAccess(room.projectId, refreshedUser);
     if (!current) {
       connection.socket.close(1008, "Project access revoked");
+      this.disconnect(room, connection);
       return;
     }
     const decoder = decoding.createDecoder(bytes);
@@ -2095,7 +2151,7 @@ export class CollaborationService {
     if (room.connections.size === 0 && !room.cleanupTimer) {
       room.cleanupTimer = setTimeout(() => {
         room.cleanupTimer = null;
-        this.destroyRoom(room);
+        this.destroyRoom(room, !this.maintenanceProjects.has(room.projectId) && !room.maintenanceReason);
       }, ROOM_IDLE_MS);
     }
   }

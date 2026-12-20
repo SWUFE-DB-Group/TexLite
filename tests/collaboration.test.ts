@@ -1475,7 +1475,7 @@ describe("project collaboration", () => {
       else await app.inject({ method: "POST", url: "/api/auth/logout", headers: { cookie } });
       release();
       await connecting;
-      expect(closeCode).toBe(operation === "project reset" ? 1011 : 1008);
+      expect(closeCode).toBe(operation === "project reset" ? 1013 : 1008);
       expect(service.stats()).toMatchObject({ sessions: 0, initializing: 0 });
       if (operation === "project reset") expect(service.stats().rooms).toBe(0);
     } finally {
@@ -2877,6 +2877,200 @@ describe("project collaboration", () => {
       diskTextSpy.mockRestore();
       peer.doc.destroy();
       service.destroy();
+    }
+  });
+
+  it("disposes a partially hydrated room when reading recovery records fails", async () => {
+    const created = await app.inject({
+      method: "POST", url: "/api/projects", headers: { cookie: adminCookie }, payload: { name: "Recovery failure" }
+    });
+    const projectId = created.json().project.id as string;
+    const user = db.prepare("SELECT * FROM users WHERE id = ?").get(adminId) as UserRow;
+    const statePath = collaborationStatePath(config, projectId);
+    const persisted = new Y.Doc();
+    fs.mkdirSync(path.dirname(statePath), { recursive: true });
+    fs.writeFileSync(statePath, Y.encodeStateAsUpdate(persisted));
+    persisted.destroy();
+
+    const service = new CollaborationService(config, db);
+    const internals = service as unknown as {
+      loadDiskOverrides: (id: string) => unknown[];
+      loadRoomBootstrap: (id: string) => Promise<{ doc: Y.Doc }>;
+    };
+    const load = vi.spyOn(internals, "loadRoomBootstrap");
+    const overrides = vi.spyOn(internals, "loadDiskOverrides").mockImplementationOnce(() => { throw new Error("database busy"); });
+    const failed = createFakeSocketPeer();
+    const retry = createFakeSocketPeer();
+    const close = vi.spyOn(failed.socket, "close");
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const timers = vi.getTimerCount();
+      await service.connect(failed.socket, projectId, user, sessionId(adminCookie));
+      expect(overrides).toHaveBeenCalledOnce();
+      expect(close).toHaveBeenCalledWith(1011, expect.any(String));
+      expect(service.stats()).toMatchObject({ rooms: 0, sessions: 0, initializing: 0 });
+      expect((await load.mock.results[0].value).doc.isDestroyed).toBe(true);
+      expect(vi.getTimerCount()).toBe(timers);
+      await service.connect(retry.socket, projectId, user, sessionId(adminCookie));
+      expect(service.stats()).toMatchObject({ rooms: 1, sessions: 1 });
+    } finally {
+      retry.close();
+      service.destroy();
+      failed.doc.destroy();
+      retry.doc.destroy();
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(["cold", "hot"])("rolls back a failed protocol send in a %s room before the socket closes", async (mode) => {
+    const created = await app.inject({
+      method: "POST", url: "/api/projects", headers: { cookie: adminCookie }, payload: { name: "Handshake failure " + mode }
+    });
+    const projectId = created.json().project.id as string;
+    const user = db.prepare("SELECT * FROM users WHERE id = ?").get(adminId) as UserRow;
+    const service = new CollaborationService(config, db);
+    const failed = createFakeSocketPeer();
+    const retry = createFakeSocketPeer();
+    // A real close handshake does not synchronously emit the close event.
+    const close = vi.spyOn(failed.socket, "close").mockImplementation(() => {});
+    vi.spyOn(failed.socket, "send").mockImplementationOnce(() => { throw new Error("send failed"); });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      if (mode === "hot") await service.prepareSourceEditRoom(projectId);
+      await service.connect(failed.socket, projectId, user, sessionId(adminCookie));
+      expect(close).toHaveBeenCalledWith(1011, expect.any(String));
+      expect(service.stats()).toMatchObject({ rooms: 1, sessions: 0, initializing: 0 });
+      expect(failed.socket.listenerCount("message")).toBe(0);
+      vi.advanceTimersByTime(30_000);
+      expect(close).toHaveBeenCalledOnce();
+      expect(service.stats().rooms).toBe(0);
+      await service.connect(retry.socket, projectId, user, sessionId(adminCookie));
+      failed.socket.emit("close");
+      expect(service.stats()).toMatchObject({ rooms: 1, sessions: 1 });
+      retry.doc.getText("source:main.tex").insert(0, "% retry\n");
+      expect(service.flushProject(projectId)?.ok).toBe(true);
+    } finally {
+      retry.close();
+      service.destroy();
+      failed.doc.destroy();
+      retry.doc.destroy();
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    "socket-closed",
+    "access-revoked",
+    "generation-changed",
+    "generation-during-load",
+    "maintenance-during-load",
+    "maintenance-after-create"
+  ] as const)("cleans up or removes empty rooms when connect() aborts on %s", async (scenario) => {
+    const created = await app.inject({
+      method: "POST", url: "/api/projects", headers: { cookie: adminCookie }, payload: { name: `Connect race ${scenario}` }
+    });
+    const projectId = created.json().project.id as string;
+    const member = await createUser(app, adminCookie, `race-${scenario}-${randomUUID().slice(0, 6)}`, "Race Member");
+    expect((await app.inject({
+      method: "PUT", url: `/api/projects/${projectId}/members/${member.id}`, headers: { cookie: adminCookie },
+      payload: { permission: "edit" }
+    })).statusCode).toBe(200);
+    const memberCookie = await login(app, (db.prepare("SELECT username FROM users WHERE id = ?").get(member.id) as { username: string }).username, "reader-password");
+    const memberUser = db.prepare("SELECT * FROM users WHERE id = ?").get(member.id) as UserRow;
+    const adminUser = db.prepare("SELECT * FROM users WHERE id = ?").get(adminId) as UserRow;
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const service = new CollaborationService(config, db);
+    let release!: () => void;
+    let started!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const loadStarted = new Promise<void>((resolve) => { started = resolve; });
+    const internals = service as unknown as {
+      loadRoomBootstrap: (id: string) => Promise<unknown>;
+      createRoom: (id: string, bootstrap: unknown) => unknown;
+      rooms: Map<string, { doc: Y.Doc }>;
+    };
+    const originalLoad = internals.loadRoomBootstrap.bind(service);
+    vi.spyOn(internals, "loadRoomBootstrap").mockImplementation(async (id) => {
+      started();
+      await gate;
+      return originalLoad(id);
+    });
+    const originalCreate = internals.createRoom.bind(service);
+    if (scenario === "generation-changed" || scenario === "maintenance-after-create") {
+      vi.spyOn(internals, "createRoom").mockImplementation((id, bootstrap) => {
+        const room = originalCreate(id, bootstrap);
+        if (scenario === "generation-changed") service.invalidateSourceTree(id, "figure.png");
+        else service.beginMaintenance(id, "restore");
+        return room;
+      });
+    }
+
+    let readyState: number = WebSocket.OPEN;
+    let closeCode: number | null = null;
+    const socket = {
+      get readyState() { return readyState; },
+      close: (code: number) => {
+        closeCode = code;
+        readyState = WebSocket.CLOSED;
+      }
+    } as unknown as WebSocket;
+
+    try {
+      const connecting = service.connect(socket, projectId, memberUser, sessionId(memberCookie));
+      await loadStarted;
+
+      if (scenario === "socket-closed") {
+        readyState = WebSocket.CLOSED;
+      } else if (scenario === "access-revoked") {
+        db.prepare("DELETE FROM project_members WHERE project_id = ? AND user_id = ?").run(projectId, member.id);
+      } else if (scenario === "generation-during-load") {
+        service.invalidateSourceTree(projectId, "figure.png");
+      } else if (scenario === "maintenance-during-load") {
+        service.beginMaintenance(projectId, "restore");
+      }
+
+      release();
+      await connecting;
+
+      const expectedClose = scenario === "socket-closed"
+        ? 1000
+        : scenario === "access-revoked"
+          ? 1008
+          : 1013;
+      expect(closeCode).toBe(expectedClose);
+      expect(service.stats()).toMatchObject({ sessions: 0, initializing: 0 });
+
+      if (scenario === "generation-during-load" || scenario === "maintenance-during-load" || scenario === "maintenance-after-create") {
+        // Never leave a disposed zombie room registered in this.rooms during maintenance.
+        expect(service.stats().rooms).toBe(0);
+        expect(internals.rooms.has(projectId)).toBe(false);
+        if (scenario !== "generation-during-load") service.endMaintenance(projectId);
+
+        // A subsequent connection after invalidation must hydrate a healthy room cleanly.
+        vi.restoreAllMocks();
+        const peer = createFakeSocketPeer();
+        try {
+          await service.connect(peer.socket, projectId, adminUser, sessionId(adminCookie));
+          expect(service.stats()).toMatchObject({ rooms: 1, sessions: 1 });
+          peer.doc.getText("source:main.tex").insert(0, "% after maintenance\n");
+          expect(service.flushProject(projectId)?.ok).toBe(true);
+        } finally {
+          peer.close();
+          peer.doc.destroy();
+        }
+      } else {
+        // An empty room left behind by a failed attach/connect must be evicted on idle timeout.
+        expect(service.stats().rooms).toBe(1);
+        vi.advanceTimersByTime(30_000);
+        expect(service.stats().rooms).toBe(0);
+      }
+    } finally {
+      vi.restoreAllMocks();
+      service.destroy();
+      vi.useRealTimers();
     }
   });
 });
