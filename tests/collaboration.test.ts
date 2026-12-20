@@ -1249,6 +1249,37 @@ describe("project collaboration", () => {
     }
   });
 
+  it("reports missed path retirements even when the latest filesEvent is an update", async () => {
+    const created = await app.inject({
+      method: "POST", url: "/api/projects", headers: { cookie: adminCookie }, payload: { name: "Undo history" }
+    });
+    const projectId = created.json().project.id as string;
+    const service = new CollaborationService(config, db);
+    const user = db.prepare("SELECT * FROM users WHERE id = ?").get(adminId) as UserRow;
+    const handshake = async (cursor: string) => {
+      const snapshot: Record<string, unknown> = {};
+      const peer = createFakeSocketPeer(snapshot, cursor);
+      try {
+        await service.connect(peer.socket, projectId, user, sessionId(adminCookie));
+        return snapshot;
+      } finally { peer.close(); peer.doc.destroy(); }
+    };
+    try {
+      const first = await handshake("");
+      const initial = first.undoRevision as string;
+      expect(initial).toEqual(expect.any(String));
+      expect((await handshake(initial)).retiredPaths).toEqual([]);
+      service.removePath(projectId, "a.tex");
+      service.movePath(projectId, "old", "renamed", adminId);
+      service.invalidateSourceTree(projectId, "a.tex");
+      const replay = await handshake(initial);
+      expect(replay.filesEvent).toMatchObject({ kind: "update", path: "a.tex" });
+      expect(replay.retiredPaths).toEqual(["a.tex", "old"]);
+      expect((await handshake(replay.undoRevision as string)).retiredPaths).toEqual([]);
+      expect((await handshake("expired")).retiredPaths).toBeNull();
+    } finally { service.destroy(); }
+  });
+
   it("sends metadata snapshots and updates directly to readers without accepting cached source edits", async () => {
     const created = await app.inject({
       method: "POST", url: "/api/projects", headers: { cookie: adminCookie }, payload: { name: "Read-only metadata" }
@@ -2708,7 +2739,7 @@ describe("project collaboration", () => {
   });
 });
 
-function createFakeSocketPeer(metadata?: Record<string, unknown>): {
+function createFakeSocketPeer(metadata?: Record<string, unknown>, undoRevision?: string): {
   socket: WebSocket;
   doc: Y.Doc;
   close: () => void;
@@ -2734,6 +2765,7 @@ function createFakeSocketPeer(metadata?: Record<string, unknown>): {
         if (metadata) {
           encoding.writeVarUint(ack, 0);
           encoding.writeVarUint(ack, 1);
+          if (undoRevision !== undefined) encoding.writeVarString(ack, undoRevision);
         }
         emitter.emit("message", encoding.toUint8Array(ack));
         const sync = encoding.createEncoder();

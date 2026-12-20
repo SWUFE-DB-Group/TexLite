@@ -14,7 +14,7 @@ import {
 import {
   acceptCompletion, autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap
 } from "@codemirror/autocomplete";
-import { yCollab, yUndoManagerKeymap } from "y-codemirror.next";
+import { yCollabBinding, yCollabUndoKeymap } from "./yCollabBinding";
 import * as Y from "yjs";
 import type { Awareness } from "y-protocols/awareness";
 import type { Comment, LatexCompletionIndex } from "./types";
@@ -141,12 +141,12 @@ const activeSpellCheckIssueMarks = StateField.define<DecorationSet>({
 /** The parts of an editor that depend on whether it can be edited right now. */
 function editabilityExtensions(readOnly: boolean, hasCollaborativeUndo: boolean) {
   return [EditorState.readOnly.of(readOnly), ...(hasCollaborativeUndo ? [
-    readOnly ? blockNativeHistory : keymap.of(yUndoManagerKeymap)
+    readOnly ? blockNativeHistory : keymap.of(yCollabUndoKeymap)
   ] : [])];
 }
 
-// yCollab handles native Undo/Redo (e.g. the browser's Edit menu) separately
-// from its keymap, without consulting EditorState.readOnly.
+// Block native Undo/Redo (e.g. the browser's Edit menu) while read-only so it
+// never falls through to browser-managed input history.
 const blockNativeHistory = Prec.high(EditorView.domEventHandlers({
   beforeinput(event) {
     return event.inputType === "historyUndo" || event.inputType === "historyRedo";
@@ -324,7 +324,7 @@ export function LatexEditor({
         keymap.of([...(isLatexFile ? [{ key: "Backspace", run: deleteLatexEscapedPair }] : []), ...closeBracketsKeymap, ...completionKeymap,
           ...(isLatexFile ? [{ key: "Enter", run: enterLatexEnvironmentBody }] : []), ...editorSearchKeymap, ...foldKeymap,
           ...defaultKeymap, indentWithTab, ...(collaboration ? [] : historyKeymap)]),
-        ...(collaboration ? [yCollab(collaboration.text, collaboration.awareness, { undoManager: undoManager ?? false })] : []),
+        ...(collaboration ? [yCollabBinding(collaboration.text, collaboration.awareness, { undoManager: undoManager ?? false })] : []),
         editability.current.of(editabilityExtensions(readOnly, Boolean(undoManager))), appearance.current.of(editorAppearance(preferences, nativeSpellCheck, theme)),
         nativeSpellIgnores.current.of(nativeSpellIgnoresExtension),
         EditorView.domEventHandlers({

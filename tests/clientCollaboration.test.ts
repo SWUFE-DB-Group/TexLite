@@ -343,4 +343,92 @@ describe("collaboration in the browser", () => {
     session.provider.emit("status", [{ status: "disconnected" }]);
     expect(session.compileStates()).toEqual({});
   });
+
+  it("releases doc callbacks and retained deletions on path retirement and permission loss", () => {
+    const session = openProject();
+    const text = session.getText("a.tex");
+    const onDestroy = vi.fn();
+    session.doc.on("destroy", onDestroy);
+    const count = (event: string) => session.doc._observers.get(event)?.size ?? 0;
+    const before = [count("destroy"), count("afterTransaction")];
+    for (let i = 0; i < 30; i++) {
+      session.doc.transact(() => text.insert(0, "x".repeat(4096)), session.provider);
+      const manager = session.getUndoManager("a.tex");
+      text.delete(0, text.length);
+      expect(manager.canUndo()).toBe(true);
+      if (i % 2) {
+        session.setPermission("read");
+        session.setPermission("edit");
+      } else session.releaseUndoManagers("a.tex");
+      expect(manager.canUndo()).toBe(false);
+      expect(manager.canRedo()).toBe(false);
+      expect([count("destroy"), count("afterTransaction")]).toEqual(before);
+    }
+    for (let item = text._start; item; item = item.right) {
+      expect(item.keep).toBe(false);
+      expect(item.content.getContent()).toEqual([]);
+    }
+    expect(session.doc._observers.get("destroy")?.has(onDestroy)).toBe(true);
+  });
+
+  it("does not resurrect deleted text in a same-name replacement after a missed delete", () => {
+    const session = openProject();
+    const metadata = (patch: object) => {
+      const packet = encoding.createEncoder();
+      encoding.writeVarString(packet, JSON.stringify(patch));
+      receive(session, CollaborationMessageType.Metadata, packet);
+    };
+    metadata({ undoRevision: "first", retiredPaths: [] });
+    const text = session.getText("a.tex");
+    session.doc.transact(() => text.insert(0, "OLD TEXT"), session.provider);
+    const original = session.getUndoManager("a.tex");
+    const sibling = session.getUndoManager("b.tex");
+    session.applyTextEdits("a.tex", [{ from: 0, to: 4, replacement: "" }]);
+    expect(original.canUndo()).toBe(true);
+    session.provider.emit("status", [{ status: "disconnected" }]);
+    metadata({ undoRevision: "first", retiredPaths: [] });
+    expect(session.getUndoManager("a.tex")).toBe(original);
+    expect(original.canUndo()).toBe(true);
+    const server = new Y.Doc();
+    try {
+      Y.applyUpdate(server, Y.encodeStateAsUpdate(session.doc));
+      const replacement = server.getText("source:a.tex");
+      replacement.delete(0, replacement.length);
+      replacement.insert(0, "NEW FILE");
+      session.provider.emit("status", [{ status: "disconnected" }]);
+      metadata({ undoRevision: "second", retiredPaths: ["a.tex"],
+        filesEvent: { kind: "update", path: "a.tex", revision: "recreated" } });
+      Y.applyUpdate(session.doc, Y.encodeStateAsUpdate(server), session.provider);
+      expect(original.canUndo()).toBe(false);
+      expect(session.getUndoManager("a.tex").undo()).toBeNull();
+      expect(text.toString()).toBe("NEW FILE");
+      expect(session.getUndoManager("b.tex")).toBe(sibling);
+      metadata({ filesEvent: { kind: "move", source: "b.tex", destination: "c.tex", revision: "third" } });
+      metadata({ filesEvent: { kind: "update", path: "b.tex", revision: "other" } });
+      expect(session.getUndoManager("b.tex")).not.toBe(sibling);
+      const manager = session.getUndoManager("a.tex");
+      text.insert(0, "edit");
+      manager.undo();
+      expect(manager.canRedo()).toBe(true);
+      metadata({ undoRevision: "unknown", retiredPaths: null });
+      expect(manager.canRedo()).toBe(false);
+    } finally { server.destroy(); }
+  });
+
+  it("destroys and releases cached undo managers for moved or deleted paths only", () => {
+    const session = openProject();
+    const afterTxCount = () => (session.doc as unknown as { _observers: Map<string, Set<unknown>> })._observers.get("afterTransaction")?.size ?? 0;
+    const baseline = afterTxCount();
+    const intro = session.getUndoManager("chapters/intro.tex");
+    const body = session.getUndoManager("chapters/sub/body.tex");
+    const sibling = session.getUndoManager("chapters-extra/notes.tex");
+    expect(afterTxCount()).toBe(baseline + 3);
+    expect(session.getUndoManager("chapters/intro.tex")).toBe(intro);
+
+    session.releaseUndoManagers("chapters");
+    expect(afterTxCount()).toBe(baseline + 1);
+    expect(session.getUndoManager("chapters-extra/notes.tex")).toBe(sibling);
+    expect(session.getUndoManager("chapters/intro.tex")).not.toBe(intro);
+    expect(session.getUndoManager("chapters/sub/body.tex")).not.toBe(body);
+  });
 });

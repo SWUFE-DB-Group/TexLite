@@ -5,6 +5,8 @@ import { EditorView } from "@codemirror/view";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 import { Awareness } from "y-protocols/awareness";
+import { YRange } from "y-codemirror.next";
+import { Y_COLLAB_SELECTION_META_KEY } from "../src/client/yCollabBinding";
 import { defaultEditorPreferences } from "../src/client/editorPreferences";
 import { WorkspaceEditorPanel, type WorkspaceEditorPanelProps } from "../src/client/workspace/WorkspaceEditorPanel";
 import { FileFormatConfirmation, useFileFormatConfirmation } from "../src/client/workspace/FileFormatConfirmation";
@@ -319,6 +321,105 @@ describe("workspace collaboration undo", () => {
     expect(view()).toBe(current);
     await pressUndoKey();
     expect(text.toString()).toBe(initial);
+  });
+
+  it("captures the next selection after typing and a remote insertion", async () => {
+    await render(false);
+    await act(async () => vi.dynamicImportSettled());
+    const editor = view();
+    await act(async () => editor.dispatch({ selection: { anchor: 9 } }));
+    await act(async () => editor.dispatch({ changes: { from: 9, insert: "abc" }, selection: { anchor: 12 } }));
+    manager.stopCapturing();
+    await act(async () => doc.transact(() => text.insert(0, ">>"), "remote"));
+    expect(editor.state.selection.main.head).toBe(14);
+    await act(async () => editor.dispatch({ changes: { from: 14, insert: "!" }, selection: { anchor: 15 } }));
+    await pressUndoKey();
+    expect(editor.state.selection.main.head).toBe(14);
+    await pressUndoKey();
+    expect(text.toString()).toBe(">>" + initial);
+    expect(editor.state.selection.main.head).toBe(11);
+  });
+
+  it("does not leak Y.UndoManager listeners across remounts or pin destroyed EditorView instances in stack metadata", async () => {
+    const observerCount = (eventName: string) => {
+      const observers = (doc as unknown as { _observers: Map<string, Set<unknown>> })._observers;
+      return observers.get(eventName)?.size ?? 0;
+    };
+    const otherText = doc.getText("source:notes.txt");
+    otherText.insert(0, "Secondary notes\n");
+    const baselineAfterTx = observerCount("afterTransaction");
+    const baselineBeforeTx = observerCount("beforeTransaction");
+    const baselineTrackedOrigins = manager.trackedOrigins.size;
+
+    // Mount read-only (no undoManager): must not allocate any hidden Y.UndoManager.
+    await render(true, { undoManager: undefined });
+    await act(async () => vi.dynamicImportSettled());
+    expect(observerCount("afterTransaction")).toBe(baselineAfterTx);
+    expect(observerCount("beforeTransaction")).toBe(baselineBeforeTx);
+
+    // Mount writable editor, move caret, make an edit, then cycle tabs multiple times.
+    await render(false);
+    const firstView = view();
+    await act(async () => firstView.dispatch({ selection: { anchor: 9 } }));
+    await act(async () => firstView.dispatch({ changes: { from: 9, insert: "edited " }, selection: { anchor: 16 } }));
+    manager.stopCapturing();
+    expect(text.toString()).toBe("Original edited source\n");
+    expect(manager.undoStack).toHaveLength(1);
+
+    for (let cycle = 0; cycle < 4; cycle += 1) {
+      await render(false, { activeFile: "notes.txt", loadedFile: "notes.txt", collaborativeText: otherText, undoManager: undefined });
+      await render(false);
+    }
+
+    // After cycling mounts, Y.Doc must not accumulate leaked Y.UndoManager listeners,
+    // and switching to a file without an undo manager must return counts to baseline.
+    await render(false, { activeFile: "notes.txt", loadedFile: "notes.txt", collaborativeText: otherText, undoManager: undefined });
+    expect(observerCount("afterTransaction")).toBe(baselineAfterTx);
+    expect(observerCount("beforeTransaction")).toBe(baselineBeforeTx);
+    expect(manager.trackedOrigins.size).toBe(baselineTrackedOrigins);
+
+    // Every stackItem.meta entry must be keyed by the stateless symbol and hold
+    // only a plain YRange (never a ViewPlugin, EditorView, or DOM node).
+    for (const item of [...manager.undoStack, ...manager.redoStack]) {
+      expect([...item.meta.keys()]).toEqual([Y_COLLAB_SELECTION_META_KEY]);
+      const stored = item.meta.get(Y_COLLAB_SELECTION_META_KEY);
+      expect(stored).toBeInstanceOf(YRange);
+      expect(stored.yanchor).toBe(stored.yhead);
+      expect(stored).not.toBe(firstView);
+      expect(typeof (stored as Record<string, unknown>).view).toBe("undefined");
+    }
+
+    // Remounting main.tex must still undo/redo the earlier edit AND restore selection.
+    await render(false);
+    const remountedView = view();
+    expect(remountedView).not.toBe(firstView);
+    await pressUndoKey();
+    expect(text.toString()).toBe(initial);
+    expect(remountedView.state.selection.main.head).toBe(9);
+    await pressUndoKey(true);
+    expect(text.toString()).toBe("Original edited source\n");
+    expect(remountedView.state.selection.main.head).toBe(0);
+
+    // Null-origin programmatic edits (like applyTextEdits) must also undo cleanly
+    // with pre-edit caret restoration and without feeding any leaked UndoManager.
+    await act(async () => remountedView.dispatch({ selection: { anchor: 4 } }));
+    await act(async () => doc.transact(() => text.insert(0, "% formatted\n")));
+    expect(text.toString()).toBe("% formatted\nOriginal edited source\n");
+    await pressUndoKey();
+    expect(text.toString()).toBe("Original edited source\n");
+    expect(remountedView.state.selection.main.head).toBe(4);
+
+    // Unmounting releases all plugin listeners and tracked origins.
+    await act(async () => root.render(null));
+    expect(observerCount("afterTransaction")).toBe(baselineAfterTx);
+    expect(observerCount("beforeTransaction")).toBe(baselineBeforeTx);
+    expect(manager.trackedOrigins.size).toBe(baselineTrackedOrigins);
+    const managerObservers = (manager as unknown as { _observers: Map<string, Set<unknown>> })._observers;
+    expect(managerObservers.get("stack-item-added")?.size ?? 0).toBe(0);
+    expect(managerObservers.get("stack-item-popped")?.size ?? 0).toBe(0);
+    const awarenessObservers = (awareness as unknown as { _observers: Map<string, Set<unknown>> })._observers;
+    expect(awarenessObservers.get("change")?.size ?? 0).toBe(0);
+    expect((text as unknown as { _eH: { l: unknown[] } })._eH.l).toHaveLength(0);
   });
 });
 

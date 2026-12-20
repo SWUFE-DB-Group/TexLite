@@ -143,6 +143,29 @@ export function writableDraftAvailability(
   };
 }
 
+// Yjs 13.6 registers an anonymous doc.destroy listener and does not remove
+// it in UndoManager.destroy(). This session explicitly owns manager disposal.
+// Detach only the listener(s) added by the synchronous constructor.
+function createFileUndoManager(text: Y.Text): Y.UndoManager {
+  const doc = text.doc!;
+  const existing = new Set(doc._observers.get("destroy"));
+  const manager = new Y.UndoManager(text);
+  for (const listener of doc._observers.get("destroy") ?? []) {
+    if (!existing.has(listener)) doc.off("destroy", listener);
+  }
+  return manager;
+}
+
+function disposeFileUndoManager(manager: Y.UndoManager): void {
+  const { doc } = manager;
+  const deletions = [...manager.undoStack, ...manager.redoStack].map((item) => item.deletions);
+  manager.clear();
+  manager.destroy();
+  // clear() removes keep flags, but Yjs normally only collects items deleted
+  // in the current transaction. Revisit the ranges this manager protected.
+  if (doc.gc && deletions.length) Y.tryGc(Y.mergeDeleteSets(deletions), doc.store, doc.gcFilter);
+}
+
 export class ProjectCollaboration {
   readonly doc = new Y.Doc();
   readonly provider: WebsocketProvider;
@@ -197,6 +220,7 @@ export class ProjectCollaboration {
    * items for the lifetime of the project page.
    */
   private readonly undoManagers = new Map<string, Y.UndoManager>();
+  private undoRevision = "";
   private liveCompileStates: SharedCompileStates = {};
   private readonly metaObserver: (event: Y.YMapEvent<unknown>, transaction: Y.Transaction) => void;
   private readonly localDraftTransactionObserver: (transaction: Y.Transaction) => void;
@@ -344,6 +368,7 @@ export class ProjectCollaboration {
       encoding.writeVarUint(acknowledgement, COLLABORATION_PROTOCOL_VERSION);
       encoding.writeVarUint(acknowledgement, 1); // Supports agent review invalidations.
       encoding.writeVarUint(acknowledgement, 1); // Supports direct server metadata.
+      encoding.writeVarString(acknowledgement, this.undoRevision);
       socket.send(encoding.toUint8Array(acknowledgement));
       const sync = encoding.createEncoder();
       encoding.writeVarUint(sync, MESSAGE_SYNC);
@@ -387,8 +412,27 @@ export class ProjectCollaboration {
       let payload: unknown;
       try { payload = JSON.parse(decoding.readVarString(decoder)); } catch { return; }
       if (!payload || typeof payload !== "object" || Array.isArray(payload)) return;
-      this.directMetadata = true;
       const patch = new Map<string, unknown>(Object.entries(payload));
+      // Process every invalidation before React can batch multiple filesEvent
+      // changes into a single render. A handshake includes missed paths even
+      // when the last event was an unrelated update or a same-name recreation.
+      const revision = patch.get("undoRevision");
+      if (typeof revision === "string") {
+        const paths = patch.get("retiredPaths");
+        if (paths === null) this.destroyUndoManagers();
+        else if (Array.isArray(paths)) {
+          for (const path of paths) if (typeof path === "string") this.releaseUndoManagers(path);
+        }
+        this.undoRevision = revision;
+      } else {
+        const event = patch.get("filesEvent") as Partial<FilesEvent> | undefined;
+        const path = event?.kind === "delete" ? event.path : event?.kind === "move" ? event.source : null;
+        if (path && typeof path === "string" && typeof event?.revision === "string" && event.revision !== this.undoRevision) {
+          this.releaseUndoManagers(path);
+          this.undoRevision = event.revision;
+        }
+      }
+      this.directMetadata = true;
       if (patch.has("compileStates")) {
         this.liveCompileStates = sharedCompileStates(patch.get("compileStates"));
         this.notifyCompileStateListeners();
@@ -476,9 +520,20 @@ export class ProjectCollaboration {
   getUndoManager(filePath: string): Y.UndoManager {
     const existing = this.undoManagers.get(filePath);
     if (existing) return existing;
-    const manager = new Y.UndoManager(this.getText(filePath));
+    const manager = createFileUndoManager(this.getText(filePath));
     this.undoManagers.set(filePath, manager);
     return manager;
+  }
+
+  releaseUndoManagers(rootPath: string): void {
+    const normalized = rootPath.replace(/^\/+|\/+$/g, "");
+    if (!normalized) return;
+    for (const [filePath, manager] of this.undoManagers) {
+      if (filePath === normalized || filePath.startsWith(`${normalized}/`)) {
+        disposeFileUndoManager(manager);
+        this.undoManagers.delete(filePath);
+      }
+    }
   }
 
   applyTextEdits(filePath: string, edits: ReadonlyArray<{ from: number; to: number; replacement: string }>): void {
@@ -830,7 +885,7 @@ export class ProjectCollaboration {
   }
 
   private destroyUndoManagers(): void {
-    for (const manager of this.undoManagers.values()) manager.destroy();
+    for (const manager of this.undoManagers.values()) disposeFileUndoManager(manager);
     this.undoManagers.clear();
   }
 

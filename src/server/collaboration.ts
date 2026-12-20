@@ -81,6 +81,8 @@ const MAX_FORMAT_LEASE_WAITERS = MAX_PROJECT_SESSIONS * 2;
 // collaborator's edit, so the resulting record remains attributable.
 const EDIT_SEGMENT_IDLE_MS = 30_000;
 const MAX_EDIT_SPANS_PER_STEP = 96;
+const MAX_UNDO_HISTORY_PROJECTS = 256;
+const MAX_RETIRED_PATHS = 128;
 // Completion notifications are useful only to browsers that were already
 // present when the operation finished. The database and retained manifests
 // are the authority for a later workspace open.
@@ -217,6 +219,9 @@ export class CollaborationService {
   private readonly rooms = new Map<string, Room>();
   private readonly maintenanceProjects = new Map<string, string>();
   private readonly roomInitializations = new Map<string, Promise<Room>>();
+  // Survives idle room eviction. Both dimensions are bounded; an expired
+  // cursor forces a conservative reset instead of trusting a reused path.
+  private readonly undoHistory = new Map<string, Array<{ revision: string; path: string }>>();
   private readonly projectGenerations = new Map<string, number>();
   private readonly snapshotBarriers = new Map<string, number>();
   private readonly pendingConnections = new Map<string, number>();
@@ -696,6 +701,7 @@ export class CollaborationService {
       return () => {
         this.invalidateProject(projectId);
         this.externalSources.get(projectId)?.moved(source, destination);
+        this.retireUndoPath(projectId, source);
         publish();
       };
     }
@@ -779,9 +785,10 @@ export class CollaborationService {
       room.lastModifiedUserId = userId;
       room.persistedRevision += 1;
       room.persistedAt = new Date().toISOString();
+      const revision = this.retireUndoPath(projectId, source);
       if (room.stateDirty) this.persistRoomState(room);
       else this.clearRecoveryRecords(projectId);
-      this.bumpFiles(room, { kind: "move", source, destination });
+      this.bumpFiles(room, { kind: "move", source, destination }, revision);
     };
   }
 
@@ -790,6 +797,7 @@ export class CollaborationService {
     const overrides = pathAndPrefixOverrides(filePath);
     this.externalSources.get(projectId)?.written([filePath]);
     this.onRemovePath?.(projectId, filePath);
+    const revision = this.retireUndoPath(projectId, filePath);
     const room = this.rooms.get(projectId);
     if (!room) {
       this.invalidateProject(projectId);
@@ -825,7 +833,7 @@ export class CollaborationService {
     room.persistedRevision += 1;
     room.persistedAt = new Date().toISOString();
     this.persistRoomState(room, overrides);
-    this.bumpFiles(room, { kind: "delete", path: filePath });
+    this.bumpFiles(room, { kind: "delete", path: filePath }, revision);
   }
 
   invalidateSourceTree(projectId: string, filePathInput?: string): void {
@@ -1110,6 +1118,7 @@ export class CollaborationService {
     this.snapshotBarriers.clear();
     this.pendingConnections.clear();
     this.historyWarnings.clear();
+    this.undoHistory.clear();
   }
 
   private initializeRoom(projectId: string, generation: number): Promise<Room> {
@@ -1623,7 +1632,9 @@ export class CollaborationService {
         connection.wantsMetadata = decoding.hasContent(decoder) && decoding.readVarUint(decoder) === 1;
         if (connection.wantsMetadata) {
           // Compile states follow separately with database-only runs included.
-          send(connection.socket, metadataMessage(room, EPHEMERAL_META_KEYS.filter((key) => key !== "compileStates")));
+          const cursor = decoding.hasContent(decoder) ? decoding.readVarString(decoder) : "";
+          const keys = EPHEMERAL_META_KEYS.filter((key) => key !== "compileStates");
+          send(connection.socket, metadataMessage(room, keys, this.undoSnapshot(room.projectId, cursor)));
         }
         this.sendSyncStep1(room, connection.socket);
         this.sendCompileStates(room, connection.socket);
@@ -2556,8 +2567,31 @@ export class CollaborationService {
     };
   }
 
-  private bumpFiles(room: Room, event: Record<string, string>): void {
-    room.doc.transact(() => room.meta.set("filesEvent", { ...event, revision: randomUUID() }), META_ORIGIN);
+  private undoSnapshot(projectId: string, cursor: string) {
+    const history = this.undoHistory.get(projectId) ?? [{ revision: randomUUID(), path: "" }];
+    this.undoHistory.delete(projectId);
+    this.undoHistory.set(projectId, history);
+    if (this.undoHistory.size > MAX_UNDO_HISTORY_PROJECTS) this.undoHistory.delete(this.undoHistory.keys().next().value!);
+    const index = history.findIndex((item) => item.revision === cursor);
+    return {
+      undoRevision: history[history.length - 1].revision,
+      retiredPaths: !cursor ? [] : index < 0 ? null : [...new Set(history.slice(index + 1).map((item) => item.path))]
+    };
+  }
+
+  private retireUndoPath(projectId: string, path: string): string {
+    const revision = randomUUID();
+    const history = this.undoHistory.get(projectId);
+    if (history) {
+      history.push({ revision, path });
+      // Retain the cursor immediately preceding the oldest replayable change.
+      if (history.length > MAX_RETIRED_PATHS + 1) history.shift();
+    }
+    return revision;
+  }
+
+  private bumpFiles(room: Room, event: Record<string, string>, revision: string = randomUUID()): void {
+    room.doc.transact(() => room.meta.set("filesEvent", { ...event, revision }), META_ORIGIN);
   }
 
   private destroyRoom(room: Room, persist = true): void {
@@ -2894,12 +2928,11 @@ function isConnectionOrigin(origin: unknown): origin is Connection {
   return Boolean(origin && typeof origin === "object" && "socket" in origin);
 }
 
-function metadataMessage(room: Room, keys: Iterable<string>): Uint8Array {
+function metadataMessage(room: Room, keys: Iterable<string>, snapshot?: { undoRevision: string; retiredPaths: string[] | null }): Uint8Array {
   const encoder = encoding.createEncoder();
   encoding.writeVarUint(encoder, CollaborationMessageType.Metadata);
-  encoding.writeVarString(encoder, JSON.stringify(Object.fromEntries(
-    Array.from(keys, (key) => [key, room.meta.get(key) ?? null])
-  )));
+  const patch = Object.fromEntries(Array.from(keys, (key) => [key, room.meta.get(key) ?? null]));
+  encoding.writeVarString(encoder, JSON.stringify({ ...patch, ...snapshot }));
   return encoding.toUint8Array(encoder);
 }
 

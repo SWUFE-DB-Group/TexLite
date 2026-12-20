@@ -671,6 +671,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
       const source = filesEvent.source;
       const destination = filesEvent.destination;
       cursorMemory.move(source, destination);
+      collaboration.releaseUndoManagers(source);
       const remap = (value: string) => value === source
         ? destination
         : value.startsWith(`${source}/`) ? `${destination}${value.slice(source.length)}` : value;
@@ -688,6 +689,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
     }
     if (filesEvent.kind === "delete" && filesEvent.path) {
       cursorMemory.remove(filesEvent.path);
+      collaboration.releaseUndoManagers(filesEvent.path);
       agentChanges.forgetPath(filesEvent.path);
       setDrawioPath((current) => current && pathContains(filesEvent.path!, current) ? null : current);
       setSelectedFolder((current) => current && pathContains(filesEvent.path!, current) ? null : current);
@@ -1102,8 +1104,15 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
     onProject: setProject,
     onActiveFile: setActiveFile,
     onActiveMainFile: setActiveMainFile,
-    onPathMoved: cursorMemory.move,
-    onPathDeleted: (path) => { cursorMemory.remove(path); agentChanges.forgetPath(path); },
+    onPathMoved: (source, destination) => {
+      collaboration.releaseUndoManagers(source);
+      cursorMemory.move(source, destination);
+    },
+    onPathDeleted: (path) => {
+      collaboration.releaseUndoManagers(path);
+      cursorMemory.remove(path);
+      agentChanges.forgetPath(path);
+    },
     beforeOpenFile: () => drawioEditor.current?.confirmClose() ?? Promise.resolve(true),
     getDrawioLockToken: () => drawioEditor.current?.getLockToken(),
     onDrawioOpen: () => setWorkspaceLayout("editor-only")
