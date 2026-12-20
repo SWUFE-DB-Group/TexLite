@@ -295,6 +295,66 @@ function argumentAt(state: EditorState, position: number, ancestors: readonly Sy
   return owner ? evaluateCommandArgument(state, owner, position) : null;
 }
 
+function isClosedDisplayMath(dollarMath: SyntaxNode): boolean {
+  const open = dollarMath.firstChild;
+  const display = open?.nextSibling;
+  const close = display?.nextSibling;
+  if (!open || open.name !== "Dollar" || !display || display.name !== "DisplayMath"
+    || !close || close.name !== "Dollar" || close.nextSibling !== null) {
+    return false;
+  }
+  const innerOpen = display.firstChild;
+  const innerClose = display.lastChild;
+  return Boolean(innerOpen && innerClose && innerOpen.name === "Dollar" && innerClose.name === "Dollar"
+    && innerClose.from > innerOpen.from && close.from === display.to);
+}
+
+// A blank line can force Lezer to end a math node with a recovery error.
+// The following formula tokens then appear as siblings, even across comments.
+function followsUnclosedMath(node: SyntaxNode): boolean {
+  const limit = node.from - MAX_LATEX_CONTEXT_LENGTH;
+  for (let prev = node.prevSibling; prev && prev.to >= limit; prev = prev.prevSibling) {
+    if (prev.name === "BracketMath" || prev.name === "ParenMath") return !!prev.lastChild?.type.isError;
+    if (prev.name === "KnownEnvironment") {
+      const env = prev.firstChild;
+      if (env?.name === "EquationEnvironment" || env?.name === "EquationArrayEnvironment") {
+        return !env.getChild("EndEnv");
+      }
+    }
+    if (prev.name === "EndEnv" || prev.name === "End") break;
+  }
+  return false;
+}
+
+/**
+ * True only when `position` sits inside an empty inline `$|$` pair rather than
+ * inside the opening/closing `$$` delimiter of display math (`$|$x$$`, `$$x$|$`,
+ * `$$|$$`) or another non-pair math context.
+ */
+export function isEmptyInlineDollarPairAt(state: EditorState, position: number, autoInserted = false): boolean {
+  if (position < 1 || position >= state.doc.length) return false;
+  if (state.sliceDoc(position - 1, position + 1) !== "$$") return false;
+  if ((position >= 2 && state.sliceDoc(position - 2, position - 1) === "$")
+    || state.sliceDoc(position + 1, position + 2) === "$") {
+    return false;
+  }
+  const after = state.sliceDoc(position + 1, position + 2);
+  if (after && !/[\s)\]}:;>,.]/.test(after)) return false;
+  const tree = contextTree(state, autoInserted ? position : Math.min(state.doc.length, position + MAX_LATEX_CONTEXT_LENGTH));
+  if (!tree) return false;
+  const ancestors: SyntaxNode[] = [];
+  for (let node: SyntaxNode | null = tree.resolveInner(position, -1); node; node = node.parent) ancestors.push(node);
+  if (regionAt(state, position, ancestors) !== "math") return false;
+  const dollarMath = ancestors.find((node) => node.name === "DollarMath");
+  if (!dollarMath || dollarMath.from !== position - 1) return false;
+  if (followsUnclosedMath(dollarMath)) return false;
+  if (autoInserted) return true;
+  // An inferred close at a partial parse boundary says nothing about the
+  // remainder of the display. Never consume a second dollar on that evidence.
+  if (tree.length < state.doc.length && dollarMath.to >= tree.length) return false;
+  return !isClosedDisplayMath(dollarMath);
+}
+
 /** One cursor-local query for editor features; no source-wide symbol scan. */
 export function latexContextAt(state: EditorState, position: number): LatexCursorContext {
   position = Math.max(0, Math.min(position, state.doc.length));

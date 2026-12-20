@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import { EditorState, Transaction } from "@codemirror/state";
+import { EditorState, Text, Transaction } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { history, undo } from "@codemirror/commands";
 import { latexAutoPair, latexAutoPairAtCursor, latexAutoPairInput, latexSkippedBracePair } from "../src/client/latexAutoPairs";
+import { latexEnvironmentBeginStart } from "../src/client/latexFolding";
 
 describe("LaTeX auto pairs", () => {
   it("does not flatten the document for ordinary input or skipped non-candidate braces", () => {
@@ -139,5 +140,18 @@ describe("LaTeX auto pairs", () => {
   it("does not react to replacements", () => {
     const source = "\\begin{itemize";
     expect(latexAutoPair(source, 0, source.length, "}")).toBeNull();
+  });
+
+  it("does not insert duplicate environment or delimiter closers on trailing space or tab", () => {
+    for (const key of [" ", "\t"]) {
+      const tabular = "\\begin{tabular}\n\t\n\\end{tabular}";
+      const cursor = "\\begin{tabular}".length;
+      expect(latexAutoPair(tabular, cursor, cursor, key)).toBeNull();
+      expect(latexAutoPair("\\begin{figure}", "\\begin{figure}".length, "\\begin{figure}".length, key)).toBeNull();
+      expect(latexAutoPair("\\left(", "\\left(".length, "\\left(".length, key)).toBeNull();
+    }
+    const spaced = Text.of(["\\begin{tabular}   ", "\t", "\\end{tabular}"]);
+    expect(latexEnvironmentBeginStart(spaced, "\\begin{tabular}   ".length)).toBe(0);
+    expect(latexEnvironmentBeginStart(spaced, spaced.line(2).to)).toBeNull();
   });
 });

@@ -1,15 +1,16 @@
 // @vitest-environment happy-dom
 import { closeBrackets } from "@codemirror/autocomplete";
+import { ensureSyntaxTree } from "@codemirror/language";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { describe, expect, it } from "vitest";
-import { deleteLatexEscapedPair, enterLatexEnvironmentBody, latexAutoPairInput, latexSkippedBracePair } from "../src/client/latexAutoPairs";
+import { deleteLatexEscapedPair, enterLatexEnvironmentBody, latexAutoPairInput, latexDollarPairState, latexSkippedBracePair } from "../src/client/latexAutoPairs";
 import { latexLanguage } from "../src/client/latexLanguage";
 
 function editor(marked: string): EditorView {
   const anchor = marked.indexOf("|");
   return new EditorView({ state: EditorState.create({ doc: marked.replace("|", ""), selection: { anchor },
-    extensions: [latexLanguage, EditorView.inputHandler.of(latexAutoPairInput), closeBrackets(), latexSkippedBracePair] }) });
+    extensions: [latexLanguage, EditorView.inputHandler.of(latexAutoPairInput), closeBrackets(), latexDollarPairState, latexSkippedBracePair] }) });
 }
 const type = (view: EditorView, text: string) => {
   const { from, to } = view.state.selection.main;
@@ -69,6 +70,81 @@ describe("escaped LaTeX delimiters", () => {
       expect(deleteLatexEscapedPair(empty)).toBe(true);
       expect(marked(empty)).toBe("a |");
     });
+
+    it.each(["a | b\n\n$$y$$", "a |. The result is $$x$$", "|\n$$y$$"])(
+      "remembers the actual inline pair before unrelated display math in %s", (source) => {
+        const view = editor(source);
+        type(view, "$");
+        expect(deleteLatexEscapedPair(view)).toBe(true);
+        expect(marked(view)).toBe(source);
+        view.destroy();
+      }
+    );
+
+    it("keeps the pair while editing its body but forgets it when converted to display math", () => {
+      const view = editor("| text $$y$$");
+      type(view, "$");
+      type(view, "x");
+      view.dispatch({ changes: { from: 1, to: 2 } });
+      expect(deleteLatexEscapedPair(view)).toBe(true);
+      expect(marked(view)).toBe("| text $$y$$");
+      type(view, "$");
+      view.dispatch({ changes: { from: 2, insert: " x $$" }, selection: { anchor: 1 } });
+      expect(deleteLatexEscapedPair(view)).toBe(false);
+      view.destroy();
+    });
+
+    it("protects a long display opener before and after the full formula is parsed", () => {
+      const view = editor("$|$ " + "x".repeat(14_000) + " $$");
+      expect(deleteLatexEscapedPair(view)).toBe(false);
+      expect(ensureSyntaxTree(view.state, view.state.doc.length, 500)).not.toBeNull();
+      expect(deleteLatexEscapedPair(view)).toBe(false);
+      view.destroy();
+    });
+
+    it.each(["equation", "align", "gather", "multline"])(
+      "does not pair-delete across parser recovery after blank lines in %s", (env) => {
+        const view = editor(`\\begin{${env}}\n\n% comment\n  x = $|$\n\\end{${env}}`);
+        expect(deleteLatexEscapedPair(view)).toBe(false);
+        view.destroy();
+      }
+    );
+
+    it.each([
+      ["$|$", "|"],
+      ["a $|$ b", "a | b"],
+      ["($|$)", "(|)"],
+      ["a $|$ $x$", "a | $x$"],
+      ["$$x$$ $|$", "$$x$$ |"]
+    ])("removes empty inline dollar pair at %s", (source, expected) => {
+      const view = editor(source);
+      expect(deleteLatexEscapedPair(view)).toBe(true);
+      expect(marked(view)).toBe(expected);
+    });
+
+    it.each([
+      "$|$x$$",
+      "$$x$|$",
+      "$|$\nx\n$$",
+      "$$\nx\n$|$",
+      "$$|$$",
+      "a $$$|$ b",
+      "a $|$$$ b",
+      "$|$x",
+      "$a$|$b$",
+      "\\$|$",
+      "% $|$",
+      "\\[ $|$ \\]",
+      "\\( $|$ \\)",
+      "\\[\n\n$|$\n\\]",
+      "\\(\n\n$|$\n\\)",
+      "\\begin{equation}\n\n$|$\n\\end{equation}",
+      "\\begin{equation}\n$|$\n\\end{equation}"
+    ])("does not delete two dollars at once in %s", (source) => {
+      const view = editor(source);
+      expect(deleteLatexEscapedPair(view)).toBe(false);
+      expect(marked(view)).toBe(source);
+    });
   });
 
   it("steps over the closer when it is typed by hand", () => {
@@ -91,6 +167,12 @@ describe("escaped LaTeX delimiters", () => {
     const view = editor("\\begin|");
     for (const text of ["{", "itemize", "}"]) type(view, text);
     expect(marked(view)).toBe("\\begin{itemize}\n  |\n\\end{itemize}");
+  });
+
+  it("does not duplicate \\end{...} when typing spaces or arguments after \\begin{tabular}", () => {
+    const view = editor("\\begin|");
+    for (const text of ["{", "tabular", "}", " ", "\t", "{", "cc", "}"]) type(view, text);
+    expect(view.state.doc.toString()).toBe("\\begin{tabular} \t{cc}\n  \n\\end{tabular}");
   });
 
   it("goes from the end of a begin line into its empty body", () => {

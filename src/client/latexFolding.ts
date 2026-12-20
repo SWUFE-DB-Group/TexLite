@@ -12,7 +12,7 @@ interface EnvironmentCommand {
 
 const environmentCommand = /^\\(begin|end)(?![A-Za-z@])/;
 const environmentName = /^[A-Za-z0-9@:_*.+\-]+$/;
-const incompleteBeginCommand = /\\begin\s*\{\s*[A-Za-z0-9@:_*.+\-]*\s*\}?$/;
+const incompleteBeginCommand = /\\begin\s*\{\s*[A-Za-z0-9@:_*.+\-]*\s*(?:\}[ \t]*)?$/;
 const environmentLookahead = 8_192;
 
 function isEscaped(source: string, index: number): boolean {

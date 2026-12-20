@@ -1,8 +1,8 @@
-import { EditorState, Text, Transaction } from "@codemirror/state";
+import { EditorState, StateEffect, StateField, Text, Transaction } from "@codemirror/state";
 import { indentUnit } from "@codemirror/language";
 import type { EditorView } from "@codemirror/view";
 import { latexOpaqueContextAt } from "../shared/latexLiterals";
-import { latexContextAt } from "./latex/context";
+import { isEmptyInlineDollarPairAt, latexContextAt } from "./latex/context";
 import { findReusableLatexEnvironmentEnd, latexEnvironmentBeginStart, latexEnvironmentTakesArguments } from "./latexFolding";
 
 export interface LatexAutoPair {
@@ -31,7 +31,7 @@ function lineContext(source: string, from: number, text: string): {
 
 function environmentMatch(context: ReturnType<typeof lineContext>): RegExpMatchArray | null {
   if (context.suffix.trim()) return null;
-  return context.prefix.match(/^([ \t]*)\\begin\s*\{\s*([A-Za-z][A-Za-z0-9*:_-]*)\s*\}\s*$/);
+  return context.prefix.match(/^([ \t]*)\\begin\s*\{\s*([A-Za-z][A-Za-z0-9*:_-]*)\s*\}$/);
 }
 
 function environmentPair(context: ReturnType<typeof lineContext>, match: RegExpMatchArray, unit: string): LatexAutoPair | null {
@@ -46,7 +46,7 @@ function environmentPair(context: ReturnType<typeof lineContext>, match: RegExpM
 
 function delimiterMatch(context: ReturnType<typeof lineContext>): RegExpMatchArray | null {
   if (context.suffix.trim()) return null;
-  return context.prefix.match(/^(.*\\left\s*)(\\[{}]|[()[\]|.])\s*$/);
+  return context.prefix.match(/^(.*\\left\s*)(\\[{}]|[()[\]|.])$/);
 }
 
 function delimiterPair(match: RegExpMatchArray): LatexAutoPair | null {
@@ -136,6 +136,25 @@ function escapedDelimiterInput(view: EditorView, from: number, to: number, text:
   return true;
 }
 
+// An empty inline pair and the opening of display math have identical text.
+// Remember the pair we actually inserted, including while its body is edited.
+// An edit outside the body invalidates the hint (e.g. typing a display formula).
+const insertedDollarPair = StateEffect.define<number>();
+export const latexDollarPairState = StateField.define<{ from: number; to: number } | null>({
+  create: () => null,
+  update(pair, tr) {
+    for (const effect of tr.effects) {
+      if (effect.is(insertedDollarPair)) return { from: effect.value, to: effect.value };
+    }
+    if (!pair || !tr.docChanged) return pair;
+    let inside = true;
+    tr.changes.iterChangedRanges((from, to) => {
+      if (from < pair.from || to > pair.to) inside = false;
+    });
+    return inside ? { from: pair.from, to: tr.changes.mapPos(pair.to, 1) } : null;
+  }
+});
+
 /**
  * `$` opens a pair only in ordinary text, where the parser says no math is open,
  * and steps over a closer already at the cursor. Elsewhere it is an ordinary character.
@@ -158,7 +177,10 @@ function dollarInput(view: EditorView, from: number, to: number, insert: () => T
   if (context.region !== "text" || (next && !/[\s)\]}:;>,.]/.test(next))) return false;
   const input = insert();
   const cursor = input.newSelection.main.head;
-  view.dispatch(view.state.update(input, { sequential: true, changes: { from: cursor, insert: "$" }, selection: { anchor: cursor }, annotations: Transaction.userEvent.of("input.type") }));
+  view.dispatch(view.state.update(input, {
+    sequential: true, changes: { from: cursor, insert: "$" }, selection: { anchor: cursor },
+    effects: insertedDollarPair.of(cursor), annotations: Transaction.userEvent.of("input.type")
+  }));
   return true;
 }
 
@@ -167,8 +189,9 @@ export function deleteLatexEscapedPair(view: EditorView): boolean {
   const { state } = view;
   const { main, ranges } = state.selection;
   if (state.readOnly || ranges.length !== 1 || !main.empty || main.head < 1) return false;
+  const pair = state.field(latexDollarPairState, false);
   if (state.sliceDoc(main.head - 1, main.head + 1) === "$$" && !followsActiveBackslash(state.doc, main.head - 1)
-    && latexContextAt(state, main.head).region === "math") {
+    && isEmptyInlineDollarPairAt(state, main.head, pair?.from === main.head && pair.to === main.head)) {
     view.dispatch({ changes: { from: main.head - 1, to: main.head + 1 }, scrollIntoView: true, userEvent: "delete.backward" });
     return true;
   }

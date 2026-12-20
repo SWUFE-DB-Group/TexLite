@@ -30,7 +30,7 @@ import { latexMathHover } from "./mathHover";
 import { latexCitationHover, type CitationHoverLabels } from "./citationHover";
 import { citationAuthorLabels } from "./citationAuthors";
 import { latexReferenceHover } from "./latexReferenceHover";
-import { deleteLatexEscapedPair, enterLatexEnvironmentBody, latexAutoPairInput, latexSkippedBracePair } from "./latexAutoPairs";
+import { deleteLatexEscapedPair, enterLatexEnvironmentBody, latexAutoPairInput, latexDollarPairState, latexSkippedBracePair } from "./latexAutoPairs";
 import { enterAfterCompleteLatexCommand, latexCompletions } from "./latexCompletions";
 import { isLatexEditorFile, loadTextFileLanguage } from "./textLanguages";
 import { loadVimSupport } from "./vimLoader";
@@ -294,7 +294,7 @@ export function LatexEditor({
         isBibtexFile ? [bibtexLanguage, ...createBibtexEditorExtensions(localizedBibtexMessages(t))] : isBstFile ? bstLanguage : isLatexFile ? latexLanguage : auxiliaryLanguage.current.of([]),
         ...(isLatexFile ? [syntaxHighlighting(latexHighlightStyle), latexSemanticHighlighting] : [syntaxHighlighting(editorGenericHighlightStyle)]),
         ...(isBibtexFile ? [syntaxHighlighting(bibtexHighlightStyle)] : []),
-        ...(isBibtexFile ? [] : [bracketMatching(), ...(isLatexFile ? [Prec.high(EditorView.inputHandler.of(latexAutoPairInput)), latexSkippedBracePair] : [])]),
+        ...(isBibtexFile ? [] : [bracketMatching(), ...(isLatexFile ? [Prec.high(EditorView.inputHandler.of(latexAutoPairInput)), latexDollarPairState, latexSkippedBracePair] : [])]),
         closeBrackets(), indentOnInput(), sourceCommentDecorations({
           label: t("editor.openSourceComment"), onOpen: (id, toggle) => onCommentClickRef.current(id, toggle)
         }), spellCheckIssueMarks.init((state) => {

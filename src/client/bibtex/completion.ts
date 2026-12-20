@@ -264,12 +264,24 @@ function valueCompletionResult(
       // changing a suppressed value needs the cheap update below.
       validFor: (next) => acceptsText(next) && (next === text ||
         !applications.has(next) && !hasNoOp),
-      update: (_current, from, to, context) => acceptsText(context.state.sliceDoc(from, to))
+      update: (_current, from, to, context) => context.pos >= from && context.pos <= to
+        && acceptsText(context.state.sliceDoc(from, to))
         ? resultAt(context, from, to) : null
     };
   };
   const result = resultAt(context, from, to);
   return result.options.length > 0 ? result : null;
+}
+
+function delimitedValueRange(
+  doc: { sliceString(from: number, to: number): string },
+  atom: SyntaxNode
+): { innerStart: number; innerEnd: number } {
+  const closeChar = atom.name === 'BracedValue' ? '}' : '"';
+  const innerStart = atom.from + 1;
+  const unclosed = atom.lastChild?.type.isError === true && atom.lastChild.to === atom.to;
+  const hasCloser = !unclosed && atom.to > innerStart && doc.sliceString(atom.to - 1, atom.to) === closeChar;
+  return { innerStart, innerEnd: hasCloser ? atom.to - 1 : atom.to };
 }
 
 function completeFieldValue(
@@ -290,27 +302,34 @@ function completeFieldValue(
   let from: number;
   let to = context.pos;
   let followsPersonSeparator = false;
-  if (isPersonField && atom) {
-    const innerStart = atom.from + 1;
-    const innerEnd = atom.to - (doc.sliceString(atom.to - 1, atom.to) === (atom.name === 'BracedValue' ? '}' : '"') ? 1 : 0);
+  if (atom && (atom.name === 'BracedValue' || atom.name === 'QuotedValue')) {
+    const { innerStart, innerEnd } = delimitedValueRange(doc, atom);
     if (context.pos < innerStart || context.pos > innerEnd) return null;
 
-    const separators = findTopLevelAndSeparators(doc.sliceString(innerStart, innerEnd));
-    const cursor = context.pos - innerStart;
-    const previous = [...separators].reverse().find((separator) => separator.to <= cursor);
-    const next = separators.find((separator) => separator.from >= cursor);
-    followsPersonSeparator = Boolean(previous);
-    from = innerStart + (previous?.to ?? 0);
-    to = innerStart + (next?.from ?? innerEnd - innerStart);
-  } else if (atom && (atom.name === 'BracedValue' || atom.name === 'QuotedValue')) {
-    const innerStart = atom.from + 1;
-    const innerEnd = atom.to - (doc.sliceString(atom.to - 1, atom.to) === (atom.name === 'BracedValue' ? '}' : '"') ? 1 : 0);
-    from = innerStart;
-    to = innerEnd;
+    if (isPersonField) {
+      const separators = findTopLevelAndSeparators(doc.sliceString(innerStart, innerEnd));
+      const cursor = context.pos - innerStart;
+      const previous = [...separators].reverse().find((separator) => separator.to <= cursor);
+      const next = separators.find((separator) => separator.from >= cursor);
+      followsPersonSeparator = Boolean(previous);
+      from = innerStart + (previous?.to ?? 0);
+      to = innerStart + (next?.from ?? innerEnd - innerStart);
+    } else {
+      from = innerStart;
+      to = innerEnd;
+    }
   } else if (atom) {
     from = atom.from;
     to = atom.to;
   } else {
+    const value = findAncestor(inside, 'Value');
+    if (value) {
+      // A gap between concatenated atoms is not an empty literal. Only offer
+      // another value after a trailing # with a genuinely missing operand.
+      let tail = value.lastChild;
+      while (tail && (tail.type.isError || tail.name === 'LineComment')) tail = tail.prevSibling;
+      if (tail?.name !== 'Concat' || context.pos < tail.to) return null;
+    }
     const match = context.matchBefore(/[A-Za-z0-9_:.\-/]*/);
     from = match ? match.from : context.pos;
   }
@@ -362,7 +381,7 @@ function completeFieldValue(
   }
 
   if (options.length === 0) return null;
-  const validValueText = preservesDelimiter ? /^[^"{}\n]*$/ : /^[^"{}%\n]*$/;
+  const validValueText = preservesDelimiter ? /^[^"{}\n]*$/ : /^[^"{}%#,\n]*$/;
   return valueCompletionResult(context, from, to, options,
     // Re-query after `and` instead of filtering the previous person's
     // cached choices against the entire growing author/editor list.
@@ -404,7 +423,7 @@ export function bibtexCompletionSource(context: CompletionContext): CompletionRe
   const field = findAncestor(node, 'Field');
   const fieldName = field?.getChild('FieldName');
   if (field && fieldName && /^\s*=\s*$/.test(context.state.sliceDoc(fieldName.to, context.pos))) {
-    return completeFieldValue(context, node);
+    return field.getChild('Value') ? null : completeFieldValue(context, node);
   }
 
   const entry = findAncestor(node, 'Entry');

@@ -118,4 +118,58 @@ describe("BibTeX completion quality", () => {
     expect(next.options.map((option) => option.label)).toContain("Grace Hopper");
     expect(next.from).toBe(position + 5);
   });
+
+  it.each([
+    "@article{source, year = {2025}}\n@article{target, journal = {Sci}▮}",
+    "@article{source, year = {2025}}\n@article{target, journal = \"Sci\"▮}",
+    "@article{source, year = {2025}}\n@article{target, month = {jan}▮}",
+    "@article{source, year = {2025}}\n@article{target, year = {2024}▮}",
+    "@article{source, year = {2025}}\n@article{target, journal = ▮{Sci}}"
+  ])("suppresses value completion outside closed delimiters: %s", (marked) => {
+    const position = marked.indexOf("▮");
+    const state = EditorState.create({ doc: marked.replace("▮", ""), extensions: [bibtexLanguage] });
+    expect(bibtexCompletionSource(new CompletionContext(state, position, false))).toBeNull();
+    expect(bibtexCompletionSource(new CompletionContext(state, position, true))).toBeNull();
+  });
+
+  it.each([
+    '{Sci} ▮# {ence}', '"Sci" ▮# macro', '{Sci} # ▮{ence}', '{Sci} #▮ "ence"',
+    '{Sci} # ▮macro', '{Sci} # ▮2026', '{Sci} # % note\n▮{ence}', '{A} # {B} ▮# {C}'
+  ])("does not complete in the gap of a concatenated value: %s", (expression) => {
+    const { state, position, result } = complete(`@article{target, journal = ${expression}}`);
+    expect(result).toBeNull();
+    expect(bibtexCompletionSource(new CompletionContext(state, position, false))).toBeNull();
+  });
+
+  it.each(['{Sci} # ▮', '"Sci" # ▮}', '{A} # {B} # ▮', '{Sci} # % note\n▮'])(
+    "offers a value for a missing concatenation operand: %s", (expression) => {
+      const { position, result } = complete(`@article{target, journal = ${expression}`);
+      expect(result?.from).toBe(position);
+      expect(result?.options.map((option) => option.label)).toContain("Nature");
+    }
+  );
+
+  it("invalidates a cached bare value when a concatenation starts", () => {
+    const { state, position, result } = complete("@article{target, journal = Na▮}");
+    const typed = state.update({ changes: { from: position, insert: "#" } }).state;
+    const validFor = result!.validFor as Exclude<CompletionResult["validFor"], RegExp | undefined>;
+    expect(validFor("Na#", result!.from, position + 1, typed)).toBe(false);
+    expect(updateResult(result!, typed, result!.from, position + 1)).toBeNull();
+  });
+
+  it("still completes inside unclosed quotes and unclosed nested braces, and closes cached results once cursor exits", () => {
+    const quotedJournal = complete("@article{target, journal = \"▮");
+    expect(quotedJournal.result?.options.map((option) => option.label)).toContain("Nature");
+
+    const quotedAuthor = complete("@article{source, author = {Ada Lovelace}}\n@article{target, author = \"▮");
+    expect(quotedAuthor.result?.options.map((option) => option.label)).toContain("Ada Lovelace");
+
+    const nestedBraces = complete("@article{source, journal = {Journal of {ACM} Computing}}\n@article{target, journal = {Journal of {ACM}▮");
+    expect(nestedBraces.result?.options.map((option) => option.label)).toContain("Journal of {ACM} Computing");
+
+    const { state, position, result } = complete("@article{target, journal = {Sci▮}}");
+    expect(result).not.toBeNull();
+    // Moving past the closing brace must invalidate the cached completion result.
+    expect(updateResult(result!, state, result!.from, result!.to!, position + 1)).toBeNull();
+  });
 });
