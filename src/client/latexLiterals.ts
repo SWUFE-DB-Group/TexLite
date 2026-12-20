@@ -1,4 +1,5 @@
 export {
+  createInlineLiteralReader,
   inlineLatexLiteralEnd,
   isLatexLiteralEnvironment,
   maskLatexComments,

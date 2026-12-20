@@ -1,5 +1,5 @@
 import type { Text } from "@codemirror/state";
-import { inlineLatexLiteralEnd, isLatexLiteralEnvironment, literalEnvironmentEnd } from "./latexLiterals";
+import { createInlineLiteralReader, isLatexLiteralEnvironment, literalEnvironmentEnd } from "./latexLiterals";
 import { maskLatexComments } from "../shared/latexLiterals";
 import { readLatexBalancedArgument, skipLatexTrivia } from "../shared/latexScanner";
 
@@ -28,6 +28,7 @@ function* environmentCommands(doc: Text, start = 0, literal: { name: string | nu
   for (let number = doc.lineAt(Math.min(start, doc.length)).number; number <= doc.lines; number++) {
     const line = doc.line(number);
     const text = line.text;
+    const readLiteral = createInlineLiteralReader(text);
     let cursor = Math.max(0, position - line.from);
     while (cursor < text.length) {
       if (literal.name) {
@@ -40,7 +41,7 @@ function* environmentCommands(doc: Text, start = 0, literal: { name: string | nu
       }
       if (text[cursor] === "%" && !isEscaped(text, cursor)) break;
       if (text[cursor] !== "\\" || isEscaped(text, cursor)) { cursor++; continue; }
-      const literalEnd = inlineLatexLiteralEnd(text, cursor, text.length);
+      const literalEnd = readLiteral(cursor);
       if (literalEnd !== null) { cursor = literalEnd; continue; }
       const match = environmentCommand.exec(text.slice(cursor));
       if (!match) { cursor++; continue; }

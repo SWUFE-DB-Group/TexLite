@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import { maskLatexComments } from "../shared/latexLiterals.js";
 import { findLatexSourceIncludes } from "../shared/latexDependencies.js";
-import { forEachLatexCommand, readLatexMandatoryArguments } from "../shared/latexScanner.js";
+import { createLatexArgumentCache, forEachLatexCommand, readLatexMandatoryArguments } from "../shared/latexScanner.js";
 import type { Config } from "./config.js";
 import { isStaticLatexInclude, latexPathLookup, resolveLatexInclude, toLatexIncludeDirective, type LatexIncludeDirective } from "./latexDocumentGraph.js";
 import { listProjectFilesAsync, resolveSourcePath, safeRelativePath, type FileEntry } from "./files.js";
@@ -123,11 +123,12 @@ function sourceFilePaths(entries: readonly FileEntry[]): Set<string> {
  */
 function scanOutlineSource(source: string): OutlineSourceEvent[] {
   const lineStarts = sourceLineStarts(source);
+  const cache = createLatexArgumentCache(source);
   const events: OutlineSourceEvent[] = [];
   forEachLatexCommand(source, (command) => {
     const level = levels.get(command.name);
     if (level === undefined) return;
-    const argument = readLatexMandatoryArguments(source, command.to, 1)[0];
+    const argument = readLatexMandatoryArguments(source, command.to, 1, cache)[0];
     if (!argument) return;
     const value = source.slice(argument.contentFrom, argument.contentTo);
     events.push({
@@ -137,8 +138,8 @@ function scanOutlineSource(source: string): OutlineSourceEvent[] {
       level,
       title: cleanTitle(maskLatexComments(value))
     });
-  });
-  for (const reference of findLatexSourceIncludes(source)) {
+  }, cache);
+  for (const reference of findLatexSourceIncludes(source, cache)) {
     const directive = toLatexIncludeDirective(reference);
     if (!isStaticLatexInclude(directive)) continue;
     events.push({

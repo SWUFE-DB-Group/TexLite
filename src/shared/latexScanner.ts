@@ -6,7 +6,7 @@
  */
 
 import {
-  inlineLatexLiteralEnd,
+  createInlineLiteralReader,
   literalEnvironmentEnd,
   literalEnvironmentNames
 } from "./latexLiterals.js";
@@ -26,6 +26,7 @@ export interface LatexArgumentSpan {
 
 export interface LatexArgumentCache {
   readonly source: string;
+  readonly readLiteral: (start: number) => number | null;
   braceMatches: Map<number, number> | null;
   bracketMatches: Map<number, number> | null;
 }
@@ -33,15 +34,7 @@ export interface LatexArgumentCache {
 const DIRECT_ARGUMENT_SCAN_LIMIT = 512;
 
 export function createLatexArgumentCache(source: string): LatexArgumentCache {
-  return { source, braceMatches: null, bracketMatches: null };
-}
-
-function maybeInlineLiteralEnd(source: string, index: number): number | null {
-  const next = source.charCodeAt(index + 1);
-  if (next !== 118 /* v */ && next !== 86 /* V */ && next !== 108 /* l */ && next !== 109 /* m */) {
-    return null;
-  }
-  return inlineLatexLiteralEnd(source, index);
+  return { source, readLiteral: createInlineLiteralReader(source), braceMatches: null, bracketMatches: null };
 }
 
 interface OpaqueScanSkip {
@@ -50,8 +43,8 @@ interface OpaqueScanSkip {
   headerBraceTo?: number;
 }
 
-function skipOpaqueInScan(source: string, index: number): OpaqueScanSkip | null {
-  const literalEnd = maybeInlineLiteralEnd(source, index);
+function skipOpaqueInScan({ source, readLiteral }: LatexArgumentCache, index: number): OpaqueScanSkip | null {
+  const literalEnd = readLiteral(index);
   if (literalEnd !== null) return { end: literalEnd };
   if (source.charCodeAt(index + 1) !== 98 /* b */) return null;
   const command = readLatexCommandAt(source, index);
@@ -82,13 +75,14 @@ function skipOpaqueInScan(source: string, index: number): OpaqueScanSkip | null 
   };
 }
 
-function buildBraceMatches(source: string): Map<number, number> {
+function buildBraceMatches(cache: LatexArgumentCache): Map<number, number> {
+  const { source } = cache;
   const matches = new Map<number, number>();
   const stack: number[] = [];
   for (let index = 0; index < source.length; index += 1) {
     const ch = source.charCodeAt(index);
     if (ch === 92 /* \ */ && index + 1 < source.length) {
-      const opaque = skipOpaqueInScan(source, index);
+      const opaque = skipOpaqueInScan(cache, index);
       if (opaque !== null) {
         // Preserve the \begin{verbatim} header brace pair so subsequent
         // skipLiteralEnvironment lookups still find the environment name.
@@ -124,7 +118,8 @@ interface BracketBucket {
   tail: BracketNode;
 }
 
-function buildBracketMatches(source: string): Map<number, number> {
+function buildBracketMatches(cache: LatexArgumentCache): Map<number, number> {
+  const { source } = cache;
   const matches = new Map<number, number>();
   // Track open '[' positions by (braceDepth, bracketDepth) using per-brace
   // frames. When '}' closes a brace group, any '[' left open inside it now
@@ -136,7 +131,7 @@ function buildBracketMatches(source: string): Map<number, number> {
   for (let index = 0; index < source.length; index += 1) {
     const ch = source.charCodeAt(index);
     if (ch === 92 /* \ */ && index + 1 < source.length) {
-      const opaque = skipOpaqueInScan(source, index);
+      const opaque = skipOpaqueInScan(cache, index);
       if (opaque !== null) {
         index = opaque.end - 1;
         continue;
@@ -287,12 +282,12 @@ export function readLatexBalancedArgument(
   }
   if (!activeCache) return null;
   if (isBrace) {
-    activeCache.braceMatches = buildBraceMatches(source);
+    activeCache.braceMatches = buildBraceMatches(activeCache);
     const closeIndex = activeCache.braceMatches.get(start);
     return closeIndex === undefined ? null : { from: start, to: closeIndex + 1, contentFrom: start + 1, contentTo: closeIndex };
   }
   if (isBracket) {
-    activeCache.bracketMatches = buildBracketMatches(source);
+    activeCache.bracketMatches = buildBracketMatches(activeCache);
     const closeIndex = activeCache.bracketMatches.get(start);
     return closeIndex === undefined ? null : { from: start, to: closeIndex + 1, contentFrom: start + 1, contentTo: closeIndex };
   }
@@ -385,7 +380,7 @@ export function forEachLatexCommand(
       index += 1;
       continue;
     }
-    const literalEnd = maybeInlineLiteralEnd(source, index);
+    const literalEnd = activeCache.readLiteral(index);
     if (literalEnd !== null) {
       index = literalEnd;
       continue;

@@ -181,6 +181,37 @@ describe("project outline service", () => {
       "chapters/nested/detail.tex"
     ]);
   });
+
+  it("stays linear when scanning thousands of unclosed headings, includes, and bibliographies", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "texlite-outline-"));
+    roots.push(root);
+    const projectId = "project-outline-unclosed";
+    const sourceDir = path.join(root, "projects", projectId, "source");
+    fs.mkdirSync(sourceDir, { recursive: true });
+    const mainSource = [
+      "\\section{".repeat(3_000),
+      "\\section[".repeat(3_000),
+      "\\input{".repeat(3_000),
+      "\\bibliography{".repeat(3_000),
+      "\\section{Final}",
+      "\\input{child}",
+      "\\bibliography{refs}"
+    ].join("\n");
+    fs.writeFileSync(path.join(sourceDir, "main.tex"), mainSource);
+    fs.writeFileSync(path.join(sourceDir, "child.tex"), "\\subsection{Child}\n");
+    const config = outlineConfig(root);
+
+    const started = performance.now();
+    const outline = await new ProjectOutlineService(config).build(projectId, "main.tex");
+    const directives = latexDocumentDirectives(mainSource);
+    expect(performance.now() - started).toBeLessThan(1_000);
+    expect(outline).toEqual([
+      { path: "main.tex", line: 5, level: 1, title: "Final" },
+      { path: "child.tex", line: 1, level: 2, title: "Child" }
+    ]);
+    expect(directives.includes).toEqual([{ path: "child", command: "input" }]);
+    expect(directives.bibliographies).toEqual(["refs"]);
+  });
 });
 
 function outlineConfig(root: string): Config {

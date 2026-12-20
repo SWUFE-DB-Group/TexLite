@@ -1,11 +1,15 @@
 /** Lightweight extraction of source and bibliography dependencies from TeX. */
 
 import {
+  createLatexArgumentCache,
   forEachLatexCommand,
   isLatexCommentStart,
+  isLatexEscaped,
+  readLatexBalancedArgument,
   readLatexMandatoryArguments,
   skipLatexComment,
   skipLatexTrivia,
+  type LatexArgumentCache,
   type LatexArgumentSpan
 } from "./latexScanner.js";
 
@@ -18,56 +22,55 @@ export interface LatexPathReference {
   directory?: string;
 }
 
-function pathRanges(source: string, argument: LatexArgumentSpan, splitOnComma: boolean): LatexPathReference[] {
+function pathRanges(
+  cache: LatexArgumentCache, argument: LatexArgumentSpan, splitOnComma = false
+): LatexPathReference[] {
+  const { source } = cache;
   const paths: LatexPathReference[] = [];
-  let segmentStart = argument.contentFrom;
+  let from = -1;
+  let to = -1;
+  let fragment = argument.contentFrom;
+  let prefix = "";
+  let dynamic = false;
   let index = argument.contentFrom;
   while (index <= argument.contentTo) {
-    if (index < argument.contentTo && isLatexCommentStart(source, index)) {
+    if (index === argument.contentTo || (splitOnComma && source[index] === ",")) {
+      if (!dynamic && from >= 0) {
+        const path = prefix + source.slice(fragment, to);
+        paths.push({ path: path.trimEnd(), command: "", from, to });
+      }
+      fragment = ++index;
+      from = -1;
+      prefix = "";
+      dynamic = false;
+      continue;
+    }
+    if (isLatexCommentStart(source, index)) {
+      // TeX removes comments, including their newline. Keep the original
+      // offsets for navigation even when a path spans multiple fragments.
+      if (from >= 0 && !dynamic) prefix += source.slice(fragment, index);
       index = skipLatexComment(source, index);
       if (source[index] === "\n") index += 1;
+      fragment = index;
       continue;
     }
-    if (index !== argument.contentTo && (!splitOnComma || source[index] !== ",")) {
-      index += 1;
+    if (source[index] === "{" && !isLatexEscaped(source, index)) {
+      // Nested commands are visited separately. Skip their groups here so
+      // neither their contents nor their commas become sibling filenames.
+      if (!splitOnComma) return [];
+      dynamic = true;
+      const nested = readLatexBalancedArgument(source, index, "{", "}", cache);
+      if (!nested || nested.to > argument.contentTo) break;
+      index = nested.to;
       continue;
     }
-    const reference = pathReferenceFromRange(source, segmentStart, index);
-    if (reference) paths.push(reference);
-    segmentStart = index + 1;
+    if (!dynamic && !/\s/.test(source[index])) {
+      if (from < 0) from = fragment = index;
+      to = index + 1;
+    }
     index += 1;
   }
   return paths;
-}
-
-/**
- * Turn a raw argument segment into a project path while preserving the source
- * range that produced it. Comments disappear in TeX before filename handling,
- * so a comment between path fragments must not become part of the path.
- */
-function pathReferenceFromRange(source: string, start: number, end: number): LatexPathReference | null {
-  const characters: Array<{ character: string; index: number }> = [];
-  let index = start;
-  while (index < end) {
-    if (isLatexCommentStart(source, index)) {
-      index = skipLatexComment(source, index);
-      if (source[index] === "\n") index += 1;
-      continue;
-    }
-    characters.push({ character: source[index], index });
-    index += 1;
-  }
-  let first = 0;
-  let last = characters.length;
-  while (first < last && /\s/.test(characters[first].character)) first += 1;
-  while (last > first && /\s/.test(characters[last - 1].character)) last -= 1;
-  if (first === last) return null;
-  return {
-    path: characters.slice(first, last).map((entry) => entry.character).join(""),
-    command: "",
-    from: characters[first].index,
-    to: characters[last - 1].index + 1
-  };
 }
 
 /** Read TeX's common `\\input filename` form without guessing macro expansion. */
@@ -87,14 +90,15 @@ function readUnbracedInputPath(source: string, start: number): LatexPathReferenc
  * Find source files pulled into a LaTeX document. Paths intentionally remain
  * raw: project-level code is responsible for resolving them safely.
  */
-export function findLatexSourceIncludes(source: string): LatexPathReference[] {
+export function findLatexSourceIncludes(source: string, cache?: LatexArgumentCache): LatexPathReference[] {
+  const activeCache = cache?.source === source ? cache : createLatexArgumentCache(source);
   const includes: LatexPathReference[] = [];
   forEachLatexCommand(source, (command) => {
     const name = command.name.toLowerCase();
     if (name === "input" || name === "include" || name === "subfile") {
-      const argument = readLatexMandatoryArguments(source, command.to, 1)[0];
+      const argument = readLatexMandatoryArguments(source, command.to, 1, activeCache)[0];
       if (argument) {
-        for (const include of pathRanges(source, argument, false)) includes.push({ ...include, command: command.name });
+        for (const include of pathRanges(activeCache, argument)) includes.push({ ...include, command: command.name });
       } else if (name === "input") {
         const include = readUnbracedInputPath(source, command.to);
         if (include) includes.push({ ...include, command: command.name });
@@ -103,10 +107,12 @@ export function findLatexSourceIncludes(source: string): LatexPathReference[] {
     }
     if (name !== "import" && name !== "subimport" && name !== "includefrom" && name !== "inputfrom"
       && name !== "subinputfrom" && name !== "subincludefrom") return;
-    const argumentsFound = readLatexMandatoryArguments(source, command.to, 2);
+    const argumentsFound = readLatexMandatoryArguments(source, command.to, 2, activeCache);
     if (argumentsFound.length !== 2) return;
-    const directory = pathRanges(source, argumentsFound[0], false)[0]?.path ?? "";
-    const file = pathRanges(source, argumentsFound[1], false)[0];
+    const directoryArg = argumentsFound[0];
+    const directory = pathRanges(activeCache, directoryArg)[0]?.path ?? "";
+    if (!directory && skipLatexTrivia(source, directoryArg.contentFrom) < directoryArg.contentTo) return;
+    const file = pathRanges(activeCache, argumentsFound[1])[0];
     if (!file) return;
     const separator = directory && !directory.endsWith("/") ? "/" : "";
     includes.push({
@@ -116,20 +122,21 @@ export function findLatexSourceIncludes(source: string): LatexPathReference[] {
       to: file.to,
       directory
     });
-  });
+  }, activeCache);
   return includes;
 }
 
 /** Find bibliography resources declared by a LaTeX document. */
-export function findLatexBibliographyFiles(source: string): LatexPathReference[] {
+export function findLatexBibliographyFiles(source: string, cache?: LatexArgumentCache): LatexPathReference[] {
+  const activeCache = cache?.source === source ? cache : createLatexArgumentCache(source);
   const files: LatexPathReference[] = [];
   forEachLatexCommand(source, (command) => {
     const name = command.name.toLowerCase();
     if (name !== "bibliography" && name !== "addbibresource" && name !== "addglobalbib" && name !== "addsectionbib") return;
-    const argument = readLatexMandatoryArguments(source, command.to, 1)[0];
+    const argument = readLatexMandatoryArguments(source, command.to, 1, activeCache)[0];
     if (!argument) return;
     const splitOnComma = name === "bibliography";
-    for (const file of pathRanges(source, argument, splitOnComma)) files.push({ ...file, command: command.name });
-  });
+    for (const file of pathRanges(activeCache, argument, splitOnComma)) files.push({ ...file, command: command.name });
+  }, activeCache);
   return files;
 }

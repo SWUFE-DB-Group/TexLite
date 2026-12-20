@@ -1,4 +1,4 @@
-import { inlineLatexLiteralEnd, isLatexLiteralEnvironment, literalEnvironmentEnd } from "./latexLiterals";
+import { createInlineLiteralReader, isLatexLiteralEnvironment, literalEnvironmentEnd } from "./latexLiterals";
 
 export interface LatexMathRange {
   /** Inclusive source offset of the opening delimiter or environment. */
@@ -55,9 +55,9 @@ function readEnvironmentCommand(source: string, position: number): EnvironmentCo
   return { type: match[1] as "begin" | "end", name: match[2], end: position + match[0].length };
 }
 
-function skipInlineVerb(source: string, position: number): number | null {
+function skipInlineVerb(source: string, position: number, readLiteral: (start: number) => number | null): number | null {
   if (source.charCodeAt(position) !== 92 /* \ */ || isEscaped(source, position)) return null;
-  return inlineLatexLiteralEnd(source, position);
+  return readLiteral(position);
 }
 
 function findDelimitedEnd(
@@ -109,6 +109,7 @@ function findEnvironmentEnd(
   position: number,
   environmentName: string
 ): { from: number; to: number } | null {
+  const readLiteral = createInlineLiteralReader(source);
   let depth = 1;
   for (let cursor = position; cursor < source.length; cursor += 1) {
     const code = source.charCodeAt(cursor);
@@ -117,7 +118,7 @@ function findEnvironmentEnd(
       continue;
     }
     if (code !== 92 /* \ */) continue;
-    const verbEnd = skipInlineVerb(source, cursor);
+    const verbEnd = skipInlineVerb(source, cursor, readLiteral);
     if (verbEnd !== null) {
       cursor = verbEnd - 1;
       continue;
@@ -145,6 +146,7 @@ function buildEnvironmentMatches(
   environmentName: string,
   startFrom: number
 ): Map<number, { from: number; to: number }> {
+  const readLiteral = createInlineLiteralReader(source);
   const matches = new Map<number, { from: number; to: number }>();
   const openStarts: number[] = [];
   for (let cursor = startFrom; cursor < source.length; cursor += 1) {
@@ -154,7 +156,7 @@ function buildEnvironmentMatches(
       continue;
     }
     if (code !== 92 /* \ */) continue;
-    const verbEnd = skipInlineVerb(source, cursor);
+    const verbEnd = skipInlineVerb(source, cursor, readLiteral);
     if (verbEnd !== null) {
       cursor = verbEnd - 1;
       continue;
@@ -239,6 +241,7 @@ export function supportsLatexMathHover(filePath: string): boolean {
  * than attempting to parse an entire document.
  */
 export function findLatexMathRangeAt(source: string, position: number, side: -1 | 1 = 1): LatexMathRange | null {
+  const readLiteral = createInlineLiteralReader(source);
   const target = Math.max(0, Math.min(source.length, position));
   let noClosingParen = false;
   let noClosingBracket = false;
@@ -254,7 +257,7 @@ export function findLatexMathRangeAt(source: string, position: number, side: -1 
     }
 
     if (code === 92 /* \ */) {
-      const verbEnd = skipInlineVerb(source, cursor);
+      const verbEnd = skipInlineVerb(source, cursor, readLiteral);
       if (verbEnd !== null) {
         cursor = verbEnd - 1;
         continue;

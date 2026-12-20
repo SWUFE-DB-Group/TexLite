@@ -2,7 +2,7 @@ import fs from "node:fs";
 import type { Config } from "./config.js";
 import { resolveSourcePath } from "./files.js";
 import { maskLatexComments, maskLatexLiteralContent } from "../shared/latexLiterals.js";
-import { forEachLatexCommand, readLatexMandatoryArguments } from "../shared/latexScanner.js";
+import { createLatexArgumentCache, forEachLatexCommand, readLatexMandatoryArguments } from "../shared/latexScanner.js";
 import type { ProjectSourcePreview } from "../shared/projectCatalog.js";
 
 export const PROJECT_PREVIEW_BYTES = 64 * 1024;
@@ -12,18 +12,19 @@ const omittedCommands = new Set(["label", "ref", "eqref", "pageref", "cite", "ci
 /** Display-only text, not TeX expansion or source used by compilation. */
 function previewText(value: string): string {
   const source = maskLatexComments(maskLatexLiteralContent(value));
+  const cache = createLatexArgumentCache(source);
   const fragments: string[] = [];
   let cursor = 0;
   forEachLatexCommand(source, (command) => {
     if (command.from < cursor) return;
     fragments.push(source.slice(cursor, command.from));
     const argument = omittedCommands.has(command.name) || command.name === "begin" || command.name === "end"
-      ? readLatexMandatoryArguments(source, command.to, 1)[0] : undefined;
+      ? readLatexMandatoryArguments(source, command.to, 1, cache)[0] : undefined;
     cursor = argument?.to ?? command.to;
     if (command.name === "LaTeX" || command.name === "TeX") fragments.push(command.name);
     else if (/^[%&_$#]$/.test(command.name)) fragments.push(command.name);
     else if (command.name === "\\" || command.name === "par") fragments.push(" ");
-  });
+  }, cache);
   fragments.push(source.slice(cursor));
   return fragments.join("").replace(/[{}$]/g, "").replace(/~/g, " ").replace(/\s+/g, " ").replace(/\s+([,.;:!?，。；：！？])/gu, "$1").trim();
 }
@@ -35,10 +36,11 @@ function excerpt(value: string): string {
 
 /** Keep title and abstract separate. Never guess metadata from document-body commands. */
 export function extractProjectPreview(source: string): ProjectSourcePreview | null {
+  const cache = createLatexArgumentCache(source);
   let title = "", abstractStart = -1, abstractEnd = -1, bodyStart = -1, bodyEnd = source.length;
   forEachLatexCommand(source, (command) => {
     if (!["title", "begin", "end"].includes(command.name)) return;
-    const argument = readLatexMandatoryArguments(source, command.to, 1)[0];
+    const argument = readLatexMandatoryArguments(source, command.to, 1, cache)[0];
     if (!argument) return;
     const value = source.slice(argument.contentFrom, argument.contentTo);
     if (command.name === "title" && !title) title = previewText(value);
@@ -46,7 +48,7 @@ export function extractProjectPreview(source: string): ProjectSourcePreview | nu
     if (command.name === "end" && value.trim() === "abstract" && abstractStart >= 0 && abstractEnd < 0) abstractEnd = command.from;
     if (command.name === "begin" && value.trim() === "document" && bodyStart < 0) bodyStart = argument.to;
     if (command.name === "end" && value.trim() === "document" && bodyStart >= 0) bodyEnd = command.from;
-  });
+  }, cache);
   const abstract = abstractStart >= 0 && abstractEnd >= abstractStart ? excerpt(previewText(source.slice(abstractStart, abstractEnd))) : "";
   if (abstract || title) return { title: excerpt(title), abstract };
   if (bodyStart >= 0) {

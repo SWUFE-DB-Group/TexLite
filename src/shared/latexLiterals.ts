@@ -25,44 +25,53 @@ export function isInlineLatexLiteralCommand(name: string): boolean {
   return inlineLiteralCommands.has(name);
 }
 
-function skipOptionalArgumentOnLine(source: string, position: number, end: number): number | null {
-  if (source[position] !== "[") return position;
-  let depth = 1;
-  for (let index = position + 1; index < end; index += 1) {
-    const ch = source.charCodeAt(index);
-    if (ch === 10 /* \n */) return null;
-    if (ch === 92 /* \ */) {
-      if (index + 1 < end && source.charCodeAt(index + 1) === 10) return null;
-      index += 1;
-      continue;
-    }
-    if (ch === 91 /* [ */) depth += 1;
-    else if (ch === 93 /* ] */) {
-      depth -= 1;
-      if (depth === 0) return index + 1;
-    }
-  }
-  return null;
+interface LiteralCache {
+  matches?: Map<number, InlineLatexLiteralSpan>;
 }
 
-function skipRequiredArgumentOnLine(source: string, position: number, end: number): { end: number; closed: boolean } | null {
-  if (source[position] !== "{") return null;
+// Most arguments are short. For a long argument, remember nested matches
+// and unfinished openers so a later command on this line can reuse them.
+function readInlineGroup(
+  source: string, position: number, end: number, cache?: LiteralCache
+): InlineLatexLiteralSpan {
+  const cached = cache?.matches?.get(position);
+  if (cached) return cached;
+  const open = source.charCodeAt(position);
+  const close = open === 91 ? 93 : 125;
   let depth = 1;
-  for (let index = position + 1; index < end; index += 1) {
+  let tracking: { stack: number[]; matches: Map<number, InlineLatexLiteralSpan> } | undefined;
+  let index = position + 1;
+  for (; index < end; index += 1) {
+    if (cache && !tracking && index - position >= 512) {
+      // Replay the bounded prefix once to recover the nested opening offsets.
+      cache.matches ??= new Map();
+      tracking = { stack: [position], matches: cache.matches };
+      index = position + 1;
+    }
     const ch = source.charCodeAt(index);
-    if (ch === 10 /* \n */) return { end: index, closed: false };
+    if (ch === 10) break;
     if (ch === 92 /* \ */) {
-      if (index + 1 < end && source.charCodeAt(index + 1) === 10) return { end: index + 1, closed: false };
-      index += 1;
+      if (source.charCodeAt(index + 1) !== 10) index += 1;
       continue;
     }
-    if (ch === 123 /* { */) depth += 1;
-    else if (ch === 125 /* } */) {
-      depth -= 1;
-      if (depth === 0) return { end: index + 1, closed: true };
+    if (ch === open) {
+      if (tracking) tracking.stack.push(index);
+      else depth += 1;
+    } else if (ch === close) {
+      if (!tracking) {
+        if (--depth === 0) return { end: index + 1, closed: true };
+      } else {
+        const span = { end: index + 1, closed: true };
+        tracking.matches.set(tracking.stack.pop()!, span);
+        if (tracking.stack.length === 0) return span;
+      }
     }
   }
-  return { end, closed: false };
+  const unfinished = { end: Math.min(index, end), closed: false };
+  if (tracking) {
+    for (const opener of tracking.stack) tracking.matches.set(opener, unfinished);
+  }
+  return unfinished;
 }
 
 /**
@@ -77,7 +86,7 @@ interface InlineLatexLiteralSpan {
   closed: boolean;
 }
 
-function inlineLatexLiteralSpan(source: string, start: number, end = source.length): InlineLatexLiteralSpan | null {
+function inlineLatexLiteralSpan(source: string, start: number, end = source.length, cache?: LiteralCache): InlineLatexLiteralSpan | null {
   if (source.charCodeAt(start) !== 92 /* \ */) return null;
   const first = source.charCodeAt(start + 1);
   if (first !== 118 /* v */ && first !== 86 /* V */ && first !== 108 /* l */ && first !== 109 /* m */) return null;
@@ -93,14 +102,15 @@ function inlineLatexLiteralSpan(source: string, start: number, end = source.leng
 
   const name = command[1].replace(/\*$/, "");
   let position = start + command[0].length;
-  if (name !== "verb") {
-    const optionalEnd = skipOptionalArgumentOnLine(source, position, end);
-    if (optionalEnd === null) return null;
-    position = optionalEnd;
+  if (name !== "verb" && source[position] === "[") {
+    const options = readInlineGroup(source, position, end, cache);
+    if (!options.closed) return null;
+    position = options.end;
   }
   if (name === "mintinline") {
-    const language = skipRequiredArgumentOnLine(source, position, end);
-    if (!language || !language.closed) return null;
+    if (source[position] !== "{") return null;
+    const language = readInlineGroup(source, position, end, cache);
+    if (!language.closed) return null;
     position = language.end;
   }
 
@@ -109,7 +119,7 @@ function inlineLatexLiteralSpan(source: string, start: number, end = source.leng
   if (!delimiter || /\s/.test(delimiter)) return null;
   // For verb, '{' is still a symmetric delimiter, not an argument opener.
   if (delimiter === "{" && name !== "verb") {
-    return skipRequiredArgumentOnLine(source, position, end);
+    return readInlineGroup(source, position, end, cache);
   }
   const delimiterCode = delimiter.charCodeAt(0);
   for (let cursor = position + 1; cursor < end; cursor += 1) {
@@ -124,9 +134,21 @@ export function inlineLatexLiteralEnd(source: string, start: number, end = sourc
   return inlineLatexLiteralSpan(source, start, end)?.end ?? null;
 }
 
+/** One reader per scan keeps long-line matches local to this source. */
+export function createInlineLiteralReader(source: string): (start: number) => number | null {
+  const cache: LiteralCache = {};
+  return (start) => inlineLatexLiteralSpan(source, start, source.length, cache)?.end ?? null;
+}
+
+const literalEnvironmentEndPatterns = new Map<string, RegExp>();
+
 export function literalEnvironmentEnd(source: string, start: number, name: string): { from: number; to: number } | null {
-  const escapedName = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const pattern = new RegExp(String.raw`\\end\s*\{\s*${escapedName}\s*\}`, "g");
+  let pattern = literalEnvironmentEndPatterns.get(name);
+  if (!pattern) {
+    const escapedName = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    pattern = new RegExp(String.raw`\\end\s*\{\s*${escapedName}\s*\}`, "g");
+    if (literalEnvironments.has(name)) literalEnvironmentEndPatterns.set(name, pattern);
+  }
   pattern.lastIndex = start;
   const match = pattern.exec(source);
   return match ? { from: match.index, to: match.index + match[0].length } : null;
@@ -162,20 +184,22 @@ function literalEnvironmentBegin(source: string, start: number): { name: string;
  * deliberately treated as normal source, including when its delimiter is '%'.
  */
 export function latexOpaqueContextAt(source: string, position: number): LatexOpaqueContext | null {
+  const cache: LiteralCache = {};
   const target = Math.max(0, Math.min(source.length, position));
   for (let cursor = 0; cursor < target;) {
-    if (source[cursor] === "%" && !isEscaped(source, cursor)) {
+    const code = source.charCodeAt(cursor);
+    if (code === 37 /* % */) {
       const newline = source.indexOf("\n", cursor);
       const end = newline < 0 ? source.length : newline;
       if (target <= end) return "comment";
       cursor = end + 1;
       continue;
     }
-    if (source[cursor] !== "\\" || isEscaped(source, cursor)) {
+    if (code !== 92 /* \ */) {
       cursor += 1;
       continue;
     }
-    const inline = inlineLatexLiteralSpan(source, cursor);
+    const inline = inlineLatexLiteralSpan(source, cursor, source.length, cache);
     if (inline !== null) {
       if (target < inline.end || (!inline.closed && target <= inline.end)) return "literal";
       cursor = inline.end;
@@ -234,20 +258,21 @@ export function maskLatexComments(source: string): string {
  * declared inside listings or verbatim examples.
  */
 export function maskLatexLiteralContent(source: string): string {
+  const readLiteral = createInlineLiteralReader(source);
   let chunks: string[] | null = null;
   let copied = 0;
   for (let cursor = 0; cursor < source.length;) {
     const code = source.charCodeAt(cursor);
-    if (code === 37 /* % */ && !isEscaped(source, cursor)) {
+    if (code === 37 /* % */) {
       const newline = source.indexOf("\n", cursor);
       cursor = newline < 0 ? source.length : newline + 1;
       continue;
     }
-    if (code !== 92 /* \ */ || isEscaped(source, cursor)) {
+    if (code !== 92 /* \ */) {
       cursor += 1;
       continue;
     }
-    const inlineEnd = inlineLatexLiteralEnd(source, cursor);
+    const inlineEnd = readLiteral(cursor);
     if (inlineEnd !== null) {
       chunks ??= [];
       if (cursor > copied) chunks.push(source.slice(copied, cursor));
@@ -267,7 +292,9 @@ export function maskLatexLiteralContent(source: string): string {
       cursor = end;
       continue;
     }
-    cursor += 1;
+    // Skip both the unescaped backslash and the character it escapes (e.g.
+    // `\\`, `\%`, or the first letter of an ordinary command) in O(1).
+    cursor += 2;
   }
   if (!chunks) return source;
   if (copied < source.length) chunks.push(source.slice(copied));

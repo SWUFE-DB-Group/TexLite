@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { findBibtexEntryKeys } from "../src/shared/bibtexReferences.js";
-import { maskLatexLiteralContent } from "../src/shared/latexLiterals.js";
+import { latexOpaqueContextAt, maskLatexLiteralContent } from "../src/shared/latexLiterals.js";
 import {
   findLatexBibliographyFiles,
   findLatexReferenceCompletion,
@@ -354,5 +354,52 @@ See \citep[see][p. 4]{smith2025, doe2024} and \cref{fig:result, tab:summary}.`;
       "inner",
       "outer"
     ]);
+  });
+
+  it("handles long backslash runs and repeated unclosed citations in linear time", () => {
+    const evenBackslashes = "\\\\".repeat(25_000);
+    const evenSource = `${evenBackslashes}\\verb|secret| % comment`;
+    const oddSource = `${evenBackslashes}\\\\verb|literal|`;
+    const started = performance.now();
+    const maskedEven = maskLatexLiteralContent(evenSource);
+    const maskedOdd = maskLatexLiteralContent(oddSource);
+    expect(latexOpaqueContextAt(evenSource, evenBackslashes.length + 7)).toBe("literal");
+    expect(latexOpaqueContextAt(evenSource, evenSource.length)).toBe("comment");
+    expect(latexOpaqueContextAt(oddSource, oddSource.length - 2)).toBeNull();
+    expect(findLatexReferenceCompletion(`${"\\cite{".repeat(3_000)}target`, "citation")).toMatchObject({
+      query: "target"
+    });
+    expect(performance.now() - started).toBeLessThan(1_000);
+    expect(maskedEven).not.toContain("secret");
+    expect(maskedOdd).toContain("literal");
+  });
+
+  it("skips nested dynamic paths without dropping static siblings or inventing root imports", () => {
+    const depth = 3000;
+    const input = "\\input{".repeat(depth) + "chapter" + "}".repeat(depth);
+    const bib = "\\bibliography{".repeat(depth) + "refs" + "}".repeat(depth);
+    expect(findLatexSourceIncludes(input).map(({ path }) => path)).toEqual(["chapter"]);
+    expect(findLatexBibliographyFiles(bib).map(({ path }) => path)).toEqual(["refs"]);
+    const source = "\\bibliography{one,\\choose{bad,alsoBad},two}\\import{\\dir{x}}{bad}\\import{}{ok}";
+    expect(findLatexBibliographyFiles(source).map(({ path }) => path)).toEqual(["one", "two"]);
+    expect(findLatexSourceIncludes(source).map(({ path }) => path)).toEqual(["ok"]);
+  });
+
+  it("preserves exact path ranges across leading, middle and trailing comments", () => {
+    const source = "\\input{ % lead\n  folder/% middle\nfile.tex  % tail\n }";
+    const [file] = findLatexSourceIncludes(source);
+    expect(file.path).toBe("folder/file.tex");
+    expect(source.slice(file.from, file.to)).toBe("folder/% middle\nfile.tex");
+  });
+
+  it("recovers nested inline literals on long unfinished lines and resets at newlines", () => {
+    for (const opener of ["\\lstinline[", "\\mintinline{"]) {
+      const prefix = opener.repeat(4000);
+      const literal = opener === "\\lstinline[" ? "\\lstinline[a\\]b]|\\ref{hidden}|" : "\\mintinline{a\\}b}|\\ref{hidden}|";
+      const source = prefix + literal + "\\ref{shown}\n\\ref{next}";
+      expect(maskLatexLiteralContent(source)).toBe(prefix + " ".repeat(literal.length) + "\\ref{shown}\n\\ref{next}");
+      expect(latexOpaqueContextAt(source, source.indexOf("hidden"))).toBe("literal");
+      expect(findLatexReferences(source).map(({ key }) => key)).toEqual(["shown", "next"]);
+    }
   });
 });

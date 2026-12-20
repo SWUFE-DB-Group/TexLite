@@ -18,10 +18,10 @@ import {
   readLatexOptionalArguments,
   skipLatexComment,
   skipLatexTrivia,
+  type LatexArgumentCache,
   type LatexArgumentSpan
 } from "./latexScanner.js";
 import {
-  inlineLatexLiteralEnd,
   isLatexLiteralEnvironment,
   literalEnvironmentEnd
 } from "./latexLiterals.js";
@@ -79,25 +79,30 @@ function keyRanges(source: string, argument: LatexArgumentSpan, keyList = false)
  * arguments may be preceded by completed optional arguments; `\\hyperref`
  * is the notable optional-key form.
  */
-function unfinishedReferenceArgument(source: string, start: number, spec: LatexReferenceCommandSpec): number | null {
+function unfinishedReferenceArgument(
+  source: string,
+  start: number,
+  spec: LatexReferenceCommandSpec,
+  cache?: LatexArgumentCache
+): number | null {
   let index = start;
   for (let count = 0; count < spec.maximumArguments; count += 1) {
     index = skipLatexTrivia(source, index);
     if (spec.argumentKind === "optional") {
       if (source[index] !== "[") return null;
-      const optional = readLatexBalancedArgument(source, index, "[", "]");
+      const optional = readLatexBalancedArgument(source, index, "[", "]", cache);
       if (!optional) return index + 1;
       index = optional.to;
       continue;
     }
 
     while (source[index] === "[") {
-      const optional = readLatexBalancedArgument(source, index, "[", "]");
+      const optional = readLatexBalancedArgument(source, index, "[", "]", cache);
       if (!optional) return null;
       index = skipLatexTrivia(source, optional.to);
     }
     if (source[index] !== "{") return null;
-    const mandatory = readLatexBalancedArgument(source, index, "{", "}");
+    const mandatory = readLatexBalancedArgument(source, index, "{", "}", cache);
     if (!mandatory) return index + 1;
     index = mandatory.to;
   }
@@ -134,14 +139,19 @@ export function findLatexReferenceCompletion(
   source: string,
   kind: LatexReferenceKind
 ): { from: number; query: string } | null {
-  let result: { from: number; query: string } | null = null;
+  const cache = createLatexArgumentCache(source);
+  let activeStart = -1;
+  let activeKeyList = false;
   forEachLatexCommand(source, (command) => {
     const spec = classifyLatexReferenceCommand(command.name);
     if (!spec || spec.kind !== kind) return;
-    const active = unfinishedReferenceArgument(source, command.to, spec);
-    if (active !== null) result = currentReferenceKey(source, active, spec.keyList);
-  });
-  return result;
+    const active = unfinishedReferenceArgument(source, command.to, spec, cache);
+    if (active !== null) {
+      activeStart = active;
+      activeKeyList = spec.keyList;
+    }
+  }, cache);
+  return activeStart >= 0 ? currentReferenceKey(source, activeStart, activeKeyList) : null;
 }
 
 export interface LatexReferenceScanState {
@@ -221,7 +231,7 @@ export function scanLatexReferencesChunk(
     }
     const nextCode = chunk.charCodeAt(index + 1);
     if (nextCode === 118 /* v */ || nextCode === 86 /* V */ || nextCode === 108 /* l */ || nextCode === 109 /* m */) {
-      const literalEnd = inlineLatexLiteralEnd(chunk, index);
+      const literalEnd = cache.readLiteral(index);
       if (literalEnd !== null) {
         if (!isEndOfDocument && literalEnd >= chunk.length) rollbackIfNearEnd(index);
         index = literalEnd;

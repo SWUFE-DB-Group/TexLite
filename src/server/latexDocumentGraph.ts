@@ -4,6 +4,7 @@ import {
   findLatexSourceIncludes,
   type LatexPathReference
 } from "../shared/latexDependencies.js";
+import { createLatexArgumentCache } from "../shared/latexScanner.js";
 
 /** The path-bearing directives needed to follow one LaTeX document graph. */
 export interface LatexDocumentDirectives {
@@ -53,9 +54,10 @@ type ProjectReferenceResolution = "project-root" | "source-file" | "project-root
  * cached completion data does not need to retain whole source files.
  */
 export function latexDocumentDirectives(source: string): LatexDocumentDirectives {
+  const cache = createLatexArgumentCache(source);
   return {
-    includes: findLatexSourceIncludes(source).map(toLatexIncludeDirective),
-    bibliographies: findLatexBibliographyFiles(source).map((reference) => reference.path)
+    includes: findLatexSourceIncludes(source, cache).map(toLatexIncludeDirective),
+    bibliographies: findLatexBibliographyFiles(source, cache).map((reference) => reference.path)
   };
 }
 

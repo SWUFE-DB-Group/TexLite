@@ -165,4 +165,24 @@ describe("server entry scanner agrees with the editor grammar", () => {
     expect(findBibtexEntryKeys(source).map((entry) => [entry.key, entry.entryFrom, entry.entryTo]))
       .toEqual(document.entries.map((entry) => [entry.key, entry.from, entry.to]));
   });
+
+  it("recovers valid entries after thousands of unclosed braced or parenthesized entries in linear time", () => {
+    const unclosedBraces = `${"@article{bad, % }\n".repeat(4_000)}@article{goodBrace, title={ok}}`;
+    const unclosedParens = `${"@article(bad, % )\n".repeat(4_000)}@book(goodParen, title={ok})`;
+    const unclosedQuotes = "@article{bad, \"\n".repeat(3_000);
+    const unclosedNestedParens = "@article(x(\"".repeat(3_000);
+    const started = performance.now();
+    expect(findBibtexEntryKeys(unclosedBraces).map((entry) => entry.key)).toEqual(["goodBrace"]);
+    expect(findBibtexEntryKeys(unclosedParens).map((entry) => entry.key)).toEqual(["goodParen"]);
+    expect(findBibtexEntryKeys(unclosedQuotes)).toEqual([]);
+    expect(findBibtexEntryKeys(unclosedNestedParens)).toEqual([]);
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
+
+  it("recovers entries after long unfinished quoted and parenthesized records", () => {
+    for (const opening of ["{", "("]) {
+      const source = "@article" + opening + 'bad,title="' + "x".repeat(1_000_000) + "\n@book{good,title={Book}}";
+      expect(findBibtexEntryKeys(source).map(({ key }) => key)).toEqual(["good"]);
+    }
+  });
 });
