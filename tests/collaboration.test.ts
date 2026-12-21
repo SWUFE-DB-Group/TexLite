@@ -238,6 +238,30 @@ describe("project collaboration", () => {
     } finally { peer.destroy(); }
   });
 
+  it("preserves a live unsaved room when project deletion rolls back", async () => {
+    const projectId = (await app.inject({ method: "POST", url: "/api/projects", headers: { cookie: adminCookie },
+      payload: { name: "Rollback a deletion" } })).json().project.id as string;
+    const identity = { id: adminId, username: "admin", name: "Administrator" };
+    const connect = () => TestPeer.connect(app, projectId, adminCookie, identity);
+    const writer = await connect();
+    const observer = await connect();
+    try {
+      writer.doc.getText("source:main.tex").insert(0, "% pending draft\n");
+      await waitFor(() => observer.doc.getText("source:main.tex").toString().startsWith("% pending draft"));
+      db.exec("CREATE TEMP TRIGGER block_delete BEFORE DELETE ON projects BEGIN SELECT RAISE(ABORT, 'fixture'); END");
+      try {
+        const response = await app.inject({ method: "DELETE", url: "/api/projects/" + projectId, headers: { cookie: adminCookie } });
+        expect(response.statusCode).toBe(500);
+      } finally { db.exec("DROP TRIGGER block_delete"); }
+      const reopened = await connect();
+      try {
+        expect(reopened.doc.getText("source:main.tex").toString()).toMatch(/^% pending draft/);
+        expect((await reopened.flush()).ok).toBe(true);
+        expect(fs.readFileSync(path.join(config.projectsDir, projectId, "source", "main.tex"), "utf8")).toMatch(/^% pending draft/);
+      } finally { reopened.destroy(); }
+    } finally { writer.destroy(); observer.destroy(); }
+  });
+
   it("searches server-received collaborative edits before their automatic save", async () => {
     const projectId = (await app.inject({ method: "POST", url: "/api/projects", headers: { cookie: adminCookie },
       payload: { name: "Search a live draft" } })).json().project.id as string;

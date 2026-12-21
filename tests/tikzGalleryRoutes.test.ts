@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildApp } from "../src/server/app.js";
 import { loadConfig, type Config } from "../src/server/config.js";
 import { openDatabase, type DatabaseConnection } from "../src/server/db.js";
@@ -68,6 +68,28 @@ describe("TikZ gallery add-on", () => {
     for (const relative of [".git/config", "figures/a/meta.json", "figures/a/link.tex", "../outside.tex", "catalog.json"]) {
       expect((await file(relative)).statusCode, relative).toBe(404);
     }
+  });
+
+  it("blocks aliases of internal files even inside the gallery", async () => {
+    write(".git/config", "private");
+    fs.symlinkSync(path.join(library, ".git/config"), path.join(library, "figures/a/config.tex"));
+    write("catalog.json", JSON.stringify({ version: 1, items: [{ tex: "figures/a/config.tex", preview: "alias.svg" }] }));
+    expect((await file("figures/a/config.tex")).statusCode).toBe(404);
+  });
+
+  it("refuses a figure replaced between validation and open", async () => {
+    const target = path.join(library, "figures/a/figure.tex");
+    const replacement = path.join(library, "replacement.tex");
+    fs.writeFileSync(replacement, "new checkout");
+    const open = fs.openSync;
+    const race = vi.spyOn(fs, "openSync").mockImplementation((filename, flags, mode) => {
+      if (filename === target && fs.existsSync(replacement)) fs.renameSync(replacement, target);
+      return open(filename, flags, mode);
+    });
+    try {
+      expect((await file("figures/a/figure.tex")).statusCode).toBe(404);
+    } finally { race.mockRestore(); }
+    expect((await file("figures/a/figure.tex")).body).toBe("new checkout");
   });
 
   it("explains a disabled, missing or incompatible add-on, and picks up an update without a restart", async () => {

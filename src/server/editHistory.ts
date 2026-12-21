@@ -640,13 +640,31 @@ function previewPassage(value: string | null): { text: string | null; truncated:
  * Keep a file's edit chain with it through a rename or folder move. Run this in
  * the transaction that moves the file; `movedPath` returns unaffected paths as is.
  */
-export function moveEditHistoryPaths(db: DatabaseConnection, projectId: string, movedPath: (filePath: string) => string): void {
-  for (const table of ["project_edit_segments", "project_edit_history_boundaries"]) {
-    const update = db.prepare(`UPDATE OR REPLACE ${table} SET file_path = ? WHERE project_id = ? AND file_path = ?`);
-    for (const { file_path: filePath } of db.prepare(`SELECT DISTINCT file_path FROM ${table} WHERE project_id = ?`).all(projectId) as Array<{ file_path: string }>) {
-      const next = movedPath(filePath);
-      if (next !== filePath) update.run(next, projectId, filePath);
+export function moveEditHistoryPaths(
+  db: DatabaseConnection, projectId: string, movedPath: (filePath: string) => string, destination?: string
+): void {
+  // The destination is absent on disk but may still have a retired chain.
+  // Clear both tables even if the incoming file has no segments or boundary.
+  const tables = ["project_edit_segments", "project_edit_history_boundaries"];
+  const moves = new Map<string, string>();
+  for (const table of tables) {
+    const rows = db.prepare("SELECT DISTINCT file_path FROM " + table + " WHERE project_id = ?").all(projectId) as { file_path: string }[];
+    for (const { file_path: from } of rows) {
+      const to = movedPath(from);
+      if (from !== to) moves.set(from, to);
     }
+  }
+  for (const table of tables) {
+    if (destination) {
+      const prefix = destination + "/";
+      db.prepare("DELETE FROM " + table + " WHERE project_id = ? AND (file_path = ? OR substr(file_path, 1, length(?)) = ?)")
+        .run(projectId, destination, prefix, prefix);
+    } else {
+      const remove = db.prepare("DELETE FROM " + table + " WHERE project_id = ? AND file_path = ?");
+      for (const to of moves.values()) remove.run(projectId, to);
+    }
+    const update = db.prepare("UPDATE " + table + " SET file_path = ? WHERE project_id = ? AND file_path = ?");
+    for (const [from, to] of moves) update.run(to, projectId, from);
   }
 }
 

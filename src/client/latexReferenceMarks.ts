@@ -33,6 +33,7 @@ export class LatexReferenceMarkPlugin {
       this.references = this.cache.referencesThrough(view.state.doc, this.scanEnd(), true, true);
       this.scannedDocument = view.state.doc;
       this.rebuild();
+      if (this.cache.needsProbeRetry) this.schedule();
     }
   }
 
@@ -90,6 +91,7 @@ export class LatexReferenceMarkPlugin {
     }
     if (settingsChanged && this.scannedDocument !== update.state.doc) this.schedule();
     if (update.docChanged || update.viewportChanged || settingsChanged || refreshed) this.rebuild();
+    if (refreshed && this.cache.needsProbeRetry) this.schedule();
   }
 
   /** Revalidate rare clicks while an edit has invalidated the scan snapshot. */

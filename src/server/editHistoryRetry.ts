@@ -31,6 +31,16 @@ export class EditHistoryRetry {
 
   clear(id: string): void { this.pending.delete(id); }
 
+  movePaths(id: string, source: string, destination: string): void {
+    const batch = this.pending.get(id);
+    if (!batch) return;
+    const edits = batch.edits.filter(edit => edit.filePath !== destination && !edit.filePath.startsWith(destination + "/"))
+      .map(edit => edit.filePath === source || edit.filePath.startsWith(source + "/")
+        ? { ...edit, filePath: destination + edit.filePath.slice(source.length) } : edit);
+    if (edits.length) this.enqueue(id, edits, batch.attempts);
+    else { this.pending.delete(id); this.report(id, "ok"); }
+  }
+
   retireAgentReviewPaths(id: string, filePath: string): void {
     const batch = this.pending.get(id);
     if (!batch) return;

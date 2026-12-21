@@ -1,3 +1,4 @@
+import { bibtexDisplayText } from "../src/shared/bibtexText";
 import { describe, expect, it } from "vitest";
 import { CompletionContext, type Completion } from "@codemirror/autocomplete";
 import { defaultHighlightStyle, foldable, matchBrackets, syntaxTree } from "@codemirror/language";
@@ -778,4 +779,10 @@ End of export.`;
     });
     expect(bibtexHoverInfoAt(state, source.indexOf("remote-id") + 2)).toBeNull();
   });
+});
+
+it("treats inherited names as unknown entry types and macros", async () => {
+  const issues = await diagnostics("@constructor{k, constructor = {value}}", { checkRequiredFields: true });
+  expect(Array.isArray(issues)).toBe(true);
+  expect(bibtexDisplayText("\\toString{x}")).toBe("x");
 });

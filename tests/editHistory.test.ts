@@ -78,6 +78,17 @@ describe("selection edit history", () => {
     expect(fixture.history.agentChanges(fixture.projectId, "main.tex", "new!", "bob")).toEqual([]);
   });
 
+  it("removes a retired destination chain before moving an older edit into its path", () => {
+    const { db, history, projectId } = createFixture();
+    history.record(projectId, [
+      { ...replaceSegment("a.tex", "alice", "2026-01-01T10:00:00.000Z", "x", "y", "edit"), hasAgent: true },
+      replaceSegment("b.tex", "alice", "2026-01-01T11:00:00.000Z", "p", "q", "edit")
+    ]);
+    moveEditHistoryPaths(db, projectId, file => file === "a.tex" ? "b.tex" : file, "b.tex");
+    expect(history.agentChanges(projectId, "b.tex", "y", "alice")).toHaveLength(1);
+    expect(db.prepare("SELECT file_path FROM project_edit_segments WHERE project_id = ?").all(projectId)).toEqual([{ file_path: "b.tex" }]);
+  });
+
   it("keeps a file's edit chain through a rename or a folder move", () => {
     const fixture = createFixture();
     fixture.history.record(fixture.projectId, [

@@ -28,6 +28,55 @@ describe("project history retention", () => {
     }
   });
 
+  it.each(["constructor", "toString", "__proto__"])("keeps excluded %s paths out of restore scope", (file) => {
+    const fixture = createFixture();
+    const { history, projectId } = fixture;
+    writeSource(fixture, file, "excluded");
+    history.setFileTracking(projectId, file, false);
+    const version = history.record(projectId, "user-1", "initial")!;
+    writeSource(fixture, file, "keep");
+    expect(history.readTextFile(projectId, version.id, file)).toBeNull();
+    expect(() => history.validateRestoreTarget(projectId, version.id, file)).toThrowError(expect.objectContaining({ code: "HISTORY_FILE_NOT_FOUND" }));
+    history.restore(projectId, version.id);
+    expect(readSource(fixture, file)).toBe("keep");
+    history.setFileTracking(projectId, file, true);
+    const next = history.record(projectId, "user-1", "file", [file])!;
+    expect(history.readTextFile(projectId, next.id, file)).toBe("keep");
+  });
+
+  it("bounds automatic scans but restores a large explicitly tracked asset", () => {
+    const fixture = createFixture();
+    const { history, projectId, config } = fixture;
+    const csv = path.join(sourceRoot(config, projectId), "large.csv");
+    fs.writeFileSync(csv, Buffer.alloc(6 * 1024 * 1024, 65));
+    expect(history.trackedFiles(projectId)).toContainEqual(expect.objectContaining({ path: "large.csv", included: false }));
+    const initial = history.record(projectId, "user-1", "initial")!;
+    expect(history.manifest(projectId, initial.id)!.files["large.csv"]).toBeUndefined();
+    history.setFileTracking(projectId, "large.csv", true);
+    writeSource(fixture, "main.tex", "update");
+    const next = history.record(projectId, "user-1", "file")!;
+    fs.unlinkSync(csv);
+    history.restore(projectId, next.id, "large.csv");
+    expect(fs.statSync(csv).size).toBe(6 * 1024 * 1024);
+  });
+
+  it("can change tracking after a legacy object is lost", () => {
+    const fixture = createFixture();
+    const { history, projectId, db, config } = fixture;
+    const initial = history.record(projectId, "user-1", "initial")!;
+    const manifest = history.manifest(projectId, initial.id)!;
+    const entry = manifest.files["main.tex"];
+    delete entry.textContent;
+    db.prepare("UPDATE project_history_versions SET manifest_json = ? WHERE id = ?").run(JSON.stringify(manifest), initial.id);
+    db.prepare("UPDATE project_history_state SET manifest_json = ? WHERE project_id = ?").run(JSON.stringify(manifest), projectId);
+    fs.unlinkSync(path.join(config.projectsDir, projectId, "output", ".texlite", "history", "objects", entry.digest.slice(0, 2), entry.digest));
+    history.setFileTracking(projectId, "chapters/intro.tex", false);
+    writeSource(fixture, "main.tex", "updated");
+    const next = history.record(projectId, "user-1", "file")!;
+    expect(history.readTextFile(projectId, next.id, "main.tex")).toBe("updated");
+    expect(() => history.readTextFile(projectId, initial.id, "main.tex")).toThrowError(expect.objectContaining({ statusCode: 410 }));
+  });
+
   it("reports malformed snapshot changed paths instead of turning them into an empty or partial list", () => {
     const fixture = createFixture();
     const version = fixture.history.record(fixture.projectId, "user-1", "initial")!;

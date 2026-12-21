@@ -118,9 +118,9 @@ function readCommand(source: string, start: number): { text: string; end: number
   const name = source.slice(start + 1, nameEnd);
   // TeX skips the spaces after a control word, so `\ss e` reads as `ße`.
   const end = skipSpaces(source, nameEnd);
-  if (name in accents) return applyAccent(source, nameEnd, accents[name], true);
-  if (name in symbols) return { text: symbols[name], end };
-  if (name in logos) return { text: logos[name], end: source[end] === "{" ? end : nameEnd };
+  if (Object.hasOwn(accents, name)) return applyAccent(source, nameEnd, accents[name], true);
+  if (Object.hasOwn(symbols, name)) return { text: symbols[name], end };
+  if (Object.hasOwn(logos, name)) return { text: logos[name], end: source[end] === "{" ? end : nameEnd };
   if (hiddenArgument.has(name)) {
     const group = source[end] === "{" ? groupEnd(source, end) : end;
     return { text: "", end: skipSpaces(source, group) };

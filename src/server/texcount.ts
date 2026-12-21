@@ -71,14 +71,23 @@ export class TexcountService {
 
   constructor(private readonly command = TEXCOUNT_COMMAND) {}
 
-  async countSource(cwd: string, input: string): Promise<TexcountCounts> {
+  async countSource(cwd: string, input: string, signal?: AbortSignal): Promise<TexcountCounts> {
+    signal?.throwIfAborted();
     await this.ensureAvailable();
+    signal?.throwIfAborted();
     // Only stdin is trusted as an operand. Resolve includes in the project
     // graph, never through TeXcount's unrestricted filesystem traversal.
-    const [wordResult, characterResult] = await Promise.all([
-      this.runCommand(["-total", "-noinc", `-template=${TEXLITE_WORD_REPORT_TEMPLATE}`, "-"], cwd, input),
-      this.runCommand(["-total", "-noinc", "-char", `-template=${TEXLITE_CHARACTER_REPORT_TEMPLATE}`, "-"], cwd, input)
-    ]);
+    const stop = new AbortController();
+    const combined = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal;
+    const passes = [
+      this.runCommand(["-total", "-noinc", `-template=${TEXLITE_WORD_REPORT_TEMPLATE}`, "-"], cwd, input, COUNT_TIMEOUT_MS, MAX_OUTPUT_BYTES, combined),
+      this.runCommand(["-total", "-noinc", "-char", `-template=${TEXLITE_CHARACTER_REPORT_TEMPLATE}`, "-"], cwd, input, COUNT_TIMEOUT_MS, MAX_OUTPUT_BYTES, combined)
+    ];
+    const [wordResult, characterResult] = await Promise.all(passes).catch(async (error) => {
+      stop.abort();
+      await Promise.allSettled(passes);
+      throw error;
+    });
     const words = this.finishWordCount(wordResult);
     const characters = this.finishCharacterCount(characterResult);
     return {
@@ -145,7 +154,7 @@ export class TexcountService {
   }
 
   private runCommand(
-    args: string[], cwd?: string, input?: string, timeoutMs = COUNT_TIMEOUT_MS, outputLimit = MAX_OUTPUT_BYTES
+    args: string[], cwd?: string, input?: string, timeoutMs = COUNT_TIMEOUT_MS, outputLimit = MAX_OUTPUT_BYTES, signal?: AbortSignal
   ): Promise<CommandResult> {
     return new Promise((resolve, reject) => {
       if (this.disposed) {
@@ -181,6 +190,7 @@ export class TexcountService {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
+        signal?.removeEventListener("abort", cancel);
         this.activeChildren.delete(child);
         callback();
       };
@@ -189,6 +199,7 @@ export class TexcountService {
         terminationError = error;
         void stopProcessTree(child).then(() => finish(() => reject(error)), (failure: unknown) => finish(() => reject(failure)));
       };
+      const cancel = () => terminateWithError(new TexcountExecutionError("Word count cancelled."));
       const collect = (target: Buffer[]) => (chunk: Buffer): void => {
         outputBytes += chunk.length;
         if (outputBytes > outputLimit) {
@@ -223,7 +234,9 @@ export class TexcountService {
           });
         }), (error: unknown) => finish(() => reject(error)));
       });
-      if (input !== undefined) child.stdin?.end(input, "utf8");
+      signal?.addEventListener("abort", cancel, { once: true });
+      if (signal?.aborted) cancel();
+      else if (input !== undefined) child.stdin?.end(input, "utf8");
     });
   }
 }

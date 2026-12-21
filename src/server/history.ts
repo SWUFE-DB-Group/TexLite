@@ -5,6 +5,7 @@ import type { Config } from "./config.js";
 import type { DatabaseConnection, ProjectRow } from "./db.js";
 import { assertNoSourceSymlinks, listProjectFiles, outputRoot, projectRoot, resolveRecordedSourcePath, resolveSourcePath, safeRelativePath, sourceRoot } from "./files.js";
 import { httpError } from "./http.js";
+import { MAX_TEXT_EDITOR_BYTES } from "../shared/fileTypes.js";
 import { MAX_TEXT_PREVIEW_BYTES } from "./limits.js";
 import { defaultHistoryTracking, historyTextCandidate, historyTrackingOverride, type HistoryTrackedFile, type HistoryTrackingPolicy } from "../shared/historyTracking.js";
 import type { HistoryPage, HistoryReason, HistoryStats, HistoryVersion } from "../shared/historyProtocol.js";
@@ -12,6 +13,29 @@ import { DEFAULT_TEX_FMT_CONFIG } from "../shared/texFmt.js";
 import { parseManifest, sameRecoveryState, sameSettings, type HistoryFile, type HistoryManifest } from "./historyManifest.js";
 export type { HistoryPage, HistoryReason, HistoryStats, HistoryVersion } from "../shared/historyProtocol.js";
 export type { HistoryManifest } from "./historyManifest.js";
+
+/** Bound automatic classification even if a file grows after listing. */
+function historyBytes(filename: string, limit = MAX_TEXT_EDITOR_BYTES): Buffer | null {
+  const fd = fs.openSync(filename, "r");
+  try {
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile() || stat.size > limit) return null;
+    const bytes = Buffer.allocUnsafe(stat.size + 1);
+    let length = 0;
+    while (length < bytes.length) {
+      const count = fs.readSync(fd, bytes, length, bytes.length - length, null);
+      if (!count) break;
+      length += count;
+    }
+    if (length !== stat.size) throw new Error("File changed while recording history");
+    return bytes.subarray(0, length);
+  } finally { fs.closeSync(fd); }
+}
+
+function defaultTracked(filePath: string, filename: string): boolean {
+  const bytes = historyBytes(filename);
+  return bytes !== null && defaultHistoryTracking(filePath, bytes);
+}
 
 interface HistoryRow {
   id: string;
@@ -236,8 +260,8 @@ export class ProjectHistoryService {
     const files = new Map(listProjectFiles(this.config, projectId).filter((entry) => entry.type === "file").map((entry) => [entry.path, entry]));
     return [...new Set([...files.keys(), ...Object.keys(policy.overrides)])].sort().map((filePath) => {
       const file = files.get(filePath);
-      const defaultIncluded = Boolean(file && historyTextCandidate(filePath)
-        && defaultHistoryTracking(filePath, fs.readFileSync(resolveSourcePath(this.config, projectId, filePath))));
+      const defaultIncluded = Boolean(file && (file.size ?? 0) <= MAX_TEXT_EDITOR_BYTES && historyTextCandidate(filePath)
+        && defaultTracked(filePath, resolveSourcePath(this.config, projectId, filePath)));
       const override = historyTrackingOverride(policy, filePath);
       return { path: filePath, size: file?.size ?? 0, missing: !file, defaultIncluded, override, included: override ?? defaultIncluded };
     });
@@ -483,7 +507,7 @@ export class ProjectHistoryService {
     // comparison endpoint reports size/missing-object errors when selected.
     if (!file || file.size > MAX_TEXT_PREVIEW_BYTES) return undefined;
     try {
-      return defaultHistoryTracking(filePath, fs.readFileSync(this.objectPath(projectId, file.digest)));
+      return defaultTracked(filePath, this.objectPath(projectId, file.digest));
     } catch {
       // Keep snapshot metadata browsable even if an old object is unavailable.
       return undefined;
@@ -526,7 +550,7 @@ export class ProjectHistoryService {
     const target = this.manifest(projectId, versionId);
     if (!target) throw httpError(404, "HISTORY_VERSION_NOT_FOUND");
     const current = this.trackingPolicy(projectId);
-    const tracking = { overrides: { ...current.overrides } };
+    const tracking = { overrides: Object.assign(Object.create(null), current.overrides) };
     const selected = filePathInput ? safeRelativePath(filePathInput) : null;
     for (const file of listProjectFiles(this.config, projectId)) {
       if (file.type !== "file" || (selected && file.path !== selected)) continue;
@@ -559,7 +583,7 @@ export class ProjectHistoryService {
   }
 
   private emptyManifest(project: ProjectRow): HistoryManifest {
-    return { version: 1, files: {}, settings: settings(project) };
+    return { version: 1, files: Object.create(null), settings: settings(project) };
   }
 
   private snapshotCurrent(projectId: string): HistoryManifest {
@@ -581,7 +605,7 @@ export class ProjectHistoryService {
   }
 
   private snapshotAllFiles(projectId: string, tracking: HistoryTrackingPolicy): Record<string, HistoryFile> {
-    const files: Record<string, HistoryFile> = {};
+    const files: Record<string, HistoryFile> = Object.create(null);
     for (const entry of listProjectFiles(this.config, projectId)) {
       if (entry.type !== "file") continue;
       const file = this.storeFile(projectId, entry.path, tracking);
@@ -591,7 +615,7 @@ export class ProjectHistoryService {
   }
 
   private snapshotPath(projectId: string, root: string, tracking: HistoryTrackingPolicy): Record<string, HistoryFile> {
-    const files: Record<string, HistoryFile> = {};
+    const files: Record<string, HistoryFile> = Object.create(null);
     const absolute = resolveRecordedSourcePath(this.config, projectId, root);
     if (!absolute || !fs.existsSync(absolute)) return files;
     if (fs.statSync(absolute).isFile()) {
@@ -612,19 +636,27 @@ export class ProjectHistoryService {
     return Object.fromEntries(Object.entries(files).filter(([filePath, file]) => {
       const override = historyTrackingOverride(tracking, filePath);
       if (override !== null) return override;
-      return historyTextCandidate(filePath) && defaultHistoryTracking(filePath, fs.readFileSync(this.objectPath(projectId, file.digest)));
+      if (!historyTextCandidate(filePath) || file.size > MAX_TEXT_EDITOR_BYTES) return false;
+      if (file.textContent !== undefined) return file.textContent;
+      try { return defaultTracked(filePath, this.objectPath(projectId, file.digest)); }
+      catch (error) {
+        if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) return false;
+        throw error;
+      }
     }));
   }
 
   private tracksFile(projectId: string, filePath: string, tracking: HistoryTrackingPolicy): boolean {
     return historyTrackingOverride(tracking, filePath)
-      ?? (historyTextCandidate(filePath) && defaultHistoryTracking(filePath, fs.readFileSync(resolveSourcePath(this.config, projectId, filePath))));
+      ?? (historyTextCandidate(filePath) && defaultTracked(filePath, resolveSourcePath(this.config, projectId, filePath)));
   }
 
   private storeFile(projectId: string, filePath: string, tracking: HistoryTrackingPolicy): HistoryFile | null {
     const override = historyTrackingOverride(tracking, filePath);
     if (override === false || (override === null && !historyTextCandidate(filePath))) return null;
-    const content = fs.readFileSync(resolveSourcePath(this.config, projectId, filePath));
+    const source = resolveSourcePath(this.config, projectId, filePath);
+    const content = historyBytes(source);
+    if (!content) return override === true ? this.storeLargeObject(projectId, source) : null;
     const textContent = defaultHistoryTracking(filePath, content);
     if (override === null && !textContent) return null;
     const digest = createHash("sha256").update(content).digest("hex");
@@ -641,6 +673,37 @@ export class ProjectHistoryService {
     return { digest, size: content.length, textContent };
   }
 
+  // Explicit tracking also supports large binary assets. Hash the staged
+  // copy in fixed-size blocks so its digest always describes the stored bytes.
+  private storeLargeObject(projectId: string, source: string): HistoryFile {
+    const directory = path.join(outputRoot(this.config, projectId), ".texlite", "history", "objects");
+    fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+    const temporary = path.join(directory, randomUUID() + ".tmp");
+    try {
+      fs.copyFileSync(source, temporary, fs.constants.COPYFILE_EXCL);
+      fs.chmodSync(temporary, 0o600);
+      const hash = createHash("sha256");
+      const block = Buffer.allocUnsafe(128 * 1024);
+      let size = 0;
+      const fd = fs.openSync(temporary, "r");
+      try {
+        for (;;) {
+          const read = fs.readSync(fd, block, 0, block.length, null);
+          if (!read) break;
+          size += read;
+          hash.update(block.subarray(0, read));
+        }
+      } finally { fs.closeSync(fd); }
+      const digest = hash.digest("hex");
+      const target = this.objectPath(projectId, digest);
+      if (!fs.existsSync(target)) {
+        fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
+        fs.renameSync(temporary, target);
+      }
+      return { digest, size };
+    } finally { fs.rmSync(temporary, { force: true }); }
+  }
+
   private objectPath(projectId: string, digest: string): string {
     if (!/^[a-f0-9]{64}$/.test(digest)) throw new Error("Invalid history object digest");
     return path.join(outputRoot(this.config, projectId), ".texlite", "history", "objects", digest.slice(0, 2), digest);
@@ -653,8 +716,8 @@ export class ProjectHistoryService {
    */
   private readStoredObject(projectId: string, digest: string, filePath: string): string | null {
     try {
-      const bytes = fs.readFileSync(this.objectPath(projectId, digest));
-      return defaultHistoryTracking(filePath, bytes) ? bytes.toString("utf8") : null;
+      const bytes = historyBytes(this.objectPath(projectId, digest), MAX_TEXT_PREVIEW_BYTES);
+      return bytes && defaultHistoryTracking(filePath, bytes) ? bytes.toString("utf8") : null;
     } catch (error) {
       this.rethrowHistoryObjectError(error, filePath);
     }
@@ -1022,7 +1085,7 @@ function settings(project: ProjectRow): HistoryManifest["settings"] {
 }
 
 function cloneManifest(manifest: HistoryManifest): HistoryManifest {
-  return { ...manifest, files: { ...manifest.files }, settings: { ...manifest.settings } };
+  return { ...manifest, files: Object.assign(Object.create(null), manifest.files), settings: { ...manifest.settings } };
 }
 
 function parseStringArray(value: string): string[] {

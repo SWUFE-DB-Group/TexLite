@@ -207,7 +207,7 @@ function completeFieldName(
     present.delete(doc.sliceString(currentName.from, currentName.to).toLowerCase());
   }
   const entryType = getEnclosingEntryType(inside, doc);
-  const requirements = entryType ? fieldRequirements[entryType] : undefined;
+  const requirements = entryType && Object.hasOwn(fieldRequirements, entryType) ? fieldRequirements[entryType] : undefined;
 
   const requiredSet = new Set(requirements?.required ?? []);
   const optionalSet = new Set(requirements?.optional ?? []);
@@ -367,7 +367,7 @@ function completeFieldValue(
     for (const macro of docValues.stringMacros) add(macro, 'constant', 2.5, true);
   }
 
-  const bucket = VALUE_FIELDS_FROM_DOC[fieldName];
+  const bucket = Object.hasOwn(VALUE_FIELDS_FROM_DOC, fieldName) ? VALUE_FIELDS_FROM_DOC[fieldName] : undefined;
   if (bucket) {
     for (const v of docValues[bucket]) add(v, 'text', 2);
   }

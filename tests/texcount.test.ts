@@ -1,3 +1,4 @@
+import * as processTree from "../src/server/processTree.js";
 import { spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { describe, expect, it, vi } from "vitest";
@@ -63,5 +64,27 @@ describe("TeXcount output", () => {
     expect(inputs).toHaveLength(2);
     for (const end of inputs) expect(end).toHaveBeenCalledExactlyOnceWith("selected source", "utf8");
     await service.dispose();
+  });
+
+  it("terminates both stdin passes when the caller disconnects", async () => {
+    const stop = vi.spyOn(processTree, "stopProcessTree").mockResolvedValue(undefined);
+    const controller = new AbortController();
+    let started = 0;
+    vi.mocked(spawn).mockImplementation((_command, args) => {
+      const child = Object.assign(new EventEmitter(), {
+        stdout: new EventEmitter(), stderr: new EventEmitter(), stdin: { on: vi.fn(), end: vi.fn() }
+      });
+      if (args?.includes("--version")) queueMicrotask(() => child.emit("close", 0));
+      else if (++started === 2) queueMicrotask(() => controller.abort());
+      return child as never;
+    });
+    const service = new TexcountService();
+    try {
+      await expect(service.countSource(".", "draft", controller.signal)).rejects.toThrow("cancelled");
+      expect(stop).toHaveBeenCalledTimes(2);
+    } finally {
+      await service.dispose();
+      stop.mockRestore();
+    }
   });
 });

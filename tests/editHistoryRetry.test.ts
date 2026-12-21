@@ -10,6 +10,17 @@ const segment = (suffix: string): EditHistorySegmentInput => ({
 });
 
 describe("edit history retry", () => {
+  it("remaps queued retries without reintroducing edits at a retired destination", () => {
+    vi.useFakeTimers();
+    const record = vi.fn().mockImplementationOnce(() => { throw new Error("busy"); });
+    const queue = new EditHistoryRetry(record, () => true, vi.fn());
+    queue.save("p", [segment("old"), { ...segment("new"), filePath: "src.tex" }]);
+    queue.movePaths("p", "src.tex", "main.tex");
+    vi.advanceTimersByTime(5000);
+    expect(record).toHaveBeenLastCalledWith("p", [segment("new")]);
+    queue.dispose();
+  });
+
   afterEach(() => vi.useRealTimers());
 
   it("keeps failed batches ordered and retries the combined batch once", () => {

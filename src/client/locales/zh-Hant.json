@@ -1319,7 +1319,7 @@
     "fileMissingFromCurrent": "目前的工作區中沒有此檔案。",
     "manageFiles": "選擇快照要包含的檔案",
     "trackingDescription": "選擇哪些檔案會納入後續的專案快照。",
-    "trackingHint": "預設包含文字檔案。設定依路徑套用，會立即儲存並與協作者共用，不影響既有快照。",
+    "trackingHint": "預設記錄不超過 5 MiB 的文字檔案。設定依路徑套用，立即生效並與協作者共用，不影響既有快照。",
     "searchFiles": "搜尋檔案…",
     "defaultTracked": "自動記錄 · 文字檔案",
     "defaultUntracked": "預設不記錄",

@@ -67,7 +67,7 @@ const fieldExamples: Readonly<Record<string, string>> = {
 };
 
 function requirementFields(entryType: string): { requiredFields: string[]; optionalFields: string[] } {
-  const requirements = fieldRequirements[entryType];
+  const requirements = Object.hasOwn(fieldRequirements, entryType) ? fieldRequirements[entryType] : undefined;
   if (!requirements) return { requiredFields: [], optionalFields: [] };
   const requiredFields = [...requirements.required];
   for (const alternative of requirements.alternatives ?? []) {
@@ -93,7 +93,7 @@ export function bibtexHoverInfoAt(state: EditorState, position: number, side: -1
       from: node.from,
       to: node.to,
       ...requirementFields(entryType),
-      example: entryExamples[entryType]
+      example: Object.hasOwn(entryExamples, entryType) ? entryExamples[entryType] : undefined
     };
   }
   if (node.name !== "FieldName") return null;
@@ -106,7 +106,7 @@ export function bibtexHoverInfoAt(state: EditorState, position: number, side: -1
       : field === "month"
         ? "month"
         : undefined;
-  return { kind: "field", field, from: node.from, to: node.to, example: fieldExamples[field], note };
+  return { kind: "field", field, from: node.from, to: node.to, example: Object.hasOwn(fieldExamples, field) ? fieldExamples[field] : undefined, note };
 }
 
 function appendText(parent: HTMLElement, className: string, text: string): void {

@@ -286,7 +286,7 @@ function checkEntryCursor(
   }
 
   if (opts.checkRequiredFields && treeComplete) {
-    const requirements = fieldRequirements[entryType];
+    const requirements = Object.hasOwn(fieldRequirements, entryType) ? fieldRequirements[entryType] : undefined;
     if (requirements) {
       const crossRefField = ['crossref', 'xref', 'xdata', 'related']
         .find(name => presentNames.has(name));

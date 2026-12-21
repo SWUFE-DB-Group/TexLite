@@ -367,6 +367,7 @@ export async function buildApp(
     registerProjectMemberRoutes(routes, { db, collaboration, projectMutations });
     registerProjectViewLinkRoutes(routes, { db, config, projectMutations, projectOutlines });
     registerProjectFileRoutes(routes, {
+      movePendingEdits: (id, source, destination) => editRetry.movePaths(id, source, destination),
       config,
       db,
       collaboration,
@@ -385,6 +386,7 @@ export async function buildApp(
       scheduleHistoryRetention: (id) => historyRetention.schedule(id) });
     registerProjectGitRoutes(routes, { config, db, collaboration, projectMutations, projectGit, recordHistory, differencePdfJobs });
     registerProjectCatalogRoutes(routes, {
+      projectDeletionCleanup,
       config,
       db,
       collaboration,

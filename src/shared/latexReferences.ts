@@ -131,7 +131,7 @@ export function findLatexReferenceCompletionForCommand(
 ): { from: number; query: string } | null {
   const spec = classifyLatexReferenceCommand(commandName);
   if (!spec) return null;
-  const active = unfinishedReferenceArgument(source, commandEnd, spec);
+  const active = unfinishedReferenceArgument(source, commandEnd, spec, createLatexArgumentCache(source));
   return active === null ? null : currentReferenceKey(source, active, spec.keyList);
 }
 
@@ -192,24 +192,47 @@ interface PendingBraceGroup {
   readonly previous?: PendingBraceGroup;
 }
 
+// Immutable concatenation tree: repeated brace exits can join thousands of
+// waiters. Keep a bounded suffix for viewport probes and flatten only on ']'.
+interface CommandGroup {
+  readonly recent: readonly PendingReferenceCommand[];
+  readonly children?: readonly [CommandGroup, CommandGroup];
+  readonly values?: readonly PendingReferenceCommand[];
+}
+
+function joinCommands(left: CommandGroup, right: CommandGroup): CommandGroup {
+  if (!left.recent.length) return right;
+  if (!right.recent.length) return left;
+  return { recent: [...left.recent, ...right.recent].slice(-4), children: [left, right] };
+}
+
+function* commandsIn(group: CommandGroup): Generator<PendingReferenceCommand> {
+  const stack = [group];
+  while (stack.length) {
+    const next = stack.pop()!;
+    if (next.children) stack.push(next.children[1], next.children[0]);
+    else yield* next.values!;
+  }
+}
+
 interface BracketBucket {
-  readonly commands: readonly PendingReferenceCommand[];
+  readonly commands: CommandGroup;
   readonly previous?: BracketBucket;
   readonly previousWaiting?: BracketBucket;
 }
 
-function bracketBucket(commands: readonly PendingReferenceCommand[], previous?: BracketBucket): BracketBucket {
-  return { commands, previous, previousWaiting: previous?.commands.length ? previous : previous?.previousWaiting };
+function bracketBucket(commands: CommandGroup, previous?: BracketBucket): BracketBucket {
+  return { commands, previous, previousWaiting: previous?.commands.recent.length ? previous : previous?.previousWaiting };
 }
 
 // An unmatched '[' inside braces aligns with the outer stack from the top.
 // Rebuild only the overlap and reuse the longer stack's remaining tail.
 function mergeBuckets(left: BracketBucket, right: BracketBucket): BracketBucket {
-  const overlap: (readonly PendingReferenceCommand[])[] = [];
+  const overlap: CommandGroup[] = [];
   let a: BracketBucket | undefined = left;
   let b: BracketBucket | undefined = right;
   while (a && b) {
-    overlap.push(a.commands.concat(b.commands));
+    overlap.push(joinCommands(a.commands, b.commands));
     a = a.previous;
     b = b.previous;
   }
@@ -274,7 +297,7 @@ export function pendingReferenceCommandStarts(pending?: PendingLatexReferenceSta
   for (let frame = pending.bracketFrames; frame && remaining; frame = frame.previous) {
     let bucket: BracketBucket | undefined = frame.buckets;
     while (bucket && remaining) {
-      if (bucket.commands.length) { add(bucket.commands); remaining--; }
+      if (bucket.commands.recent.length) { add(bucket.commands.recent); remaining--; }
       bucket = bucket.previousWaiting;
     }
   }
@@ -327,11 +350,12 @@ class PendingReferenceTracker {
     };
   }
 
-  private pushBracketBucket(commands: PendingReferenceCommand[]): void {
+  private pushBracketBucket(values: PendingReferenceCommand[]): void {
+    const commands = { values, recent: values.slice(-4) };
     const top = this.bracketFrames;
     if (!top || top.emptyBraces > 0) {
       // Ordinary brackets within braces cannot affect an outer option.
-      if (!commands.length) return;
+      if (!values.length) return;
       const previous = top && { ...top, emptyBraces: top.emptyBraces - 1 };
       this.bracketFrames = { buckets: bracketBucket(commands), emptyBraces: 0, previous };
     } else {
@@ -440,7 +464,7 @@ class PendingReferenceTracker {
       this.bracketFrames = top.buckets.previous
         ? { ...top, buckets: top.buckets.previous }
         : parent && { ...parent, emptyBraces: parent.emptyBraces + 1 };
-      for (const command of top.buckets.commands) {
+      for (const command of commandsIn(top.buckets.commands)) {
         if (command.isKeyArgument) {
           onCompleted({
             kind: command.kind,

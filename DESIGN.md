@@ -1660,6 +1660,10 @@ The dialog retries once, after a short pause, when its first or a later request
 meets the source-changed conflict, because edits typed just before opening may
 still be reaching the server; a second conflict is reported.
 
+Project snapshots automatically track text files up to 5 MiB each. Larger
+files require explicit inclusion in the project's history settings. Recording
+an explicitly included large file hashes a staged copy in 128 KiB blocks.
+
 Project snapshots record initial state, acknowledged collaborative saves,
 file/source operations, compiler settings, Git operations, checkpoints, and
 restores. They are a recovery mechanism: a snapshot can restore a file or the

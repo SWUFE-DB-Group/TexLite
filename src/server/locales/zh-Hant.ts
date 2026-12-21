@@ -169,6 +169,7 @@ export const zhHantMessages: Record<ServerErrorCode, string> = {
   WORD_COUNT_FAILED: "TeXcount 無法統計這段原始碼。",
   WORD_COUNT_SOURCE_INVALID: "請選擇 LaTeX 原始碼後再統計。",
   WORD_COUNT_SOURCE_TOO_LARGE: "所選原始碼過大，無法統計。",
+  WORD_COUNT_BUSY: "正在進行的字數統計過多，請稍後再試。",
   WORD_COUNT_UNAVAILABLE: "伺服器尚未安裝 TeX Live 的 texcount 套件，請安裝後再試一次。",
   ZIP_DUPLICATE_ENTRY: "ZIP 壓縮檔包含重複檔名：{{path}}。",
   ZIP_PATH_CONFLICT: "ZIP 壓縮檔內有互相衝突的路徑：{{path}}。",

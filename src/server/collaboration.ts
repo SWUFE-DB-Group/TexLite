@@ -605,10 +605,14 @@ export class CollaborationService {
     }
   }
 
-  endMaintenance(projectId: string): void {
+  endMaintenance(projectId: string, preserveRoom = false): void {
     this.maintenanceProjects.delete(projectId);
     const room = this.rooms.get(projectId);
     if (room) room.maintenanceReason = null;
+    if (preserveRoom) {
+      if (room && !room.connections.size) this.scheduleRoomCleanup(room);
+      return;
+    }
     // A project-level replacement cannot safely merge edits made while the
     // operation was in flight. Resetting the epoch makes every client reload
     // the authoritative source tree instead of replaying stale local drafts.
@@ -1105,6 +1109,9 @@ export class CollaborationService {
       for (const connection of room.connections) connection.socket.close(4001, "Project version changed; reload required");
       this.destroyRoom(room, false);
     }
+    // Once the database row is gone, the durable directory cleanup job
+    // owns these files. A locked epoch must not fail a committed deletion.
+    if (!this.projectExistsStatement.get(projectId)) return;
     fs.rmSync(collaborationStatePath(this.config, projectId), { force: true });
     fs.rmSync(collaborationEpochPath(this.config, projectId), { force: true });
     this.clearRecoveryRecords(projectId);

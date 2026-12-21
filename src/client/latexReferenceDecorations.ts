@@ -70,9 +70,12 @@ export class LatexReferenceViewportCache {
   private safeOffset = 0;
   private scanState: LatexReferenceScanState = { openLiteralEnvironment: null };
   private scannedTo = -1;
+  private retryProbes = false;
   private checkpoints: ReferenceCheckpoint[] = [];
 
   constructor(private readonly scan: LatexReferenceScanner = findLatexReferences) {}
+
+  get needsProbeRetry(): boolean { return this.retryProbes; }
 
   referencesFor(document: Text): readonly LatexReference[] {
     return this.referencesThrough(document, document.length);
@@ -84,6 +87,10 @@ export class LatexReferenceViewportCache {
     if (document !== this.document) {
       this.clear();
       this.document = document;
+    }
+    if (this.retryProbes && completeViewport && to <= this.scannedTo) {
+      to = this.scannedTo;
+      this.scannedTo = -1;
     }
     // A retained checkpoint can still have arguments spanning the edit.
     // Replay just its pending state even when the requested prefix is shorter.
@@ -148,6 +155,7 @@ export class LatexReferenceViewportCache {
           resolvedCount: this.resolvedPendingReferences.length,
           state: this.scanState
         });
+        this.retryProbes = false;
         const pendingStarts = result.pendingReferenceCommands ?? [];
         if (this.provisionalByCommand.size > 0) {
           const active = new Set(pendingStarts);
@@ -159,14 +167,17 @@ export class LatexReferenceViewportCache {
           // Probe each newly pending command at most once within the lookahead
           // window so an unclosed \cite{ never forces repeated reslicing while scrolling.
           let budget = viewportCommandBudget;
-          for (let index = pendingStarts.length - 1, count = 0; index >= 0 && budget > 0 && count < 4; index--) {
+          for (let index = pendingStarts.length - 1, count = 0; index >= 0 && count < 4; index--) {
             const from = pendingStarts[index];
             if (this.provisionalByCommand.has(from)) continue;
-            const maxLength = Math.min(document.length - from, commandLookaheadLimit, budget);
+            const maxLength = Math.min(document.length - from, commandLookaheadLimit);
             if (from + maxLength <= end) {
               this.provisionalByCommand.set(from, []);
               continue;
             }
+            // Never cache a partial result caused by another command using
+            // this viewport's budget. Give it a fresh turn on the next scan.
+            if (budget < Math.min(maxLength, end - from + 256)) { this.retryProbes = true; break; }
             count += 1;
             // Probe a small tail past `end` first so ordinary short citations
             // straddling a chunk boundary do not slice 64 KB each.
@@ -174,12 +185,10 @@ export class LatexReferenceViewportCache {
             budget -= smallLength;
             const probe = probeLatexReferenceCommand(document.sliceString(from, from + smallLength), from, from + smallLength < document.length);
             let probed = probe.references;
-            if (probe.incomplete && smallLength < maxLength && budget > 0) {
-              const fullLength = Math.min(maxLength, budget + smallLength);
-              if (fullLength > smallLength) {
-                budget -= fullLength - smallLength;
-                probed = findLatexReferencesForCommand(document.sliceString(from, from + fullLength), from, from + fullLength < document.length);
-              }
+            if (probe.incomplete && smallLength < maxLength) {
+              if (smallLength + budget < maxLength) { this.retryProbes = true; break; }
+              budget -= maxLength - smallLength;
+              probed = findLatexReferencesForCommand(document.sliceString(from, from + maxLength), from, from + maxLength < document.length);
             }
             this.provisionalByCommand.set(from, probed);
           }
@@ -226,6 +235,7 @@ export class LatexReferenceViewportCache {
     this.mergedCommitted = this.resolvedPendingReferences.length > 0
       ? mergeSortedReferences(this.committedReferences, this.resolvedPendingReferences)
       : this.committedReferences;
+    this.retryProbes = false;
     this.provisionalByCommand.clear();
     this.references = this.mergedCommitted;
     this.safeOffset = checkpoint?.offset ?? 0;
@@ -289,7 +299,7 @@ export class LatexReferenceViewportCache {
   }
 
   cachedThrough(document: Text, to: number): readonly LatexReference[] | null {
-    return document === this.document && to <= this.scannedTo ? this.references : null;
+    return !this.retryProbes && document === this.document && to <= this.scannedTo ? this.references : null;
   }
 
   referencesIn(document: Text, windows: readonly ReferenceScanWindow[]): LatexReference[] {
@@ -302,6 +312,7 @@ export class LatexReferenceViewportCache {
     this.committedReferences = [];
     this.resolvedPendingReferences = [];
     this.mergedCommitted = this.committedReferences;
+    this.retryProbes = false;
     this.provisionalByCommand.clear();
     this.safeOffset = 0;
     this.scanState = { openLiteralEnvironment: null };

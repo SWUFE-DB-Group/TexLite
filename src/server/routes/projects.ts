@@ -1,3 +1,4 @@
+import type { ProjectDeletionCleanup } from "../projectDeletionCleanup.js";
 import fs from "node:fs";
 import path from "node:path";
 import { randomInt, randomUUID } from "node:crypto";
@@ -50,6 +51,7 @@ import {
 } from "./projectShared.js";
 
 interface ProjectCatalogRouteContext {
+  projectDeletionCleanup: ProjectDeletionCleanup;
   config: Config;
   db: DatabaseConnection;
   collaboration: CollaborationService;
@@ -833,13 +835,16 @@ export function registerProjectCatalogRoutes(app: FastifyInstance, context: Proj
     const project = accessibleProject(db, id, user);
     if (!project) return apiError(reply, 404, "PROJECT_NOT_FOUND");
     if (project.permission !== "owner") return apiError(reply, 403, "PROJECT_DELETE_FORBIDDEN");
-    return await projectMutations.runExclusive(id, "project deletion", () => {
-      collaboration.resetProject(id);
-      removeProjectDirectory(config, id);
-      db.prepare("DELETE FROM projects WHERE id = ?").run(id);
+    await projectMutations.runExclusive(id, "project deletion", () => {
+      db.transaction(() => {
+        context.projectDeletionCleanup.enqueue(id);
+        db.prepare("DELETE FROM projects WHERE id = ?").run(id);
+      })();
       latexCompletions.invalidate(id);
       projectOutlines.invalidate(id);
-      return { ok: true };
-    }, { preflight: () => { requireProjectOwnerPermission(db, id, user); } });
+    }, { flush: false, preserveRoomOnRollback: true, preflight: () => { requireProjectOwnerPermission(db, id, user); } });
+    // Cleanup reacquires the exclusive lock and retries on sharing violations.
+    await context.projectDeletionCleanup.clean(id);
+    return { ok: true };
   });
 }

@@ -29,6 +29,7 @@ export function parseManifest(value: string): HistoryManifest {
   if (parsed.version !== 1 || !parsed.files || !parsed.settings) throw new Error("History manifest is invalid");
   return {
     ...parsed,
+    files: Object.setPrototypeOf(parsed.files, null),
     settings: {
       ...parsed.settings,
       chktexEnabled: parsed.settings.chktexEnabled === true,

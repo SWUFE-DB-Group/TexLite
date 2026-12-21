@@ -607,7 +607,7 @@
     "fileMissingFromCurrent": "当前工作区中没有此文件。",
     "manageFiles": "管理记录文件",
     "trackingDescription": "选择本项目之后的快照要记录哪些文件。",
-    "trackingHint": "默认记录文本文件。按路径设置，立即保存并由协作者共享；已有快照保留。",
+    "trackingHint": "默认记录不超过 5 MiB 的文本文件。按路径设置，立即生效并由协作者共享，不影响已有快照。",
     "searchFiles": "搜索文件…",
     "defaultTracked": "自动记录 · 文本文件",
     "defaultUntracked": "默认不记录",

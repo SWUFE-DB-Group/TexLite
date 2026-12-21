@@ -98,7 +98,7 @@ function readEntry(source: string, entry: SyntaxNode, macros: ReadonlyMap<string
 
   const typeNode = entry.getChild("EntryType");
   const entryType = typeNode ? source.slice(typeNode.from, typeNode.to).replace(/^@/, "").trim() : "";
-  const fields: Record<string, string> = {};
+  const fields: Record<string, string> = Object.create(null);
   const seen = new Set<string>();
   const replacements: Array<{ from: number; to: number; text: string }> = [];
   const record = standalone ? (atom: SyntaxNode, text: string) => replacements.push({ from: atom.from, to: atom.to, text }) : undefined;
@@ -193,7 +193,7 @@ export function withCrossrefFields(entries: readonly BibtexDocumentEntry[]): Bib
   return entries.map((entry) => {
     const parent = entry.fields.crossref ? byKey.get(entry.fields.crossref.toLowerCase()) : undefined;
     if (!parent || parent === entry) return entry;
-    const inherited: Record<string, string> = {};
+    const inherited: Record<string, string> = Object.create(null);
     for (const [name, value] of Object.entries(parent.fields)) {
       if (!uninheritedFields.has(name)) inherited[name] = value;
     }

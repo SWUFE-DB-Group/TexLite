@@ -136,7 +136,7 @@ export function collectDocumentValues(state: EditorState): DocumentValues {
             if (!result.byField.has(name)) result.byField.set(name, new Set());
             result.byField.get(name)!.add(value);
 
-            const bucket = FIELD_BUCKETS[name];
+            const bucket = Object.hasOwn(FIELD_BUCKETS, name) ? FIELD_BUCKETS[name] : undefined;
             if (bucket === 'authors' || bucket === 'editors') {
                 for (const person of splitAuthors(value)) result[bucket].add(person);
             } else if (bucket) {

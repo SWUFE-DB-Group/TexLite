@@ -323,3 +323,10 @@ a & b \\
     }
   });
 });
+
+it("parses inherited property names as ordinary environments", () => {
+  for (const name of ["constructor", "toString", "__proto__"]) {
+    const tree = parser.parse("\\begin{" + name + "}hello\\end{" + name + "}");
+    expect(tree.toString()).toBe(parser.parse("\\begin{unknown}hello\\end{unknown}").toString());
+  }
+});

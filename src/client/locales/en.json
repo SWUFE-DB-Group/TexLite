@@ -616,7 +616,7 @@
     "fileMissingFromCurrent": "This file is not present in the current workspace.",
     "manageFiles": "Manage recorded files",
     "trackingDescription": "Choose which files this project records in future snapshots.",
-    "trackingHint": "Text files are recorded by default. Path-based choices save immediately for all collaborators; existing snapshots stay.",
+    "trackingHint": "Text files up to 5 MiB are recorded automatically. Path choices apply immediately to all collaborators. Existing snapshots stay unchanged.",
     "searchFiles": "Search files…",
     "defaultTracked": "Automatic · text file",
     "defaultUntracked": "Not recorded by default",

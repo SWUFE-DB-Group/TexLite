@@ -23,6 +23,9 @@ interface WordCountRouteContext {
 export function registerWordCountRoutes(app: FastifyInstance, context: WordCountRouteContext): void {
   const { config, db, projectMutations, texcount } = context;
 
+  // Each request runs two TeXcount passes. Reserve capacity before reading
+  // source so queued callers cannot accumulate whole-project snapshots.
+  let active = 0;
   app.post("/api/projects/:id/word-count", async (request, reply) => {
     const user = requireUser(request, reply, db);
     if (!user) return;
@@ -38,24 +41,36 @@ export function registerWordCountRoutes(app: FastifyInstance, context: WordCount
     const mode = body.mode;
     if (mode !== "full" && mode !== "selection") return apiError(reply, 400, "WORD_COUNT_SOURCE_INVALID");
 
+    if (active >= 4) return apiError(reply, 429, "WORD_COUNT_BUSY");
+    active++;
+    const controller = new AbortController();
+    const cancel = () => controller.abort();
+    reply.raw.once("close", cancel);
+    if (reply.raw.destroyed) cancel();
     try {
-      if (mode === "selection") {
-        return await countSelection(config, id, body, texcount);
-      }
-      return await countDocument(config, db, projectMutations, texcount, id, user, body.mainFile);
+      const { signal } = controller;
+      signal.throwIfAborted();
+      const input = mode === "selection" ? countSelection(config, body)
+        : await countDocument(config, db, projectMutations, id, user, body.mainFile, signal);
+      signal.throwIfAborted();
+      if (!accessibleProject(db, id, user)) throw httpError(404, "PROJECT_NOT_FOUND");
+      const counts = await texcount.countSource(sourceRoot(config, id), input.source, signal);
+      return { ...counts, mode, path: input.path, files: input.files ?? counts.files };
     } catch (error) {
+      if (controller.signal.aborted) return reply;
       if (error instanceof TexcountUnavailableError) return apiError(reply, 503, "WORD_COUNT_UNAVAILABLE");
       if (error instanceof TexcountExecutionError) return apiError(reply, 422, "WORD_COUNT_FAILED");
       throw error;
+    } finally {
+      reply.raw.off("close", cancel);
+      active--;
     }
   });
 }
 
-async function countSelection(
+function countSelection(
   config: Config,
-  projectId: string,
-  body: { path?: unknown; source?: unknown },
-  texcount: TexcountService
+  body: { path?: unknown; source?: unknown }
 ) {
   if (typeof body.path !== "string" || typeof body.source !== "string") {
     throw httpError(400, "WORD_COUNT_SOURCE_INVALID");
@@ -71,18 +86,17 @@ async function countSelection(
   if (Buffer.byteLength(body.source, "utf8") > maxCollaborativeFileBytes(config)) {
     throw httpError(413, "WORD_COUNT_SOURCE_TOO_LARGE");
   }
-  const counts = await texcount.countSource(sourceRoot(config, projectId), body.source);
-  return { mode: "selection" as const, path: filePath, ...counts };
+  return { path: filePath, source: body.source, files: null };
 }
 
 async function countDocument(
   config: Config,
   db: DatabaseConnection,
   projectMutations: ProjectMutationCoordinator,
-  texcount: TexcountService,
   projectId: string,
   user: UserRow,
-  requestedMainFile: unknown
+  requestedMainFile: unknown,
+  signal: AbortSignal
 ) {
   const initialProject = accessibleProject(db, projectId, user);
   if (!initialProject) throw httpError(404, "PROJECT_NOT_FOUND");
@@ -108,6 +122,7 @@ async function countDocument(
     // Expand at the directive, since TeXcount ignores text appended after
     // \end{document}. Only names from the project listing can be opened.
     const expand = async (file: string, base: string): Promise<void> => {
+      signal.throwIfAborted();
       if (seen.has(file)) return;
       seen.add(file);
       const budget = Math.min(limit, remaining);
@@ -132,10 +147,10 @@ async function countDocument(
       parts.push(source.slice(cursor));
     };
     await expand(root, "");
-    const counts = await texcount.countSource(sourceRoot(config, projectId), parts.join(""));
-    return { mode: "full" as const, path: mainFile, ...counts, files: seen.size };
+    return { path: mainFile, source: parts.join(""), files: seen.size };
   }, {
     preflight: () => {
+      signal.throwIfAborted();
       const current = accessibleProject(db, projectId, user);
       if (!current) throw httpError(404, "PROJECT_NOT_FOUND");
       if (selectMain(current.main_file) !== mainFile) throw httpError(400, "MAIN_DOCUMENT_INVALID");

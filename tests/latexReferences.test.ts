@@ -4,6 +4,7 @@ import { latexOpaqueContextAt, maskLatexLiteralContent } from "../src/shared/lat
 import {
   findLatexBibliographyFiles,
   findLatexReferenceCompletion,
+  findLatexReferenceCompletionForCommand,
   findLatexReferenceDefinitions,
   findLatexReferences,
   findLatexSourceIncludes,
@@ -11,6 +12,11 @@ import {
 } from "../src/shared/latexReferences.js";
 
 describe("LaTeX reference lexer", () => {
+  it("ignores literal brackets in single-command completion", () => {
+    const source = "\\cite[\\verb|]|]{foo";
+    expect(findLatexReferenceCompletionForCommand(source, 5, "cite")).toEqual({ from: source.length - 3, query: "foo" });
+  });
+
   it("keeps single keys intact and separates named hyperlink anchors from labels", () => {
     const source = String.raw`\label{a}\label{a,b}\hypertarget{a,b}{Anchor}
 \ref{a,b}\hyperref[a,b]{Label}\hyperlink{a,b}{Anchor}\cref{a,b}\cite{a,b}`;

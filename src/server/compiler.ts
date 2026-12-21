@@ -1,10 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import { pipeline } from "node:stream/promises";
 import { Transform } from "node:stream";
-import { gunzipSync, gzipSync } from "node:zlib";
+import { createGunzip, createGzip } from "node:zlib";
 import type { Config } from "./config.js";
 import type { DatabaseConnection } from "./db.js";
 import { listProjectFilesAsync, outputRoot, resolveSourcePath, safeRelativePath, texFileStem } from "./files.js";
@@ -201,7 +201,7 @@ export class ProjectCompileCoordinator {
     const generation = input.generation;
 
     const active = state.active;
-    if (active && active.input.generation === generation) {
+    if (active && !active.controller.signal.aborted && active.input.generation === generation) {
       const pending = state.pending;
       if (pending) {
         this.redirect(pending, active);
@@ -785,7 +785,13 @@ async function materializeCompileArtifacts(cache: PreparedCompileCache, snapshot
       console.warn("Could not prepare the Windows SyncTeX query bundle.");
     }
   } else {
-    rewriteSynctexSource(synctexPath, cache.sourceDir, snapshot.sourceDir);
+    try {
+      await rewriteSynctexSource(synctexPath, cache.sourceDir, snapshot.sourceDir);
+    } catch {
+      // A stale or malformed index cannot be used with the published PDF.
+      await fs.promises.rm(synctexPath, { force: true }).catch(() => undefined);
+      return { pdfPath, synctexPath: null };
+    }
   }
   return { pdfPath, synctexPath };
 }
@@ -804,10 +810,46 @@ function copyCompileArtifacts(source: string, destination: string): void {
   }
 }
 
-function rewriteSynctexSource(synctexPath: string, cacheSource: string, snapshotSource: string): void {
-  const original = gunzipSync(fs.readFileSync(synctexPath)).toString("utf8");
-  const rewritten = relocateSyncTeXInputs(original, cacheSource, snapshotSource);
-  if (rewritten !== original) fs.writeFileSync(synctexPath, gzipSync(Buffer.from(rewritten)), { mode: 0o600 });
+async function rewriteSynctexSource(synctexPath: string, cacheSource: string, snapshotSource: string): Promise<void> {
+  const compressedLimit = 32 * 1024 * 1024;
+  const expandedLimit = 128 * 1024 * 1024;
+  if ((await fs.promises.stat(synctexPath)).size > compressedLimit) throw new Error("SyncTeX index too large");
+  const temporary = synctexPath + "." + randomUUID() + ".tmp";
+  try {
+    const unpack = createGunzip();
+    unpack.setEncoding("utf8");
+    await pipeline(
+      fs.createReadStream(synctexPath, { end: compressedLimit - 1 }),
+      unpack,
+      async function* (input) {
+        let remaining = expandedLimit;
+        let tail = "";
+        // Decode across gzip blocks and only rewrite complete Input records.
+        let rewrittenRemaining = expandedLimit;
+        const rewrite = (text: string) => {
+          const result = relocateSyncTeXInputs(text, cacheSource, snapshotSource);
+          rewrittenRemaining -= Buffer.byteLength(result);
+          if (rewrittenRemaining < 0) throw new Error("Rewritten SyncTeX index too large");
+          return result;
+        };
+        for await (const chunk of input) {
+          remaining -= Buffer.byteLength(chunk);
+          if (remaining < 0) throw new Error("SyncTeX index too large");
+          const text = tail + chunk;
+          const end = text.lastIndexOf("\n") + 1;
+          if (end) yield rewrite(text.slice(0, end));
+          tail = text.slice(end);
+          if (tail.length > 1024 * 1024) throw new Error("SyncTeX record too long");
+        }
+        if (tail) yield rewrite(tail);
+      },
+      createGzip(),
+      fs.createWriteStream(temporary, { flags: "wx", mode: 0o600 })
+    );
+    await fs.promises.rename(temporary, synctexPath);
+  } finally {
+    await fs.promises.rm(temporary, { force: true }).catch(() => undefined);
+  }
 }
 
 export async function compileProject(

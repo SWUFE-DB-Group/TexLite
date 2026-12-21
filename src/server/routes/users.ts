@@ -131,7 +131,7 @@ export function registerUserManagementRoutes(app: FastifyInstance, context: User
     const target = db.prepare("SELECT * FROM users WHERE id = ?").get(id) as UserRow | undefined;
     if (!target) return apiError(reply, 404, "USER_NOT_FOUND");
     if (target.id === admin.id) return apiError(reply, 400, "SELF_DELETE_FORBIDDEN");
-    if (target.role === "admin" && activeAdminCount(db) <= 1) {
+    if (target.role === "admin" && !target.disabled && activeAdminCount(db) <= 1) {
       return apiError(reply, 400, "LAST_ADMIN");
     }
     let owned: Array<{ id: string }> = [];
@@ -143,7 +143,7 @@ export function registerUserManagementRoutes(app: FastifyInstance, context: User
     try {
       const currentTarget = db.prepare("SELECT * FROM users WHERE id = ?").get(id) as UserRow | undefined;
       if (!currentTarget) throw httpError(404, "USER_NOT_FOUND");
-      if (currentTarget.role === "admin" && activeAdminCount(db) <= 1) {
+      if (currentTarget.role === "admin" && !currentTarget.disabled && activeAdminCount(db) <= 1) {
         throw httpError(400, "LAST_ADMIN");
       }
       owned = db.prepare("SELECT id FROM projects WHERE owner_id = ? ORDER BY created_at, rowid").all(id) as Array<{ id: string }>;

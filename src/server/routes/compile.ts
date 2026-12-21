@@ -564,7 +564,7 @@ export function registerCompileRoutes(app: FastifyInstance, context: CompileRout
       const currentProject = accessibleProject(db, id, user);
       if (!currentProject) return;
       const currentGeneration = compileRequestGeneration(
-        currentProject,
+        withRequestedEngine(currentProject),
         collaboration.currentRevision(id),
         collaboration.currentGeneration(id),
         config.extraArgs
@@ -938,24 +938,21 @@ export function registerCompileRoutes(app: FastifyInstance, context: CompileRout
     if (range) {
       reply.header("Content-Range", `bytes ${range.start}-${range.end}/${stat.size}`);
       reply.header("Content-Length", range.end - range.start + 1);
-      let stream: fs.ReadStream;
-      try {
-        stream = await openReadStream(fs.createReadStream(pdf, range));
-      } catch (error) {
-        if (isMissingFileError(error)) return apiError(reply, 404, "PDF_NOT_FOUND");
-        throw error;
-      }
-      return reply.code(206).send(stream);
+    } else {
+      reply.header("Content-Length", stat.size);
     }
-    reply.header("Content-Length", stat.size);
     let stream: fs.ReadStream;
     try {
-      stream = await openReadStream(fs.createReadStream(pdf));
+      stream = await openReadStream(fs.createReadStream(pdf, range ?? undefined));
     } catch (error) {
+      for (const header of ["Content-Type", "Content-Disposition", "Content-Length", "Content-Range",
+        "Accept-Ranges", "ETag", "Last-Modified"]) reply.removeHeader(header);
+      reply.header("Cache-Control", "no-store");
       if (isMissingFileError(error)) return apiError(reply, 404, "PDF_NOT_FOUND");
       throw error;
     }
-    return reply.code(200).send(stream);
+    if (reply.raw.destroyed) { stream.destroy(); return reply; }
+    return reply.code(range ? 206 : 200).send(stream);
   });
 }
 

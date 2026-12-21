@@ -30,6 +30,8 @@ interface ProjectMutationOptions {
   afterFlush?: () => void;
   /** Skip the final room flush when the source tree is about to be deleted. */
   flush?: boolean;
+  /** A failed deletion transaction leaves the original source and drafts intact. */
+  preserveRoomOnRollback?: boolean;
 }
 
 type ProjectReadOptions = Pick<ProjectMutationOptions, "preflight">;
@@ -105,10 +107,13 @@ export class ProjectMutationCoordinator {
         options.afterFlush?.();
         this.drawioLocks.revokeProject(projectId);
         this.collaboration.beginMaintenance(projectId, reason);
+        let completed = false;
         try {
-          return await operation();
+          const result = await operation();
+          completed = true;
+          return result;
         } finally {
-          this.collaboration.endMaintenance(projectId);
+          this.collaboration.endMaintenance(projectId, !completed && options.preserveRoomOnRollback);
         }
       } finally {
         release();

@@ -115,8 +115,8 @@ export function registerProjectViewLinkRoutes(app: FastifyInstance, { db, config
         const files = await listProjectFilesAsync(config, row.project_id);
         requireViewLink(db, request);
         const project = db.prepare("SELECT name, main_file, engine FROM projects WHERE id = ?").get(row.project_id) as { name: string; main_file: string; engine: SharedProjectData["project"]["engine"] };
-        const outline = await projectOutlines.build(row.project_id, project.main_file);
-        const pdf = availablePdf(config, row.project_id, project.main_file);
+        const outline = project.main_file ? await projectOutlines.build(row.project_id, project.main_file) : [];
+        const pdf = project.main_file ? availablePdf(config, row.project_id, project.main_file) : null;
         let size: number | null = null;
         if (pdf) {
           try { size = (await fs.promises.stat(pdf.path)).size; }
@@ -217,7 +217,7 @@ export function registerProjectViewLinkRoutes(app: FastifyInstance, { db, config
       handler: async (request, reply) => {
         const row = requireViewLink(db, request);
         const project = db.prepare("SELECT name, main_file FROM projects WHERE id = ?").get(row.project_id) as { name: string; main_file: string };
-        const pdf = availablePdf(config, row.project_id, project.main_file);
+        const pdf = project.main_file ? availablePdf(config, row.project_id, project.main_file) : null;
         // Do not expose compile history or mix bytes from two versions in Range requests.
         if (!pdf || (request.query as { version?: string }).version !== pdf.version) throw httpError(404, "PDF_NOT_FOUND");
         return sendResource(request, reply, pdf.path, "application/pdf", `${project.name}.pdf`, () => { requireViewLink(db, request); });

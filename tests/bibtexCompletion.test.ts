@@ -17,6 +17,13 @@ function updateResult(result: CompletionResult, state: EditorState, from: number
 }
 
 describe("BibTeX completion quality", () => {
+  it("uses only declared buckets for object prototype names", () => {
+    const { state } = complete("@constructor{k, constructor = {B}, title = {▮}}");
+    expect(documentValues.collectDocumentValues(state).byField.get("constructor")).toContain("B");
+    expect(() => complete("@constructor{k, constructor = {▮}}")).not.toThrow();
+    expect(() => complete("@constructor{k, tit▮}")).not.toThrow();
+  });
+
   it.each(["@article{k, title = {X},▮", "@article{k, title = {X}, ▮", "@article{k,▮"])("does not open a field list on punctuation or spaces: %s", (marked) => {
     const position = marked.indexOf("▮");
     const state = EditorState.create({ doc: marked.replace("▮", ""), extensions: [bibtexLanguage] });

@@ -69,6 +69,49 @@ describe("reliable project compilation", () => {
     await expect(isMainDocumentCandidate(config, projectId, "main.tex")).rejects.toBe(error);
   });
 
+  it("queues a fresh request while an identical cancelled generation winds down", async () => {
+    const coordinator = new ProjectCompileCoordinator(new CompileQueue(1));
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const job = (runId: string): CoordinatedCompileJob => ({
+      projectId: "paper", runId, generation: "same",
+      onQueued: vi.fn(), onSelected: vi.fn(), onDiscarded: vi.fn(),
+      execute: async signal => {
+        await gate;
+        return { runId, revision: "same", ok: !signal.aborted, cancelled: signal.aborted, log: "",
+          diagnostics: { warnings: [], errors: [] }, pdfPath: null, synctexPath: null };
+      }
+    });
+    const first = coordinator.request(job("old"));
+    coordinator.cancel("paper");
+    const next = coordinator.request(job("fresh"));
+    release();
+    await expect(first).resolves.toMatchObject({ cancelled: true });
+    await expect(next).resolves.toMatchObject({ runId: "fresh", ok: true });
+  });
+
+  it.skipIf(process.platform === "win32")("keeps a successful PDF when SyncTeX is corrupt", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "texlite-bad-index-"));
+    temporaryRoots.push(root);
+    const config = testConfig(root);
+    config.latexmk = path.join(root, "fake-latexmk.mjs");
+    fs.writeFileSync(config.latexmk, "#!/usr/bin/env node\nimport fs from 'node:fs';\n" +
+      "const dir = process.argv.find(a => a.startsWith('-outdir=')).slice(8);\n" +
+      "fs.writeFileSync(dir + '/main.pdf', '%PDF-fixture'); fs.writeFileSync(dir + '/main.synctex.gz', 'broken');\n",
+      { mode: 0o700 });
+    const id = randomUUID();
+    const source = path.join(config.projectsDir, id, "source");
+    fs.mkdirSync(source, { recursive: true });
+    fs.writeFileSync(path.join(source, "main.tex"), "test");
+    const snapshot = await captureCompileSnapshot(config, id, randomUUID(), {
+      mainFile: "main.tex", engine: "pdflatex", latexmkrc: null, extraArgs: []
+    });
+    const result = await compileProject(config, snapshot, "main.tex", "pdflatex", null);
+    expect(result).toMatchObject({ ok: true, synctexPath: null });
+    expect(fs.readFileSync(result.pdfPath!, "utf8")).toBe("%PDF-fixture");
+    expect(fs.existsSync(path.join(snapshot.outputDir, "main.synctex.gz"))).toBe(false);
+  });
+
   it("reuses identical work and keeps only the latest pending revision per project", async () => {
     const coordinator = new ProjectCompileCoordinator(new CompileQueue(3));
     let releaseFirst!: () => void;

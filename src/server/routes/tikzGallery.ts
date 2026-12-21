@@ -1,4 +1,3 @@
-import fs from "node:fs";
 import type { FastifyInstance } from "fastify";
 import { requireUser } from "../auth.js";
 import type { Config } from "../config.js";
@@ -26,11 +25,12 @@ export function registerTikzGalleryRoutes(app: FastifyInstance, { config, db }: 
     if (!requireUser(request, reply, db)) return;
     if (!config.tikzGalleryEnabled) return apiError(reply, 404, "TIKZ_GALLERY_DISABLED");
     const { path: relative } = request.query as { path?: string };
-    const file = typeof relative === "string" ? library.listedFile(relative) : null;
+    if (typeof relative !== "string") return apiError(reply, 404, "FILE_NOT_FOUND");
+    const file = library.listedFile(relative);
     if (!file) return apiError(reply, 404, "FILE_NOT_FOUND");
     reply.header("Cache-Control", "private, max-age=300").header("X-Content-Type-Options", "nosniff");
-    if (/\.svg$/i.test(file)) reply.header("Content-Security-Policy", SVG_CSP).type("image/svg+xml");
+    if (/\.svg$/i.test(relative)) reply.header("Content-Security-Policy", SVG_CSP).type("image/svg+xml");
     else reply.type("text/plain; charset=utf-8");
-    return reply.send(fs.readFileSync(file));
+    return reply.send(file);
   });
 }

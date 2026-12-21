@@ -12,7 +12,7 @@ const systemIO: AgentProcessIO = {
   platform: process.platform,
   read: (filename) => fs.readFile(filename, "utf8"),
   command: async (command, args) => (await promisify(execFile)(command, args,
-    { timeout: 5_000, maxBuffer: 4 * 1024 * 1024, windowsHide: true })).stdout
+    { env: command === "ps" ? { ...process.env, LC_ALL: "C" } : process.env, timeout: 5_000, maxBuffer: 4 * 1024 * 1024, windowsHide: true })).stdout
 };
 const missing = (error: unknown) => ["ENOENT", "ESRCH"].includes((error as NodeJS.ErrnoException).code ?? "");
 const marker = (command: string, executionId: string) => command.includes(executionId) && /(?:^|[\\/])launcher\.(?:js|ts)(?:[\s"\0]|$)/.test(command);

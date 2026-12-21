@@ -804,7 +804,7 @@ export const specializeEnvName = name => {
   if (verbatimEnvNames.has(name)) {
     return VerbatimEnvName
   }
-  return otherKnownEnvNames[name] || -1
+  return Object.hasOwn(otherKnownEnvNames, name) ? otherKnownEnvNames[name] : -1
 }
 
 const otherKnownCtrlSyms = {

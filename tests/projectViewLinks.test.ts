@@ -84,6 +84,18 @@ beforeEach(async () => {
 afterEach(async () => { vi.restoreAllMocks(); await app?.close(); db?.close(); fs.rmSync(root, { recursive: true, force: true }); });
 
 describe("anonymous project reading", () => {
+  it("shares source files without a selected main document", async () => {
+    const id = await otherProject();
+    db.prepare("UPDATE projects SET main_file = '' WHERE id = ?").run(id);
+    const link = await create({}, id);
+    const cookie = await grant(link);
+    const { url } = parts(link);
+    expect((await call("GET", url, cookie)).json()).toMatchObject({
+      project: { mainFile: "" }, outline: [], pdf: null, files: expect.arrayContaining([expect.objectContaining({ path: "main.tex" })])
+    });
+    expect((await call("GET", url + "/pdf?version=unknown", cookie)).statusCode).toBe(404);
+  });
+
   it("creates unpredictable fragment tokens, stores recoverable secrets encrypted and leaves memberships unchanged", async () => {
     const usersBefore = db.prepare("SELECT COUNT(*) AS n FROM users").get();
     const sessionsBefore = db.prepare("SELECT COUNT(*) AS n FROM sessions").get();

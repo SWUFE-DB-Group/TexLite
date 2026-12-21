@@ -45,6 +45,7 @@ import {
 } from "./projectShared.js";
 
 interface ProjectFileRouteContext {
+  movePendingEdits: (id: string, source: string, destination: string) => void;
   config: Config;
   db: DatabaseConnection;
   collaboration: CollaborationService;
@@ -260,7 +261,7 @@ export function registerProjectFileRoutes(app: FastifyInstance, context: Project
             hasCommentUpdates = true;
           }
         }
-        moveEditHistoryPaths(db, id, (filePath) => movedProjectPath(filePath, source, destination)!);
+        moveEditHistoryPaths(db, id, (filePath) => movedProjectPath(filePath, source, destination)!, destination);
         publishMove = collaboration.prepareMovePath(id, source, destination, user.id);
         db.exec("COMMIT");
       } catch (error) {
@@ -269,6 +270,7 @@ export function registerProjectFileRoutes(app: FastifyInstance, context: Project
         if (renamed) renameProjectPath(destinationAbsolute, sourceAbsolute);
         throw error;
       }
+      context.movePendingEdits(id, source, destination);
       publishMove();
       if (hasCommentUpdates) collaboration.signalComments(id);
       recordHistory(id, user.id, "file", [source, destination]);

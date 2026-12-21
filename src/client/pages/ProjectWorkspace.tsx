@@ -743,6 +743,9 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
         : hasLocalDraft ? "editor.localDraft" : (lastSavedAtRef.current ? "editor.savedAt" : "editor.saved"));
     } else if (saveProgress.current.pending || collaboration.hasRecoveredWritableDraft) {
       setSaveState((current) => current === "editor.loading" || current === "editor.saving" ? current : "editor.pending");
+    } else {
+      setSaveState(current => current === "editor.localDraft"
+        ? (lastSavedAtRef.current ? "editor.savedAt" : "editor.saved") : current);
     }
   }, [activeFile, canEditProject, collaboration, localDraftReady]);
 

@@ -112,6 +112,31 @@ describe("texLite application", () => {
     fs.rmSync(root, { recursive: true, force: true });
   });
 
+  it("lets the only active administrator delete a disabled administrator", async () => {
+    const id = randomUUID();
+    db.prepare("INSERT INTO users (id, username, display_name, password_hash, role, disabled, created_at) VALUES (?, ?, ?, ?, ?, 1, ?)")
+      .run(id, "inactive-admin", "Disabled", "unused", "admin", new Date().toISOString());
+    const removed = await app.inject({ method: "DELETE", url: "/api/admin/users/" + id, headers: { cookie } });
+    expect(removed.statusCode).toBe(200);
+  });
+
+  it("rolls back project deletion before touching files and skips flushing on retry", async () => {
+    const created = await app.inject({ method: "POST", url: "/api/projects", headers: { cookie }, payload: { name: "Deletion" } });
+    const id = created.json().project.id;
+    const remove = () => app.inject({ method: "DELETE", url: "/api/projects/" + id, headers: { cookie } });
+    db.exec("CREATE TEMP TRIGGER prevent_delete BEFORE DELETE ON projects BEGIN SELECT RAISE(ABORT, 'fixture'); END");
+    try { expect((await remove()).statusCode).toBe(500); }
+    finally { db.exec("DROP TRIGGER prevent_delete"); }
+    expect(fs.existsSync(path.join(sourceRoot(config, id), "main.tex"))).toBe(true);
+    expect(db.prepare("SELECT 1 FROM pending_project_deletions WHERE project_id = ?").get(id)).toBeUndefined();
+    const flush = vi.spyOn(CollaborationService.prototype, "flushProject").mockImplementation(() => { throw new Error("cannot save"); });
+    try {
+      expect((await remove()).statusCode).toBe(200);
+      expect(flush).not.toHaveBeenCalled();
+    } finally { flush.mockRestore(); }
+    expect(fs.existsSync(sourceRoot(config, id))).toBe(false);
+  });
+
   it.each(["user", "admin"])("requires new %s accounts to rotate their temporary password before using APIs", async (role) => {
     const username = `first-login-${role}`;
     const created = await app.inject({ method: "POST", url: "/api/admin/users", headers: { cookie },
@@ -920,6 +945,20 @@ It works.
     });
     expect(versionedPdf.statusCode).toBe(200);
     expect(versionedPdf.headers["cache-control"]).toBe("private, max-age=31536000, immutable");
+    const open = fs.createReadStream;
+    for (const range of [undefined, "bytes=0-7"]) {
+      const race = vi.spyOn(fs, "createReadStream").mockImplementationOnce(() => open(path.join(root, "retired.pdf")));
+      try {
+        const missing = await app.inject({ method: "GET",
+          url: "/api/projects/" + project.id + "/pdf?mainFile=main.tex&run=" + manifest.runId, headers: range ? { cookie, range } : { cookie } });
+        expect(missing.statusCode).toBe(404);
+        expect(missing.json().code).toBe("PDF_NOT_FOUND");
+        expect(missing.headers["cache-control"]).toBe("no-store");
+        expect(missing.headers["content-type"]).toContain("application/json");
+        expect(missing.headers["content-range"]).toBeUndefined();
+        expect(missing.headers.etag).toBeUndefined();
+      } finally { race.mockRestore(); }
+    }
     const rawSource = await app.inject({ method: "GET", url: `/api/projects/${project.id}/file/raw?path=main.tex`, headers: { cookie } });
     expect(rawSource.statusCode).toBe(200);
     expect(rawSource.headers["content-disposition"]).toContain("inline");
@@ -1340,7 +1379,7 @@ fs.writeFileSync(args.find((arg) => arg.startsWith("-outdir=")).slice(8) + "/arc
       expect((await exportPdf("arch.tex")).json()).toMatchObject({ code: "PDF_NOT_FOUND" });
       expect((await compile({ mainFile: "arch.tex", engine: "tectonic" })).statusCode).toBe(400);
 
-      expect((await compile({ mainFile: "arch.tex", engine: "lualatex" })).json()).toMatchObject({ ok: true });
+      expect((await compile({ mainFile: "arch.tex", engine: "lualatex" })).json()).toMatchObject({ ok: true, stale: false });
       expect((await exportPdf("arch.tex")).json()).toEqual({ path: "arch.pdf" });
       expect(fs.readFileSync(saved, "utf8")).toBe("%PDF--lualatex");
 
@@ -1470,6 +1509,30 @@ fs.writeFileSync(args.find((arg) => arg.startsWith("-outdir=")).slice(8) + "/arc
     expect(files.json().files.map((entry: { path: string }) => entry.path)).toEqual(expect.arrayContaining([
       "archive", "archive/sections", "archive/sections/intro.tex", "archive/sections/paper.tex"
     ]));
+  });
+
+  it("releases the project barrier during word counts and bounds concurrent passes", async () => {
+    const created = await app.inject({ method: "POST", url: "/api/projects", headers: { cookie }, payload: { name: "Counting" } });
+    const id = created.json().project.id;
+    const base = "/api/projects/" + id;
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const count = vi.spyOn(TexcountService.prototype, "countSource").mockImplementation(async () => {
+      await gate;
+      return {} as never;
+    });
+    const request = () => app.inject({ method: "POST", url: base + "/word-count", headers: { cookie }, payload: { mode: "full" } });
+    const waiting = Promise.all(Array.from({ length: 4 }, () => request()));
+    try {
+      await vi.waitFor(() => expect(count).toHaveBeenCalledTimes(4));
+      expect((await request()).statusCode).toBe(429);
+      const edit = await app.inject({ method: "PUT", url: base + "/file", headers: { cookie }, payload: { path: "notes.tex", content: "ok" } });
+      expect(edit.statusCode).toBe(200);
+    } finally {
+      release();
+      await waiting;
+      count.mockRestore();
+    }
   });
 
   it("counts project includes in place without passing paths to TeXcount", async () => {
@@ -3942,7 +4005,7 @@ Second version.
     expect(missing.statusCode).toBe(404);
   });
 
-  it("does not delete database record if moving project directory to trash fails", async () => {
+  it("keeps a durable cleanup job when the deleted project directory is locked", async () => {
     const created = await app.inject({
       method: "POST", url: "/api/projects", headers: { cookie },
       payload: { name: "Fail Delete Project" }
@@ -3963,18 +4026,17 @@ Second version.
 
     try {
       const deleteAttempt = await app.inject({ method: "DELETE", url: `/api/projects/${projectId}`, headers: { cookie } });
-      expect(deleteAttempt.statusCode).toBe(500);
-      // Verify DB record is preserved
-      expect((db.prepare("SELECT COUNT(*) AS count FROM projects WHERE id = ?").get(projectId) as { count: number }).count).toBe(1);
+      expect(deleteAttempt.statusCode).toBe(200);
+      expect(db.prepare("SELECT 1 FROM projects WHERE id = ?").get(projectId)).toBeUndefined();
+      expect(db.prepare("SELECT project_id FROM pending_project_deletions WHERE project_id = ?").get(projectId))
+        .toEqual({ project_id: projectId });
+      expect(fs.existsSync(sourceRoot(config, projectId))).toBe(true);
     } finally {
       renameSpy.mockRestore();
       rmSpy.mockRestore();
     }
-
-    // Now normal deletion succeeds
-    const successfulDelete = await app.inject({ method: "DELETE", url: `/api/projects/${projectId}`, headers: { cookie } });
-    expect(successfulDelete.statusCode).toBe(200);
-    expect((db.prepare("SELECT COUNT(*) AS count FROM projects WHERE id = ?").get(projectId) as { count: number }).count).toBe(0);
+    const missing = await app.inject({ method: "GET", url: "/api/projects/" + projectId, headers: { cookie } });
+    expect(missing.statusCode).toBe(404);
   });
 
   it("does not grant administrators access to unshared projects", async () => {

@@ -13,6 +13,24 @@ function windowAround(source: string, needle: string): { from: number; to: numbe
 }
 
 describe("LaTeX reference viewport cache", () => {
+  it("retries a citation when another command exhausted its viewport probe budget", () => {
+    const prefix = "\\cite{first,\\cite{inner,";
+    const source = prefix + "x".repeat(40_000) + "},last}";
+    const { doc } = EditorState.create({ doc: source });
+    const cache = new LatexReferenceViewportCache();
+    cache.referencesThrough(doc, prefix.length, true, true);
+    expect(cache.referencesThrough(doc, prefix.length, true, true).map(item => item.key)).toContain("first");
+    expect(cache.referencesFor(doc)).toEqual(findLatexReferences(source));
+  });
+
+  it("resolves deeply merged bracket waiters without recursion or mutating checkpoints", () => {
+    const prefix = "\\cite[{".repeat(12000) + "}".repeat(12000);
+    const first = scanLatexReferencesChunk(prefix, 0, { openLiteralEnvironment: null }, false);
+    const finish = () => scanLatexReferencesChunk("]{ok}", first.nextSafeOffset, first.state, true);
+    expect(finish().references).toHaveLength(12000);
+    expect(finish().references).toHaveLength(12000);
+  });
+
   it("reprobes a retained pending citation without trusting the old closing brace", () => {
     const source = "\\cite{first,\n" + "more,\n".repeat(600) + "last}\n";
     for (const remove of [false, true]) {

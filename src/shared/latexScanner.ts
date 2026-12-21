@@ -203,20 +203,18 @@ export function readLatexBalancedArgument(
   cache?: LatexArgumentCache
 ): LatexArgumentSpan | null {
   if (source[start] !== opening) return null;
-  const activeCache = cache?.source === source ? cache : undefined;
+  const activeCache = cache?.source === source ? cache : createLatexArgumentCache(source);
   const isBrace = opening === "{" && closing === "}";
   const isBracket = opening === "[" && closing === "]";
-  if (activeCache) {
-    if (isBrace && activeCache.braceMatches) {
-      const closeIndex = activeCache.braceMatches.get(start);
-      return closeIndex === undefined ? null : { from: start, to: closeIndex + 1, contentFrom: start + 1, contentTo: closeIndex };
-    }
-    if (isBracket && activeCache.bracketMatches) {
-      const closeIndex = activeCache.bracketMatches.get(start);
-      return closeIndex === undefined ? null : { from: start, to: closeIndex + 1, contentFrom: start + 1, contentTo: closeIndex };
-    }
+  if (isBrace && activeCache.braceMatches) {
+    const closeIndex = activeCache.braceMatches.get(start);
+    return closeIndex === undefined ? null : { from: start, to: closeIndex + 1, contentFrom: start + 1, contentTo: closeIndex };
   }
-  const scanLimit = activeCache && (isBrace || isBracket)
+  if (isBracket && activeCache.bracketMatches) {
+    const closeIndex = activeCache.bracketMatches.get(start);
+    return closeIndex === undefined ? null : { from: start, to: closeIndex + 1, contentFrom: start + 1, contentTo: closeIndex };
+  }
+  const scanLimit = isBrace || isBracket
     ? Math.min(source.length, start + DIRECT_ARGUMENT_SCAN_LIMIT)
     : source.length;
   let depth = 0;
@@ -224,12 +222,10 @@ export function readLatexBalancedArgument(
   for (let index = start; index < scanLimit; index += 1) {
     const character = source[index];
     if (character === "\\" && index + 1 < source.length) {
-      if (activeCache) {
-        const opaque = skipOpaqueInScan(activeCache, index);
-        if (opaque !== null) {
-          index = opaque.end - 1;
-          continue;
-        }
+      const opaque = skipOpaqueInScan(activeCache, index);
+      if (opaque !== null) {
+        index = opaque.end - 1;
+        continue;
       }
       index += 1;
       continue;
@@ -266,7 +262,6 @@ export function readLatexBalancedArgument(
       };
     }
   }
-  if (!activeCache) return null;
   if (isBrace) {
     activeCache.braceMatches = buildBraceMatches(activeCache);
     const closeIndex = activeCache.braceMatches.get(start);
