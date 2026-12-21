@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import { editorText } from "../sourceLines.js";
+import { diskText, editorText } from "../sourceLines.js";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { textReplacements, type TextReplacement } from "../../shared/textDiff.js";
@@ -213,7 +213,9 @@ export class AgentSourceSync {
     if (!stat.isFile()) throw httpError(409, "SYMLINK_FORBIDDEN", { path: relative });
     const signature = [stat.ino, stat.size, stat.mtimeMs].join(":");
     const previous = this.known.get(relative);
-    if (previous?.signature === signature && (previous.ctimeMs === null || previous.ctimeMs === stat.ctimeMs)) {
+    // A final same-size write may share both timestamps with the baseline
+    // on coarse filesystems. Recheck text once after the process has exited.
+    if (previous?.signature === signature && !(this.closed && previous.text !== null) && (previous.ctimeMs === null || previous.ctimeMs === stat.ctimeMs)) {
       previous.ctimeMs = stat.ctimeMs;
       return previous;
     }
@@ -235,8 +237,10 @@ export class AgentSourceSync {
 
   private sync(paths: readonly string[]): void {
     if (this.syncing) return;
-    this.syncing = true;
     const { config, db, collaboration, recordEdits, recordHistory } = this.context;
+    // Final sync can run after the admin deletion transaction committed.
+    if (!db.prepare("SELECT 1 FROM projects WHERE id = ?").get(this.projectId)) return;
+    this.syncing = true;
     const changed: string[] = [];
     let conflict = false;
     try {
@@ -248,8 +252,8 @@ export class AgentSourceSync {
         if (before?.text === after?.text && before && after && after.text !== null) { this.known.set(relative, after); continue; }
         const live = collaboration.fileContent(this.projectId, relative);
         let next = after?.text ?? null;
-        if (live !== null && before?.text !== null && before?.text !== undefined && live !== before.text) {
-          const merged = next === null ? null : mergeAgentText(before.text, live, next);
+        if (live !== null && before?.text !== null && before?.text !== undefined && editorText(live) !== editorText(before.text)) {
+          const merged = next === null ? null : mergeAgentText(editorText(before.text), editorText(live), editorText(next));
           if (merged === null) {
             // Preserve the agent's version in an editable project file, never
             // silently discard either side of a simultaneous replacement.
@@ -262,7 +266,7 @@ export class AgentSourceSync {
             collaboration.invalidateSourceTree(this.projectId);
             continue;
           }
-          next = merged;
+          next = diskText(merged, next!);
         }
         if (next !== null) {
           if (next !== after?.text) this.write(relative, next);
@@ -270,7 +274,11 @@ export class AgentSourceSync {
             const previous = before?.text ?? "";
             reanchorFileComments(db, this.projectId, relative, previous, next);
             collaboration.updateFile(this.projectId, relative, next, this.userId);
-            if (isCollaborativeTextFile(relative) && previous !== next) recordEdits(this.projectId, [externalEdit(relative, previous, next, this.userId)]);
+            if (isCollaborativeTextFile(relative)) {
+              const from = editorText(previous);
+              const to = editorText(next);
+              if (from !== to) recordEdits(this.projectId, [externalEdit(relative, from, to, this.userId)]);
+            }
           }
         } else {
           collaboration.removePath(this.projectId, relative);
@@ -287,9 +295,11 @@ export class AgentSourceSync {
     } finally {
       this.syncing = false;
       if (changed.length) {
-        touchProject(db, this.projectId, this.userId);
-        // The task's user is the author; the flag shows a coding agent made the change.
-        recordHistory(this.projectId, this.userId, "file", changed, { hasAgent: true });
+        // Edit segments resolve deleted authors at insert time. Project
+        // metadata and snapshots must also tolerate a missing task owner.
+        const author = db.prepare("SELECT 1 FROM users WHERE id = ?").get(this.userId) ? this.userId : null;
+        touchProject(db, this.projectId, author);
+        recordHistory(this.projectId, author, "file", changed, { hasAgent: true });
         collaboration.signalComments(this.projectId);
       }
     }
@@ -335,8 +345,6 @@ export async function writeAgentProjectContext(context: AgentWorkspaceContext, t
 }
 
 function externalEdit(filePath: string, before: string, after: string, authorId: string): EditHistorySegmentInput {
-  before = editorText(before);
-  after = editorText(after);
   const createdAt = new Date().toISOString();
   let shift = 0;
   const spans = changes(before, after).map((edit) => {

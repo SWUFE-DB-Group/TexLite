@@ -2,6 +2,22 @@ import { describe, expect, it } from "vitest";
 import { parseCompileDiagnostics } from "../src/server/compileDiagnostics";
 
 describe("structured compile diagnostics", () => {
+  it("bounds noisy transcripts and retains errors and final-pass diagnostics", () => {
+    const result = parseCompileDiagnostics([
+      "This is pdfTeX", "main.tex:1: " + "LaTeX ".repeat(100_000),
+      ...Array.from({ length: 35000 }, (_, i) => "Overfull \\hbox at " + i),
+      "This is pdfTeX", "LaTeX Warning: Final warning.", "! Missing }.", "l.12 test"
+    ].join("\n"), "failed");
+    expect(result.warnings).toMatchObject([{ message: "Final warning." }]);
+    expect(result.errors).toContainEqual(expect.objectContaining({ message: "Missing }.", line: 12 }));
+    expect(parseCompileDiagnostics(Array.from({ length: 2000 }, (_, i) => "Underfull " + i).join("\n")).warnings).toHaveLength(1000);
+  });
+
+  it("deduplicates TeX errors after their delayed locations arrive", () => {
+    const result = parseCompileDiagnostics("! Missing }.\nl.12 x\n! Missing }.\nl.13 y\n! Missing }.\nl.12 x", "failed");
+    expect(result.errors.map(item => item.line)).toEqual([12, 13]);
+  });
+
   it("keeps phase, severity and source location for a failed LaTeX pass", () => {
     const result = parseCompileDiagnostics([
       "Running 'pdflatex -file-line-error main.tex'",

@@ -22,7 +22,6 @@ import {
   type LatexArgumentSpan
 } from "./latexScanner.js";
 import {
-  isIncompleteInlineLatexLiteral,
   literalEnvironmentBegin,
   literalEnvironmentEnd,
   literalEndRequiresOwnLine
@@ -531,12 +530,10 @@ export function scanLatexReferencesChunk(
     openLiteralEnvironment = null;
   }
 
-  const cache = createLatexArgumentCache(chunk);
+  const cache = createLatexArgumentCache(chunk, !isEndOfDocument);
   const tracker = new PendingReferenceTracker(state.pending);
   let pendingAtSafeEnd: PendingLatexReferenceState | undefined;
   let capturedSafeEndPending = false;
-  // Only a header on the final line can be cut off by the chunk boundary.
-  const lastLineStart = isEndOfDocument ? chunk.length : chunk.lastIndexOf("\n") + 1;
   let exceededRollbackLimit = false;
   const rollbackIfNearEnd = (position: number) => {
     if (isEndOfDocument) return;
@@ -588,9 +585,6 @@ export function scanLatexReferencesChunk(
         }
         index = literalEnd;
         continue;
-      }
-      if (index >= lastLineStart && index < safeEnd && isIncompleteInlineLatexLiteral(chunk, index)) {
-        rollbackIfNearEnd(index);
       }
     }
     const command = readLatexCommandAt(chunk, index);
@@ -684,15 +678,15 @@ export function scanLatexReferencesChunk(
 }
 
 /** Read only the command at offset zero. The caller has already verified its lexical context. */
-export function findLatexReferencesForCommand(source: string, offset: number): LatexReference[] {
-  return probeLatexReferenceCommand(source, offset).references;
+export function findLatexReferencesForCommand(source: string, offset: number, partial = false): LatexReference[] {
+  return probeLatexReferenceCommand(source, offset, partial).references;
 }
 
-export function probeLatexReferenceCommand(source: string, offset: number): { references: LatexReference[]; incomplete: boolean } {
+export function probeLatexReferenceCommand(source: string, offset: number, partial = false): { references: LatexReference[]; incomplete: boolean } {
   const command = readLatexCommandAt(source, 0);
   const spec = command && classifyLatexReferenceCommand(command.name);
   if (!command || !spec) return { references: [], incomplete: false };
-  const cache = createLatexArgumentCache(source);
+  const cache = createLatexArgumentCache(source, partial);
   const args = spec.argumentKind === "optional"
     ? readLatexOptionalArguments(source, command.to, spec.maximumArguments, cache)
     : readLatexMandatoryArguments(source, command.to, spec.maximumArguments, cache);

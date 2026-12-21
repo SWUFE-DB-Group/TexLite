@@ -1,7 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { performance } from "node:perf_hooks";
 import type { FastifyInstance } from "fastify";
@@ -570,17 +569,11 @@ export function registerProjectFileRoutes(app: FastifyInstance, context: Project
     const tmpPath = path.join(tmpDir, `upload-${randomUUID()}.tmp`);
     let byteLength = 0;
     try {
-      const limiter = new Transform({
-        transform(chunk: Buffer, _encoding, callback) {
-          byteLength += chunk.length;
-          if (byteLength > uploadLimit) {
-            callback(new Error("FILE_TOO_LARGE"));
-          } else {
-            callback(null, chunk);
-          }
-        }
-      });
-      await pipeline(part.file, limiter, fs.createWriteStream(tmpPath, { mode: 0o600 }));
+      const output = fs.createWriteStream(tmpPath, { mode: 0o600 });
+      await pipeline(part.file, output);
+      byteLength = output.bytesWritten;
+      // Multipart can end the stream normally after discarding excess bytes.
+      if (part.file.truncated || byteLength > uploadLimit) throw new Error("FILE_TOO_LARGE");
     } catch (error) {
       if (fs.existsSync(tmpPath)) {
         try { fs.unlinkSync(tmpPath); } catch { /* ignore */ }

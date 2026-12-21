@@ -1,9 +1,7 @@
-import fs from "node:fs";
 import type { Config } from "./config.js";
 import { BoundedExpiringCache } from "./boundedExpiringCache.js";
-import { listProjectFilesAsync, resolveSourcePath, sourceRoot } from "./files.js";
+import { listProjectFilesAsync, readProjectText, sourceRoot } from "./files.js";
 import { isCollaborativeTextFile, maxCollaborativeFileBytes } from "./collaboration.js";
-import { isTextContent } from "../shared/fileTypes.js";
 import {
   findLatexReferenceDefinitions, findLatexSourceReferenceDefinitions, type LatexReferenceDefinition,
   lineAndColumnAt,
@@ -215,7 +213,7 @@ async function projectSourceSnapshot(
     let file = previous?.get(entryPath);
     if (!revision || file?.revision !== revision) {
       if (cachedOnly) throw cacheMiss;
-      const source = await readProjectFile(config, projectId, entryPath);
+      const source = await readProjectText(config, projectId, entryPath, maxCollaborativeFileBytes(config));
       if (source === null) return;
       const locations: SourceLocations = new Map();
       let locationBytes = 0;
@@ -293,7 +291,7 @@ async function bibliographyIndex(
     if (cached?.revision === revision) return cached.locations;
   }
   if (cachedOnly) throw cacheMiss;
-  const source = await readProjectFile(config, projectId, entryPath);
+  const source = await readProjectText(config, projectId, entryPath, maxCollaborativeFileBytes(config));
   if (source === null) {
     bibliographyIndexCache.delete(cacheKey);
     return null;
@@ -329,34 +327,6 @@ function* locatedDefinitions(source: string, definitions: LatexReferenceDefiniti
       location = { line, column: target - lineStart + 1 };
     }
     yield [definition, location] as const;
-  }
-}
-
-async function readProjectFile(config: Config, projectId: string, entryPath: string): Promise<string | null> {
-  try {
-    const handle = await fs.promises.open(resolveSourcePath(config, projectId, entryPath), "r");
-    try {
-      const stat = await handle.stat();
-      if (!stat.isFile() || stat.size > maxCollaborativeFileBytes(config)) return null;
-      const bytes = Buffer.allocUnsafe(stat.size + 1);
-      let length = 0;
-      while (length < bytes.length) {
-        const { bytesRead } = await handle.read(bytes, length, bytes.length - length);
-        if (!bytesRead) break;
-        length += bytesRead;
-      }
-      if (length !== stat.size) return null;
-      const content = bytes.subarray(0, length);
-      return isTextContent(content) ? content.toString("utf8") : null;
-    } finally {
-      await handle.close();
-    }
-  } catch (error) {
-    // A concurrent file deletion is harmless for navigation. The project
-    // mutation barrier prevents partial writes; simply continue to the next
-    // possible definition when a file has disappeared.
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-    throw error;
   }
 }
 

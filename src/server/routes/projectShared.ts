@@ -139,7 +139,7 @@ export function projectJson(project: ProjectRow & {
   };
 }
 
-export function touchProject(db: DatabaseConnection, projectId: string, userId: string): void {
+export function touchProject(db: DatabaseConnection, projectId: string, userId: string | null): void {
   db.prepare("UPDATE projects SET updated_at = ?, last_modified_by = ? WHERE id = ?")
     .run(now(), userId, projectId);
 }

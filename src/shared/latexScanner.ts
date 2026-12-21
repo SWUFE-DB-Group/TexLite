@@ -33,8 +33,8 @@ export interface LatexArgumentCache {
 
 const DIRECT_ARGUMENT_SCAN_LIMIT = 512;
 
-export function createLatexArgumentCache(source: string): LatexArgumentCache {
-  return { source, readLiteral: createInlineLiteralReader(source), braceMatches: null, bracketMatches: null };
+export function createLatexArgumentCache(source: string, partial = false): LatexArgumentCache {
+  return { source, readLiteral: createInlineLiteralReader(source, partial), braceMatches: null, bracketMatches: null };
 }
 
 interface OpaqueScanSkip {

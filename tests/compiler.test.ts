@@ -316,6 +316,27 @@ describe("reliable project compilation", () => {
     expect(availablePdf(config, projectId, "appendix.tex")).toBeNull();
   });
 
+  it("keeps the exact transcript tail across multiple log rotations", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "texlite-log-tail-"));
+    temporaryRoots.push(root);
+    const config = testConfig(root);
+    config.latexmk = path.join(root, "fake-latexmk.mjs");
+    fs.writeFileSync(config.latexmk, "#!/usr/bin/env node\n" +
+      "for (let i = 0; i < 600; i++) process.stdout.write(String(i % 10).repeat(8192));\n" +
+      "process.stdout.write('end');\n", { mode: 0o700 });
+    const projectId = randomUUID();
+    const source = path.join(config.projectsDir, projectId, "source");
+    fs.mkdirSync(source, { recursive: true });
+    fs.writeFileSync(path.join(source, "main.tex"), "test");
+    const snapshot = await captureCompileSnapshot(config, projectId, randomUUID(), {
+      mainFile: "main.tex", engine: "pdflatex", latexmkrc: null, extraArgs: []
+    });
+    const result = await compileProject(config, snapshot, "main.tex", "pdflatex", null);
+    const output = Array.from({ length: 600 }, (_, i) => String(i % 10).repeat(8192)).join("") + "end";
+    expect(result.log.length).toBe(2_000_000);
+    expect(result.log === output.slice(-2_000_000)).toBe(true);
+  });
+
   it("reuses a stable latexmk work directory and isolates caches by compile target", async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "texlite-compiler-cache-"));
     temporaryRoots.push(root);

@@ -9,6 +9,8 @@ import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { FastifyInstance } from "fastify";
 import { buildApp, escapeGlobPattern } from "../src/server/app.js";
+import { TexcountService } from "../src/server/texcount.js";
+import * as processTree from "../src/server/processTree.js";
 import { CollaborationService } from "../src/server/collaboration.js";
 import type { Config } from "../src/server/config.js";
 import { openDatabase, type DatabaseConnection } from "../src/server/db.js";
@@ -1429,7 +1431,7 @@ fs.writeFileSync(args.find((arg) => arg.startsWith("-outdir=")).slice(8) + "/arc
     });
     const movedFolder = await app.inject({
       method: "PATCH", url: `/api/projects/${project.id}/path`, headers: { cookie },
-      payload: { source: "chapters", destinationDirectory: "archive" }
+      payload: { source: "chapters/", destinationDirectory: "archive" }
     });
     expect(movedFolder.json()).toMatchObject({ path: "archive/chapters" });
     const comments = await app.inject({
@@ -1441,6 +1443,10 @@ fs.writeFileSync(args.find((arg) => arg.startsWith("-outdir=")).slice(8) + "/arc
       payload: { source: "main.tex", destinationDirectory: "archive/chapters" }
     });
     expect(movedMain.json()).toMatchObject({ path: "archive/chapters/main.tex" });
+    const blocked = await app.inject({
+      method: "DELETE", url: "/api/projects/" + project.id + "/file?path=archive%2Fchapters%2F", headers: { cookie }
+    });
+    expect(blocked.json()).toMatchObject({ code: "MAIN_FILE_DELETE_FORBIDDEN" });
     const renamedMain = await app.inject({
       method: "PATCH", url: `/api/projects/${project.id}/path`, headers: { cookie },
       payload: { source: "archive/chapters/main.tex", destinationDirectory: "archive/chapters", destinationName: "paper.tex" }
@@ -1464,6 +1470,59 @@ fs.writeFileSync(args.find((arg) => arg.startsWith("-outdir=")).slice(8) + "/arc
     expect(files.json().files.map((entry: { path: string }) => entry.path)).toEqual(expect.arrayContaining([
       "archive", "archive/sections", "archive/sections/intro.tex", "archive/sections/paper.tex"
     ]));
+  });
+
+  it("counts project includes in place without passing paths to TeXcount", async () => {
+    const created = await app.inject({ method: "POST", url: "/api/projects", headers: { cookie }, payload: { name: "Count" } });
+    const id = created.json().project.id;
+    const dir = sourceRoot(config, id);
+    const mainFile = "-opt=opts.tex";
+    fs.writeFileSync(path.join(dir, mainFile), "\\documentclass{article}\n\\begin{document}\n\\input{inner}\n\\input{../outside}\n\\end{document}");
+    fs.writeFileSync(path.join(dir, "inner.tex"), "Chapter text\\include{nested}");
+    fs.writeFileSync(path.join(dir, "nested.tex"), "Nested text\\input{inner}");
+    fs.writeFileSync(path.join(dir, "..", "outside.tex"), "Outside text");
+    const count = vi.spyOn(TexcountService.prototype, "countSource").mockResolvedValue({} as never);
+    try {
+      const result = await app.inject({ method: "POST", url: "/api/projects/" + id + "/word-count", headers: { cookie },
+        payload: { mode: "full", mainFile } });
+      expect(result.json()).toMatchObject({ path: mainFile, files: 3 });
+      const input = count.mock.calls[0][1];
+      expect(input).toMatch(/Chapter text\s+Nested text[\s\S]*\\end\{document\}/);
+      expect(input).not.toContain("Outside text");
+    } finally { count.mockRestore(); }
+  });
+
+  it("rejects a truncated multipart overwrite and accepts the exact byte limit", async () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "texlite-upload-limit-"));
+    const isolated = createTestConfig(directory, { maxUploadBytes: 4096 });
+    const database = openDatabase(isolated);
+    let instance: FastifyInstance | undefined;
+    try {
+      database.prepare("INSERT INTO users (id, username, display_name, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?, ?)")
+        .run(randomUUID(), "upload-admin", "Admin", await hashPassword("administrator password"), "admin", new Date().toISOString());
+      instance = await buildApp(isolated, database, { logger: false });
+      const login = await loginEstablishedUser(instance, { method: "POST", url: "/api/auth/login",
+        payload: { username: "upload-admin", password: "administrator password" } });
+      const headers = { cookie: sessionCookie(login.headers) };
+      const created = await instance.inject({ method: "POST", url: "/api/projects", headers, payload: { name: "Limit" } });
+      const id = created.json().project.id;
+      const upload = (data: Buffer) => {
+        const part = multipartBody("chapter.tex", data);
+        return instance!.inject({ method: "POST", url: "/api/projects/" + id + "/upload?overwrite=1",
+          headers: { ...headers, "content-type": "multipart/form-data; boundary=" + part.boundary }, payload: part.body });
+      };
+      const original = Buffer.alloc(4096, 65);
+      expect((await upload(original)).statusCode).toBe(201);
+      const rejected = await upload(Buffer.alloc(4097, 66));
+      expect(rejected.statusCode).toBe(413);
+      expect(rejected.json().code).toBe("FILE_TOO_LARGE");
+      expect(fs.readFileSync(path.join(sourceRoot(isolated, id), "chapter.tex"))).toEqual(original);
+      expect(fs.readdirSync(path.join(isolated.dataDir, "tmp")).filter(name => name.startsWith("upload-"))).toEqual([]);
+    } finally {
+      await instance?.close();
+      database.close();
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
   });
 
   it("does not overwrite same-named files during creation or upload", async () => {
@@ -2959,7 +3018,11 @@ Second version.
     await execFileAsync("git", ["init", "--bare", bare]);
     await execFileAsync("git", ["remote", "set-url", "origin", bare], gitDir);
     await execFileAsync("git", ["tag", "--no-sign", "lightweight-local-only", "HEAD"], gitDir);
+    const pushCommand = vi.spyOn(processTree, "spawnOwnedCommand");
     const pushed = await app.inject({ method: "POST", url: `/api/projects/${projectId}/git/push`, headers: { cookie } });
+    const pushArgs = pushCommand.mock.calls.find(([, args]) => args.includes("push"))?.[1];
+    pushCommand.mockRestore();
+    expect(pushArgs?.slice(0, 3)).toEqual(["-c", "credential.helper=", "push"]);
     expect(pushed.statusCode).toBe(200);
     expect(pushed.json().status.ahead).toBe(0);
     const remoteBranches = await execFileAsync("git", ["for-each-ref", "--format=%(refname)", "refs/heads/"], { cwd: bare });

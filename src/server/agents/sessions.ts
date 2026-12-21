@@ -347,9 +347,16 @@ export class AgentService {
       if (!message) { socket.close(1008, "Invalid terminal message"); return; }
       if (message.type === "takeControl") { execution.controller = attachment; this.controls(execution); }
       if (execution.controller !== attachment) return;
-      if (message.type === "input") execution.pty.write(message.data);
+      try {
+        if (message.type === "input") execution.pty.write(message.data);
+        if (message.type === "resize") execution.pty.resize(message.cols, message.rows);
+      } catch (error) {
+        // Native PTYs can exit before their asynchronous exit event arrives.
+        socket.close(1011, "Terminal unavailable");
+        this.options.onError?.(error);
+        return;
+      }
       if (message.type === "resize") {
-        execution.pty.resize(message.cols, message.rows);
         execution.cols = message.cols; execution.rows = message.rows;
         for (const peer of execution.attachments) this.send(peer.socket, { type: "size", cols: message.cols, rows: message.rows });
       }

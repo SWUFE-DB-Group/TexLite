@@ -85,6 +85,12 @@ export class LatexReferenceViewportCache {
       this.clear();
       this.document = document;
     }
+    // A retained checkpoint can still have arguments spanning the edit.
+    // Replay just its pending state even when the requested prefix is shorter.
+    if (this.scannedTo < 0 && this.scanState.pending) {
+      to = Math.max(to, this.safeOffset);
+      completeViewport = true;
+    }
     while (to > this.scannedTo) {
       if (this.scan === findLatexReferences) {
         const chunkOffset = this.safeOffset;
@@ -135,7 +141,7 @@ export class LatexReferenceViewportCache {
         this.safeOffset = result.nextSafeOffset;
         this.scanState = result.state;
         this.scannedTo = end;
-        this.checkpoints.push({
+        if (end > chunkOffset) this.checkpoints.push({
           through: end,
           offset: this.safeOffset,
           count: this.committedReferences.length,
@@ -166,13 +172,13 @@ export class LatexReferenceViewportCache {
             // straddling a chunk boundary do not slice 64 KB each.
             const smallLength = Math.min(maxLength, end - from + 256);
             budget -= smallLength;
-            const probe = probeLatexReferenceCommand(document.sliceString(from, from + smallLength), from);
+            const probe = probeLatexReferenceCommand(document.sliceString(from, from + smallLength), from, from + smallLength < document.length);
             let probed = probe.references;
             if (probe.incomplete && smallLength < maxLength && budget > 0) {
               const fullLength = Math.min(maxLength, budget + smallLength);
               if (fullLength > smallLength) {
                 budget -= fullLength - smallLength;
-                probed = findLatexReferencesForCommand(document.sliceString(from, from + fullLength), from);
+                probed = findLatexReferencesForCommand(document.sliceString(from, from + fullLength), from, from + fullLength < document.length);
               }
             }
             this.provisionalByCommand.set(from, probed);
@@ -225,7 +231,7 @@ export class LatexReferenceViewportCache {
     this.safeOffset = checkpoint?.offset ?? 0;
     // The checkpoint's lookahead was safe to retain, but its provisional
     // references were discarded. Rebuild them if a lookup enters that tail.
-    this.scannedTo = checkpoint?.offset ?? -1;
+    this.scannedTo = checkpoint?.state.pending ? -1 : checkpoint?.offset ?? -1;
     this.scanState = checkpoint?.state ?? { openLiteralEnvironment: null };
   }
 
@@ -243,7 +249,7 @@ export class LatexReferenceViewportCache {
         if (from > position || position - from >= commandLookaheadLimit) continue;
         attempts++;
         const to = Math.min(document.length, from + commandLookaheadLimit);
-        const candidate = matchingReference(findLatexReferencesForCommand(document.sliceString(from, to), from), position, matches);
+        const candidate = matchingReference(findLatexReferencesForCommand(document.sliceString(from, to), from, to < document.length), position, matches);
         if (candidate) return candidate;
       }
       return null;
@@ -276,7 +282,7 @@ export class LatexReferenceViewportCache {
       attempts++;
       const to = Math.min(document.length, from + commandLookaheadLimit);
       if (to <= end) continue;
-      const candidate = matchingReference(findLatexReferencesForCommand(document.sliceString(from, to), from), position, matches);
+      const candidate = matchingReference(findLatexReferencesForCommand(document.sliceString(from, to), from, to < document.length), position, matches);
       if (candidate) return candidate;
     }
     return null;

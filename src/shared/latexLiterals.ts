@@ -136,7 +136,7 @@ export function inlineLatexLiteralEnd(source: string, start: number, end = sourc
 }
 
 /** Return true only when `start` begins an inline literal whose header was cut off by EOF. */
-export function isIncompleteInlineLatexLiteral(source: string, start: number): boolean {
+export function isIncompleteInlineLatexLiteral(source: string, start: number, cache?: LiteralCache): boolean {
   if (source.charCodeAt(start) !== 92 /* \ */) return false;
   const first = source.charCodeAt(start + 1);
   if (first !== 118 /* v */ && first !== 86 /* V */ && first !== 108 /* l */ && first !== 109 /* m */) return false;
@@ -147,14 +147,14 @@ export function isIncompleteInlineLatexLiteral(source: string, start: number): b
   let position = start + command[0].length;
   if (position >= source.length) return true;
   if (name !== "verb" && source[position] === "[") {
-    const options = readInlineGroup(source, position, source.length);
+    const options = readInlineGroup(source, position, source.length, cache);
     if (!options.closed) return options.end === source.length;
     position = options.end;
     if (position >= source.length) return true;
   }
   if (name === "mintinline") {
     if (source[position] !== "{") return false;
-    const language = readInlineGroup(source, position, source.length);
+    const language = readInlineGroup(source, position, source.length, cache);
     if (!language.closed) return language.end === source.length;
     position = language.end;
     if (position >= source.length) return true;
@@ -163,9 +163,14 @@ export function isIncompleteInlineLatexLiteral(source: string, start: number): b
 }
 
 /** One reader per scan keeps long-line matches local to this source. */
-export function createInlineLiteralReader(source: string): (start: number) => number | null {
+export function createInlineLiteralReader(source: string, partial = false): (start: number) => number | null {
   const cache: LiteralCache = {};
-  return (start) => inlineLatexLiteralSpan(source, start, source.length, cache)?.end ?? null;
+  if (!partial) return (start) => inlineLatexLiteralSpan(source, start, source.length, cache)?.end ?? null;
+  // Both argument lookahead and the outer scanner must treat a cut-off
+  // header as opaque. A brace inside its options cannot close a citation.
+  const lastLine = source.lastIndexOf("\n") + 1;
+  return (start) => inlineLatexLiteralSpan(source, start, source.length, cache)?.end
+    ?? (start >= lastLine && isIncompleteInlineLatexLiteral(source, start, cache) ? source.length : null);
 }
 
 const literalEnvironmentEndPatterns = new Map<string, { line: RegExp; inline: RegExp }>();

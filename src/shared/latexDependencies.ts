@@ -90,18 +90,23 @@ function readUnbracedInputPath(source: string, start: number): LatexPathReferenc
  * Find source files pulled into a LaTeX document. Paths intentionally remain
  * raw: project-level code is responsible for resolving them safely.
  */
-export function findLatexSourceIncludes(source: string, cache?: LatexArgumentCache): LatexPathReference[] {
+export interface LatexSourceInclude extends LatexPathReference {
+  commandFrom: number;
+  commandTo: number;
+}
+
+export function findLatexSourceIncludes(source: string, cache?: LatexArgumentCache): LatexSourceInclude[] {
   const activeCache = cache?.source === source ? cache : createLatexArgumentCache(source);
-  const includes: LatexPathReference[] = [];
+  const includes: LatexSourceInclude[] = [];
   forEachLatexCommand(source, (command) => {
     const name = command.name.toLowerCase();
     if (name === "input" || name === "include" || name === "subfile") {
       const argument = readLatexMandatoryArguments(source, command.to, 1, activeCache)[0];
       if (argument) {
-        for (const include of pathRanges(activeCache, argument)) includes.push({ ...include, command: command.name });
+        for (const include of pathRanges(activeCache, argument)) includes.push({ ...include, command: command.name, commandFrom: command.from, commandTo: argument.to });
       } else if (name === "input") {
         const include = readUnbracedInputPath(source, command.to);
-        if (include) includes.push({ ...include, command: command.name });
+        if (include) includes.push({ ...include, command: command.name, commandFrom: command.from, commandTo: include.to });
       }
       return;
     }
@@ -118,6 +123,8 @@ export function findLatexSourceIncludes(source: string, cache?: LatexArgumentCac
     includes.push({
       path: directory + separator + file.path,
       command: command.name,
+      commandFrom: command.from,
+      commandTo: argumentsFound[1].to,
       from: file.from,
       to: file.to,
       directory

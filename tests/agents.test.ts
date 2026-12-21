@@ -596,6 +596,48 @@ describe("external agent tasks", () => {
     expect(spawn.mock.calls.at(-1)?.[1]).toEqual(["resume", task.id]);
   });
 
+  it.each(["write", "resize"] as const)("handles a PTY %s failure while the process exits", async (operation) => {
+    const task = await create();
+    await service.start(task.id, owner);
+    const socket = new FakeSocket();
+    service.attach(task.id, owner, socket.ws, () => true);
+    processes[0][operation].mockImplementationOnce(() => { throw new Error("exited"); });
+    socket.input(operation === "write" ? { type: "input", data: "a" } : { type: "resize", cols: 143, rows: 39 });
+    expect(socket.close).toHaveBeenCalledWith(1011, "Terminal unavailable");
+    const peer = new FakeSocket();
+    service.attach(task.id, owner, peer.ws, () => true);
+    expect(peer.messages).not.toContainEqual({ type: "size", cols: 143, rows: 39 });
+  });
+
+  it("records the final edit of a deleted member and releases the project", async () => {
+    const task = await create("codex", editor);
+    await service.start(task.id, editor);
+    fs.writeFileSync(workingFile(task), "Final change\n");
+    db.prepare("DELETE FROM users WHERE id = ?").run(editor.id);
+    await service.reconcilePermissions(true);
+    expect(recordHistory).toHaveBeenCalledWith(projectId, null, "file", ["main.tex"], { hasAgent: true });
+    expect(db.prepare("SELECT author_id FROM project_edit_segments WHERE project_id = ? AND has_agent = 1").get(projectId))
+      .toEqual({ author_id: null });
+    const next = await create();
+    await service.start(next.id, owner);
+    expect(service.task(next.id, owner).state).toBe("running");
+  });
+
+  it("skips line-ending-only agent edits without losing a subsequent edit", async () => {
+    const task = await create();
+    fs.writeFileSync(workingFile(task), "before\r\n");
+    await service.start(task.id, owner);
+    fs.writeFileSync(workingFile(task), "before\n");
+    await service.stop(task.id, owner);
+    const edits = () => db.prepare("SELECT steps_json FROM project_edit_segments WHERE project_id = ? AND has_agent = 1").all(projectId);
+    expect(edits()).toHaveLength(0);
+    await service.start(task.id, owner);
+    fs.writeFileSync(workingFile(task), "after\r\n");
+    await service.stop(task.id, owner);
+    expect(edits()).toHaveLength(1);
+    expect(fs.readFileSync(workingFile(task), "utf8")).toBe("after\r\n");
+  });
+
   it("isolates terminal access and implements single-input ownership and takeover", async () => {
     const task = await create(); await service.start(task.id, owner);
     const first = new FakeSocket(); const second = new FakeSocket();

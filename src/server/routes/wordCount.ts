@@ -1,10 +1,12 @@
 import type { FastifyInstance } from "fastify";
 import { requireUser } from "../auth.js";
 import { maxCollaborativeFileBytes } from "../collaboration.js";
-import { compileMainFile } from "../compileArtifacts.js";
+import { hasDocumentClass } from "../zip.js";
 import type { Config } from "../config.js";
 import type { DatabaseConnection, UserRow } from "../db.js";
-import { assertNoSourceSymlinks, safeRelativePath, sourceRoot } from "../files.js";
+import { assertNoSourceSymlinks, listProjectFilesAsync, readProjectText, safeRelativePath, sourceRoot } from "../files.js";
+import { findLatexSourceIncludes } from "../../shared/latexDependencies.js";
+import { isStaticLatexInclude, latexPathLookup, resolveLatexInclude } from "../latexDocumentGraph.js";
 import { apiError, httpError } from "../http.js";
 import type { ProjectMutationCoordinator } from "../projectMutations.js";
 import { accessibleProject } from "../projects.js";
@@ -84,20 +86,59 @@ async function countDocument(
 ) {
   const initialProject = accessibleProject(db, projectId, user);
   if (!initialProject) throw httpError(404, "PROJECT_NOT_FOUND");
-  const mainFile = compileMainFile(config, projectId, initialProject.main_file, requestedMainFile);
-  if (!mainFile) throw httpError(400, "MAIN_DOCUMENT_INVALID");
+  // Validate the class from the bounded read below. The synchronous compiler
+  // root check would read an entire oversized upload before the size check.
+  const selectMain = (fallback: string) => {
+    try { return safeRelativePath(typeof requestedMainFile === "string" && requestedMainFile ? requestedMainFile : fallback); }
+    catch { throw httpError(400, "MAIN_DOCUMENT_INVALID"); }
+  };
+  const mainFile = selectMain(initialProject.main_file);
+  if (!/\.tex$/i.test(mainFile)) throw httpError(400, "MAIN_DOCUMENT_INVALID");
   return await projectMutations.runConsistentRead(projectId, async () => {
-    // TeXcount follows \input/\include paths. Reject links before handing it
-    // the source root so a checked-out link cannot expose files outside it.
     assertNoSourceSymlinks(config, projectId);
-    const counts = await texcount.countFile(sourceRoot(config, projectId), mainFile);
-    return { mode: "full" as const, path: mainFile, ...counts };
+    const files = await listProjectFilesAsync(config, projectId);
+    const available = new Map(files.filter(file => file.type === "file").map(file => [file.path, file.size]));
+    const lookup = latexPathLookup(available);
+    const root = lookup(mainFile);
+    if (!root) throw httpError(400, "MAIN_DOCUMENT_INVALID");
+    const seen = new Set<string>();
+    const parts: string[] = [];
+    const limit = maxCollaborativeFileBytes(config);
+    let remaining = 32 * 1024 * 1024;
+    // Expand at the directive, since TeXcount ignores text appended after
+    // \end{document}. Only names from the project listing can be opened.
+    const expand = async (file: string, base: string): Promise<void> => {
+      if (seen.has(file)) return;
+      seen.add(file);
+      const budget = Math.min(limit, remaining);
+      if ((available.get(file) ?? 0) > budget || seen.size > 2000) throw httpError(413, "WORD_COUNT_SOURCE_TOO_LARGE");
+      const source = await readProjectText(config, projectId, file, budget);
+      if (source === null) throw httpError(400, "WORD_COUNT_SOURCE_INVALID");
+      if (file === root && !hasDocumentClass(source)
+        && files.some(entry => entry.type === "file" && entry.path !== root && /\.tex$/i.test(entry.path))) {
+        throw httpError(400, "MAIN_DOCUMENT_INVALID");
+      }
+      remaining -= Buffer.byteLength(source);
+      let cursor = 0;
+      for (const include of findLatexSourceIncludes(source)) {
+        if (include.commandFrom < cursor || !isStaticLatexInclude(include)) continue;
+        const target = resolveLatexInclude(include, base, lookup);
+        if (!target) continue;
+        parts.push(source.slice(cursor, include.commandFrom), "\n");
+        await expand(target.path, target.importBase);
+        cursor = include.commandTo;
+        parts.push("\n");
+      }
+      parts.push(source.slice(cursor));
+    };
+    await expand(root, "");
+    const counts = await texcount.countSource(sourceRoot(config, projectId), parts.join(""));
+    return { mode: "full" as const, path: mainFile, ...counts, files: seen.size };
   }, {
     preflight: () => {
       const current = accessibleProject(db, projectId, user);
       if (!current) throw httpError(404, "PROJECT_NOT_FOUND");
-      const selected = compileMainFile(config, projectId, current.main_file, requestedMainFile);
-      if (!selected || selected !== mainFile) throw httpError(400, "MAIN_DOCUMENT_INVALID");
+      if (selectMain(current.main_file) !== mainFile) throw httpError(400, "MAIN_DOCUMENT_INVALID");
     }
   });
 }

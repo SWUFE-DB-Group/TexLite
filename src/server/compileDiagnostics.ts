@@ -29,7 +29,7 @@ export interface CompileDiagnostics {
 }
 
 interface MutableDiagnostic extends CompileDiagnostic {
-  key: string;
+  order: number;
   latexPass?: number;
 }
 
@@ -42,24 +42,41 @@ const inputLinePattern = /\bon input line (?<line>\d+)\b/i;
 const latexLinePattern = /^l\.(?<line>\d+)\b/;
 
 export function parseCompileDiagnostics(log: string, outcome: CompileDiagnosticOutcome = null, mainFile?: string): CompileDiagnostics {
-  const lines = log.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
   const resolvedOutcome: CompileDiagnosticOutcome = outcome ?? (hasSuccessfulLatexmkResult(log) ? "succeeded" : null);
-  const diagnostics: MutableDiagnostic[] = [];
+  // Keep separate budgets so a noisy pass cannot hide a later error or
+  // exhaust the warning budget of the final LaTeX pass.
+  const failures = new DiagnosticIndex();
+  const general = new DiagnosticIndex();
+  const pass = new DiagnosticIndex();
+  let order = 0;
+  // A TeX "! ..." often gets its location several lines later. Index it
+  // only once that location is known, or at the next diagnostic/pass.
+  let pendingBang: MutableDiagnostic | undefined;
+  const flushBang = () => {
+    if (pendingBang) failures.add(pendingBang);
+    pendingBang = undefined;
+  };
+  const addDiagnostic = (input: CompileDiagnostic & { latexPass?: number }) => {
+    flushBang();
+    const index = input.severity === "error" ? failures : input.latexPass === undefined ? general : pass;
+    index.add({ ...input, order: order++ });
+  };
   let activePhase: CompileDiagnosticPhase = "unknown";
   let currentFile = mainFile;
-  let pendingBang: MutableDiagnostic | undefined;
   let latexPass = 0;
   let hasRulePass = false;
   let hasEngineBanner = false;
   const beginPass = (phase: CompileDiagnosticPhase) => {
     activePhase = phase;
-    if (isLatexPhase(phase)) ++latexPass;
+    if (isLatexPhase(phase)) { ++latexPass; pass.clear(); }
     hasEngineBanner = false;
     currentFile = mainFile;
-    pendingBang = undefined;
+    flushBang();
   };
 
-  for (const line of lines) {
+  for (const [raw] of log.matchAll(/[^\r\n]+/g)) {
+    const line = raw.slice(0, 4096).trim();
+    if (!line) continue;
     const rule = line.match(rulePassPattern)?.[1];
     if (rule) {
       const tool = rule.match(toolPattern)?.[1];
@@ -73,7 +90,7 @@ export function parseCompileDiagnostics(log: string, outcome: CompileDiagnosticO
       hasRulePass = false;
       const texArgument = [...line.matchAll(/(?:['"]|\s)([^\s'"]+\.tex)(?:['"]|\s|$)/gi)].at(-1)?.[1];
       if (texArgument) currentFile = texArgument.replaceAll("\\", "/");
-      pendingBang = undefined;
+      flushBang();
       continue;
     }
     const banner = line.match(engineBanner)?.[1]?.toLowerCase();
@@ -97,7 +114,7 @@ export function parseCompileDiagnostics(log: string, outcome: CompileDiagnosticO
           ? "error" : undefined
       );
       if (severity) {
-        addDiagnostic(diagnostics, {
+        addDiagnostic({
           severity,
           phase,
           message: located.message,
@@ -107,14 +124,13 @@ export function parseCompileDiagnostics(log: string, outcome: CompileDiagnosticO
           column: located.column,
           latexPass: isLatexPhase(phase) ? latexPass : undefined
         });
-        pendingBang = undefined;
         continue;
       }
     }
 
     const packageDiagnostic = parsePackageLine(line);
     if (packageDiagnostic) {
-      addDiagnostic(diagnostics, {
+      addDiagnostic({
         ...packageDiagnostic,
         phase,
         raw: line,
@@ -122,13 +138,12 @@ export function parseCompileDiagnostics(log: string, outcome: CompileDiagnosticO
         line: lineFromMessage(packageDiagnostic.message),
         latexPass: isLatexPhase(phase) ? latexPass : undefined
       });
-      pendingBang = undefined;
       continue;
     }
 
     const latexDiagnostic = parseLatexLine(line);
     if (latexDiagnostic) {
-      addDiagnostic(diagnostics, {
+      addDiagnostic({
         ...latexDiagnostic,
         phase: phase === "unknown" ? "pdflatex" : phase,
         raw: line,
@@ -136,32 +151,33 @@ export function parseCompileDiagnostics(log: string, outcome: CompileDiagnosticO
         line: lineFromMessage(latexDiagnostic.message),
         latexPass: isLatexPhase(phase) ? latexPass : undefined
       });
-      pendingBang = undefined;
       continue;
     }
 
     if (/^!\s+/.test(line)) {
-      pendingBang = addDiagnostic(diagnostics, {
+      flushBang();
+      pendingBang = {
+        order: order++,
         severity: "error",
         phase: phase === "unknown" ? "pdflatex" : phase,
         message: line.slice(2).trim(),
         raw: line,
         file: currentFile,
         latexPass: isLatexPhase(phase) ? latexPass : undefined
-      });
+      };
       continue;
     }
 
     const texLocation = line.match(latexLinePattern);
     if (texLocation && pendingBang) {
       pendingBang.line = Number(texLocation.groups?.line);
-      pendingBang.key = diagnosticKey(pendingBang);
+      flushBang();
       continue;
     }
 
     const warning = parseGenericWarning(line);
     if (warning) {
-      addDiagnostic(diagnostics, {
+      addDiagnostic({
         ...warning,
         phase,
         raw: line,
@@ -169,27 +185,25 @@ export function parseCompileDiagnostics(log: string, outcome: CompileDiagnosticO
         line: lineFromMessage(warning.message),
         latexPass: isLatexPhase(phase) ? latexPass : undefined
       });
-      pendingBang = undefined;
       continue;
     }
 
     if (isLatexmkFailure(line)) {
-      addDiagnostic(diagnostics, {
+      addDiagnostic({
         severity: "error",
         phase: "latexmk",
         message: line.replace(/^Latexmk:\s*/i, "").trim(),
         raw: line
       });
-      pendingBang = undefined;
     }
   }
 
+  flushBang();
   // A successful process/PDF is the source of truth.  Do not report a stale
   // BibTeX error from an earlier pass as a compile error after latexmk has
   // completed successfully.
-  const errors = resolvedOutcome === "succeeded" ? [] : dedupeDiagnostics(diagnostics.filter((item) => item.severity === "error"));
-  const warnings = dedupeDiagnostics(diagnostics.filter((item) => item.severity === "warning"
-    && (item.latexPass === undefined || item.latexPass === latexPass)));
+  const errors = resolvedOutcome === "succeeded" ? [] : failures.items;
+  const warnings = [...general.items, ...pass.items].sort((a, b) => a.order - b.order).slice(0, MAX_DIAGNOSTICS);
   const hasUndefinedDetail = warnings.some((item) => /^(?:Citation|Reference)\b.*\bundefined\b/i.test(item.message));
   if (resolvedOutcome === "failed" && errors.length === 0) {
     const fallback: MutableDiagnostic = {
@@ -197,7 +211,7 @@ export function parseCompileDiagnostics(log: string, outcome: CompileDiagnosticO
       phase: "system",
       message: "Compilation failed without a parsed diagnostic; inspect the raw log.",
       raw: "",
-      key: "system-failure"
+      order: order++
     };
     errors.push(fallback);
   }
@@ -208,8 +222,17 @@ export function parseCompileDiagnostics(log: string, outcome: CompileDiagnosticO
 }
 
 function hasSuccessfulLatexmkResult(log: string): boolean {
-  return /Latexmk: All targets .* are up-to-date/i.test(log)
-    && /Output written on .*\.pdf/i.test(log);
+  let upToDate = false;
+  let pdf = false;
+  for (const [line] of log.matchAll(/[^\r\n]+/g)) {
+    const lower = line.toLowerCase();
+    const targets = lower.indexOf("latexmk: all targets ");
+    const output = lower.indexOf("output written on ");
+    if (targets >= 0 && lower.includes(" are up-to-date", targets)) upToDate = true;
+    if (output >= 0 && lower.includes(".pdf", output)) pdf = true;
+    if (upToDate && pdf) return true;
+  }
+  return false;
 }
 
 function parseLocatedLine(line: string): {
@@ -222,8 +245,11 @@ function parseLocatedLine(line: string): {
   const match = line.match(locationPattern);
   if (!match?.groups) return null;
   const rest = match.groups.rest;
+  // Start at the first tool name, avoiding an unanchored rescan of the
+  // entire suffix for every occurrence of "LaTeX" in a malformed line.
+  const tool = rest.search(/\b(?:LaTeX|Package|Class|pdfTeX|XeTeX|LuaTeX)\s/i);
   const marker = rest.match(/^(?<severity>Error|Warning):\s*(?<message>.*)$/i)?.groups
-    ?? rest.match(/\b(?:LaTeX(?:\s+[^:]+)?|Package|Class|pdfTeX|XeTeX|LuaTeX)\s+(?<severity>Error|Warning):\s*(?<message>.*)$/i)?.groups;
+    ?? (tool < 0 ? undefined : rest.slice(tool).match(/^[^:]*\s(?<severity>Error|Warning):\s*(?<message>.*)$/i)?.groups);
   const diagnostic = marker
     ? { severity: marker.severity.toLowerCase() as CompileDiagnosticSeverity, message: marker.message.trim() }
     : parseGenericWarning(rest) ?? { message: rest };
@@ -236,13 +262,13 @@ function parseLocatedLine(line: string): {
 }
 
 function parsePackageLine(line: string): { severity: CompileDiagnosticSeverity; message: string } | null {
-  const match = line.match(/^(?:Package|Class)\s+[^:]+\s+(?<severity>Error|Warning):\s*(?<message>.*)$/i);
+  const match = line.match(/^(?:Package|Class)\s+[^\s:][^:]*\s(?<severity>Error|Warning):\s*(?<message>.*)$/i);
   if (!match?.groups) return null;
   return { severity: match.groups.severity.toLowerCase() as CompileDiagnosticSeverity, message: match.groups.message.trim() };
 }
 
 function parseLatexLine(line: string): { severity: CompileDiagnosticSeverity; message: string } | null {
-  const match = line.match(/^(?:LaTeX(?:\s+[^:]+)?|pdfTeX|XeTeX|LuaTeX)\s+(?<severity>Error|Warning):\s*(?<message>.*)$/i);
+  const match = line.match(/^(?:LaTeX(?:\s[^:]*)?\s|(?:pdfTeX|XeTeX|LuaTeX)\s+)(?<severity>Error|Warning):\s*(?<message>.*)$/i);
   if (!match?.groups) return null;
   return { severity: match.groups.severity.toLowerCase() as CompileDiagnosticSeverity, message: match.groups.message.trim() };
 }
@@ -267,38 +293,45 @@ function isLatexmkFailure(line: string): boolean {
     || /\b(?:bibtex|biber) errors?:/i.test(line);
 }
 
-function addDiagnostic(target: MutableDiagnostic[], input: Omit<CompileDiagnostic, "raw"> & { raw: string; latexPass?: number }): MutableDiagnostic {
-  const diagnostic: MutableDiagnostic = { ...input, key: diagnosticKey(input) };
-  const existing = target.find((item) => (item.severity !== "warning" || item.latexPass === diagnostic.latexPass) && (item.key === diagnostic.key
-    || (item.severity === diagnostic.severity && item.phase === diagnostic.phase
-      && item.message === diagnostic.message && item.file === diagnostic.file
-      && (item.line === undefined || diagnostic.line === undefined))));
-  if (existing) {
-    if (existing.line === undefined && diagnostic.line !== undefined) existing.line = diagnostic.line;
-    if (!existing.file && diagnostic.file) existing.file = diagnostic.file;
-    existing.key = diagnosticKey(existing);
-    return existing;
+const MAX_DIAGNOSTICS = 1000;
+
+class DiagnosticIndex {
+  readonly items: MutableDiagnostic[] = [];
+  private files = new Map<string | undefined, number>();
+  private first = new Map<string, MutableDiagnostic>();
+  private locations = new Set<string>();
+
+  clear(): void {
+    this.items.length = 0;
+    this.files.clear();
+    this.first.clear();
+    this.locations.clear();
   }
-  target.push(diagnostic);
-  return diagnostic;
-}
 
-function diagnosticKey(item: Omit<CompileDiagnostic, "raw">): string {
-  return [item.severity, item.phase, item.file ?? "", item.line ?? "", item.column ?? "", item.message].join("\u0000");
-}
-
-function dedupeDiagnostics(items: MutableDiagnostic[]): MutableDiagnostic[] {
-  const seen = new Set<string>();
-  return items.filter((item) => {
-    const key = diagnosticKey(item);
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
+  add(item: MutableDiagnostic): void {
+    if (this.items.length >= MAX_DIAGNOSTICS) return;
+    // The same long file name may apply to thousands of very short lines.
+    if (!this.files.has(item.file)) this.files.set(item.file, this.files.size);
+    const key = JSON.stringify([item.phase, this.files.get(item.file), item.message]);
+    const first = this.first.get(key);
+    if (first && item.line === undefined) return;
+    if (item.line !== undefined) {
+      const location = key + ":" + item.line + ":" + item.column;
+      if (this.locations.has(location)) return;
+      this.locations.add(location);
+      if (first && first.line === undefined) {
+        first.line = item.line;
+        first.column = item.column;
+        return;
+      }
+    }
+    if (!first) this.first.set(key, item);
+    this.items.push(item);
+  }
 }
 
 function publicDiagnostics(items: MutableDiagnostic[]): CompileDiagnostic[] {
-  return items.map(({ key: _key, latexPass: _latexPass, ...item }) =>
+  return items.map(({ order: _order, latexPass: _latexPass, ...item }) =>
     process.platform === "win32" && item.file ? { ...item, windowsPath: true } : item);
 }
 

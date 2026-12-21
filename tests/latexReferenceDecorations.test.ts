@@ -13,6 +13,32 @@ function windowAround(source: string, needle: string): { from: number; to: numbe
 }
 
 describe("LaTeX reference viewport cache", () => {
+  it("reprobes a retained pending citation without trusting the old closing brace", () => {
+    const source = "\\cite{first,\n" + "more,\n".repeat(600) + "last}\n";
+    for (const remove of [false, true]) {
+      const state = EditorState.create({ doc: source });
+      const cache = new LatexReferenceViewportCache();
+      expect(cache.referencesThrough(state.doc, 1500, true, true)[0]?.key).toBe("first");
+      const from = source.indexOf("}");
+      const doc = state.update({ changes: { from, to: from + 1, insert: remove ? "" : "}!" } }).newDoc;
+      cache.retainPrefix(state.doc, doc, from - 4);
+      expect(cache.referenceAt(doc, 7, () => true)?.key).toBe(remove ? undefined : "first");
+      expect(cache.referencesThrough(doc, 1200, true, true)[0]?.key).toBe(remove ? undefined : "first");
+      expect(cache.cachedThrough(doc, 1100)?.[0]?.key).toBe(remove ? undefined : "first");
+      expect(cache.referencesFor(doc)).toEqual(findLatexReferences(doc.toString()));
+    }
+  });
+
+  it.each(["\\lstinline", "\\mintinline"])("keeps cut-off %s options opaque during argument lookahead", (command) => {
+    const prefix = "\\cite{first," + command + "[}\\cite{ghost}";
+    const source = prefix + "x".repeat(600) + "]" + (command === "\\mintinline" ? "{tex}" : "") + "|body|,last}";
+    const doc = EditorState.create({ doc: source }).doc;
+    const cache = new LatexReferenceViewportCache();
+    expect(cache.referencesThrough(doc, prefix.length)).toEqual([]);
+    expect(cache.referencesThrough(doc, prefix.length + 1, true, true).map(item => item.key)).toEqual(["first"]);
+    expect(cache.referencesFor(doc)).toEqual(findLatexReferences(source));
+  });
+
   it("restarts near a late edit without slicing the unchanged multi-megabyte prefix", () => {
     const prefix = "Ordinary prose with \\cite{other}.\n".repeat(45_000);
     const state = EditorState.create({ doc: prefix + "\\cite{before}" });

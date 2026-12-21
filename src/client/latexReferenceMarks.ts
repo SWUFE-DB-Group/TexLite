@@ -129,7 +129,7 @@ export class LatexReferenceMarkPlugin {
     if (!context.available || context.region === "comment" || context.region === "literal") return null;
     const from = context.argument?.commandFrom;
     if (from === undefined) return null;
-    return findLatexReferencesForCommand(state.sliceDoc(from, from + 65_536), from)
+    return findLatexReferencesForCommand(state.sliceDoc(from, from + 65_536), from, from + 65_536 < state.doc.length)
       .find((reference) => reference.from <= position && reference.to >= position && matches(reference)) ?? null;
   }
 

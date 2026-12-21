@@ -682,7 +682,6 @@ export class ProjectGitService {
     return {
       ...process.env,
       GIT_ASKPASS: helper,
-      GIT_ASKPASS_REQUIRE: "force",
       GIT_TERMINAL_PROMPT: "0",
       TEXLITE_GIT_TOKEN: token
     };
@@ -705,7 +704,7 @@ export class ProjectGitService {
     return new Promise((resolve, reject) => {
       // A push can leave SSH, credential helpers and remote helpers behind.
       // Fast local status/history commands avoid the Windows job setup cost.
-      const child = args[0] === "push" ? spawnOwnedCommand(this.config.git, args, { cwd, env })
+      const child = args[0] === "push" ? spawnOwnedCommand(this.config.git, ["-c", "credential.helper=", ...args], { cwd, env })
         : spawn(this.config.git, args, { cwd, env, shell: false, windowsHide: true, detached: detachedProcessGroup(), stdio: ["ignore", "pipe", "pipe"] });
       const stdout: Buffer[] = [];
       const stderr: Buffer[] = [];

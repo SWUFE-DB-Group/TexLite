@@ -867,12 +867,17 @@ export async function compileProject(
       // all TeX Live versions and for openin_any on TeX Live <= 2025).
       env: { ...process.env, max_print_line: "1000", openin_any: "p", openout_any: "p" }
     });
+    // Rotate whole blocks so a small write never copies the entire log tail.
+    let previous = "";
     let log = "";
     let cancelled = false;
     let timedOut = false;
     const append = (chunk: string): void => {
       log += chunk;
-      if (log.length > MAX_COMPILE_LOG_SIZE) log = log.slice(-MAX_COMPILE_LOG_SIZE);
+      if (log.length >= MAX_COMPILE_LOG_SIZE) {
+        previous = log.slice(-MAX_COMPILE_LOG_SIZE);
+        log = "";
+      }
     };
     child.stdout.setEncoding("utf8").on("data", append);
     child.stderr.setEncoding("utf8").on("data", append);
@@ -881,7 +886,7 @@ export async function compileProject(
     const cancel = () => {
       if (cancelled) return;
       cancelled = true;
-      log += "\nCompilation was cancelled.\n";
+      append("\nCompilation was cancelled.\n");
       void stopProcessTree(child).catch(fail);
     };
     const removeAbortListener = () => signal?.removeEventListener("abort", cancel);
@@ -895,7 +900,7 @@ export async function compileProject(
     timeout = setTimeout(() => {
       if (cancelled) return;
       if (process.platform === "win32") timedOut = true;
-      else log += `\nCompilation exceeded ${config.compileTimeoutMs / 1000} seconds and was terminated.\n`;
+      else append(`\nCompilation exceeded ${config.compileTimeoutMs / 1000} seconds and was terminated.\n`);
       void stopProcessTree(child).catch(fail);
     }, config.compileTimeoutMs);
 
@@ -906,8 +911,8 @@ export async function compileProject(
       if (timeout) clearTimeout(timeout);
       removeAbortListener();
       afterProcessStop(child, () => {
-        if (timedOut) log += `\nCompilation exceeded ${config.compileTimeoutMs / 1000} seconds and was terminated.\n`;
-        resolve({ code: timedOut ? null : code, log, cancelled });
+        if (timedOut) append(`\nCompilation exceeded ${config.compileTimeoutMs / 1000} seconds and was terminated.\n`);
+        resolve({ code: timedOut ? null : code, log: (previous + log).slice(-MAX_COMPILE_LOG_SIZE), cancelled });
       }, reject);
     });
   });

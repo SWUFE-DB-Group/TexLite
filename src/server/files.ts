@@ -1,3 +1,4 @@
+import { isTextContent } from "../shared/fileTypes.js";
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -9,6 +10,31 @@ export interface FileEntry {
   type: "file" | "directory";
   size?: number;
   mtimeMs?: number;
+}
+
+export async function readProjectText(config: Config, projectId: string, entryPath: string, maxBytes: number): Promise<string | null> {
+  try {
+    const handle = await fs.promises.open(resolveSourcePath(config, projectId, entryPath), "r");
+    try {
+      const stat = await handle.stat();
+      if (!stat.isFile() || stat.size > maxBytes) return null;
+      const bytes = Buffer.allocUnsafe(stat.size + 1);
+      let length = 0;
+      while (length < bytes.length) {
+        const { bytesRead } = await handle.read(bytes, length, bytes.length - length);
+        if (!bytesRead) break;
+        length += bytesRead;
+      }
+      if (length !== stat.size) return null;
+      const content = bytes.subarray(0, length);
+      return isTextContent(content) ? content.toString("utf8") : null;
+    } finally {
+      await handle.close();
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
 }
 
 export function escapeGlobPattern(value: string): string {
@@ -75,8 +101,8 @@ export function safeRelativePath(input: string, platform: NodeJS.Platform = proc
   if (!input || input.includes("\0") || (windows ? path.win32 : path.posix).isAbsolute(input)) {
     throw httpError(400, "INVALID_PATH");
   }
-  const normalized = path.posix.normalize(input.replaceAll("\\", "/"));
-  if (normalized === "." || normalized === ".." || normalized.startsWith("../")) {
+  const normalized = path.posix.normalize(input.replaceAll("\\", "/")).replace(/\/$/, "");
+  if (!normalized || normalized.startsWith("/") || normalized === "." || normalized === ".." || normalized.startsWith("../")) {
     throw httpError(400, "INVALID_PATH");
   }
   const segments = normalized.split("/");
