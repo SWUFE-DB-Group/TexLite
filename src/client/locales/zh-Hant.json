@@ -809,6 +809,7 @@
     "pending": "等待儲存",
     "saving": "正在儲存到伺服器",
     "saveFailed": "儲存失敗",
+    "localDraft": "本機草稿",
     "offlineDraft": "離線 · 本機草稿已保留",
     "texFmtRecoveryTitle": "tex-fmt 無法載入。",
     "texFmtOptionsRecoveryTitle": "tex-fmt 無法處理目前原始碼或參數。",

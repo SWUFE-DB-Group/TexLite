@@ -264,6 +264,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
   const uploadInput = useRef<HTMLInputElement>(null);
   const filesPanel = useRef<PanelImperativeHandle>(null);
   const saveProgress = useRef(new WorkspaceSaveProgress());
+  const discardingDraftRef = useRef(false);
   const activeFileRef = useRef("");
   const activeMainFileRef = useRef("");
   const openSourceFileRef = useRef<(path: string) => void>(() => undefined);
@@ -483,6 +484,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
   useEffect(() => {
     if (!dirty) return;
     const warnBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (discardingDraftRef.current) return;
       event.preventDefault();
       event.returnValue = "";
     };
@@ -728,22 +730,21 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
   };
   const scheduleAutosaveRef = useRef<() => void>(() => undefined);
 
-  const canEditProject = project?.permission !== "read" && collaborationPermission !== "read";
+  const canEditProject = Boolean(project && project.permission !== "read" && collaborationPermission !== "read");
   const canEditProjectRef = useRef(canEditProject);
   canEditProjectRef.current = canEditProject;
 
   useEffect(() => {
     if (!activeFile) return;
     if (!canEditProject) {
-      setDirty(false);
+      const hasLocalDraft = saveProgress.current.pending || collaboration.hasWritableDraft || collaboration.hasRecoveredWritableDraft;
       setSaveState((current) => current === "editor.loading"
         ? current
-        : (lastSavedAtRef.current ? "editor.savedAt" : "editor.saved"));
-    } else if (saveProgress.current.pending) {
-      setDirty(true);
-      setSaveState((current) => current === "editor.loading" ? current : "editor.pending");
+        : hasLocalDraft ? "editor.localDraft" : (lastSavedAtRef.current ? "editor.savedAt" : "editor.saved"));
+    } else if (saveProgress.current.pending || collaboration.hasRecoveredWritableDraft) {
+      setSaveState((current) => current === "editor.loading" || current === "editor.saving" ? current : "editor.pending");
     }
-  }, [activeFile, canEditProject]);
+  }, [activeFile, canEditProject, collaboration, localDraftReady]);
 
   useEffect(() => {
     collaboration.setActiveFile(activeFile);
@@ -790,12 +791,11 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
         setSaveState("editor.pending");
         scheduleAutosaveRef.current();
       } else if (!canEditProjectRef.current) {
-        setDirty(false);
-        setSaveState(lastSavedAtRef.current ? "editor.savedAt" : "editor.saved");
-      } else if (!saveProgress.current.pending) {
+        const hasLocalDraft = saveProgress.current.pending || collaboration.hasWritableDraft || collaboration.hasRecoveredWritableDraft;
+        setSaveState(hasLocalDraft ? "editor.localDraft" : (lastSavedAtRef.current ? "editor.savedAt" : "editor.saved"));
+      } else if (!saveProgress.current.pending && !collaboration.hasRecoveredWritableDraft) {
         setSaveState(lastSavedAtRef.current ? "editor.savedAt" : "editor.saved");
       } else if (!transaction) {
-        setDirty(true);
         setSaveState("editor.pending");
       }
     };
@@ -836,7 +836,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
 
   scheduleAutosaveRef.current = () => {
     clearAutosaveTimer();
-    if (!activeFile || !collaborationSynced || collaborationPermission === "read") return;
+    if (!activeFile || !collaborationSynced || !canEditProjectRef.current) return;
     setSaveState("editor.pending");
     autosaveTimerRef.current = window.setTimeout(() => {
       autosaveTimerRef.current = null;
@@ -849,13 +849,13 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
 
   useEffect(() => {
     if ((!dirty && !collaboration.hasRecoveredWritableDraft) || !activeFile
-      || !collaborationSynced || collaborationPermission === "read") {
+      || !collaborationSynced || !canEditProject) {
       clearAutosaveTimer();
       return;
     }
     scheduleAutosaveRef.current();
     return clearAutosaveTimer;
-  }, [dirty, activeFile, collaborationSynced, collaborationPermission, collaboration, localDraftReady]);
+  }, [dirty, activeFile, collaborationSynced, canEditProject, collaboration, localDraftReady]);
 
   const save = async (): Promise<boolean> => {
     if (!project || project.permission === "read" || collaborationPermission === "read" || !collaborationSynced || !activeFile) return false;
@@ -1461,13 +1461,16 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
   const discardPermissionDraft = async (): Promise<void> => {
     setPermissionDowngradeBusy(true);
     setPermissionDowngradeError("");
+    discardingDraftRef.current = true;
     try {
       const discarded = await discardLocalDraft();
       if (!discarded) {
+        discardingDraftRef.current = false;
         setPermissionDowngradeError(t("editor.collaboration.permissionDowngradeOtherTabBlocked"));
         setPermissionDowngradeBusy(false);
       }
     } catch {
+      discardingDraftRef.current = false;
       setPermissionDowngradeError(t("editor.collaboration.draftCleanupFailed"));
       setPermissionDowngradeBusy(false);
     }
@@ -1718,8 +1721,9 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
       : compileOutcome === "cancelled"
         ? t("compileControls.cancelled")
       : "";
-  const hasOfflineDraft = collaborationStatus === "disconnected" && (dirty || collaboration.hasWritableDraft);
-  const visibleSaveState = collaborationSaveState(collaborationStatus, saveState, hasOfflineDraft);
+  const hasPendingDraft = (!hasWritePermission || collaborationStatus === "disconnected")
+    && (dirty || saveProgress.current.pending || collaboration.hasWritableDraft || collaboration.hasRecoveredWritableDraft);
+  const visibleSaveState = collaborationSaveState(collaborationStatus, saveState, hasPendingDraft, !hasWritePermission);
   const saveStateLabel = visibleSaveState === "editor.savedAt" && lastSavedAt
     ? t("editor.savedAt", { time: formatDateTime(lastSavedAt, i18n.resolvedLanguage, { hour: "2-digit", minute: "2-digit", second: "2-digit" }) })
     : t(visibleSaveState);

@@ -671,5 +671,50 @@ describe("connection labels over save progress", () => {
     expect(collaborationSaveState("disconnected", saveState, true)).toBe("editor.offlineDraft");
     expect(collaborationSaveState("disconnected", saveState, false)).toBe("editor.collaboration.disconnected");
     expect(collaborationSaveState("connected", saveState, false)).toBe(saveState);
+    expect(collaborationSaveState("connected", saveState, true, true)).toBe("editor.localDraft");
+    expect(collaborationSaveState("connected", saveState, false, true)).toBe(saveState);
+    expect(collaborationSaveState("disconnected", saveState, true, true)).toBe("editor.offlineDraft");
+  });
+
+  it("keeps loading state while read-only with a local draft until the file initializes", () => {
+    expect(collaborationSaveState("connected", "editor.loading", true, true)).toBe("editor.loading");
+  });
+
+  it("shows local draft after permission downgrade until edit permission is restored and flushed", async () => {
+    let permission: Project["permission"] = "edit";
+    let persisted = false;
+    function DraftStatusHarness() {
+      current = useProjectCollaboration(collaboration.client, "main.tex", permission, true, (next) => { permission = next; });
+      const readOnly = current.permission === "read";
+      const hasDraft = !persisted && collaboration.hasWritableDraft;
+      const saveState = persisted ? "editor.savedAt" : "editor.pending";
+      return createElement("output", null, collaborationSaveState(current.status, saveState, hasDraft, readOnly));
+    }
+    await act(async () => { root.render(createElement(DraftStatusHarness)); });
+    await connect();
+    collaboration.hasWritableDraft = true;
+
+    await act(async () => {
+      collaboration.currentPermission = "read";
+      collaboration.serverPermission = "read";
+      for (const listener of collaboration.permissionListeners) listener("read", "edit");
+    });
+    expect(container.textContent).toBe("editor.localDraft");
+    await act(async () => { current.dismissPermissionDowngrade(); });
+    expect(container.textContent).toBe("editor.localDraft");
+
+    await act(async () => {
+      collaboration.currentPermission = "edit";
+      collaboration.serverPermission = "edit";
+      for (const listener of collaboration.permissionListeners) listener("edit", "read");
+    });
+    expect(container.textContent).toBe("editor.pending");
+
+    await act(async () => {
+      persisted = true;
+      collaboration.hasWritableDraft = false;
+      root.render(createElement(DraftStatusHarness));
+    });
+    expect(container.textContent).toBe("editor.savedAt");
   });
 });

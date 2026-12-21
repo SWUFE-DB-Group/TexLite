@@ -116,12 +116,16 @@ function literalScopes(doc: Text, markers: RangeSet<LiteralMarker>) {
   const scopes: { from: number; to: number }[] = [];
   let open: Boundary | null = null;
   for (let cursor = markers.iter(); cursor.value; cursor.next()) {
+    // A multiline \begin{...} header (including comment lines inside it) cannot
+    // be closed before the opening header itself finishes at open.to.
+    if (open && cursor.to <= open.to) continue;
     const path: readonly Boundary[] | undefined = open ? cursor.value.resumed.get(open.name) : cursor.value.normal;
     if (!path) continue;
     for (const boundary of path) {
       const from = cursor.from + boundary.from;
       const to = cursor.from + boundary.to;
       if (open) {
+        if (from < open.to) break;
         scopes.push({ from: open.from, to });
         open = null;
       } else open = { name: boundary.name, from, to };

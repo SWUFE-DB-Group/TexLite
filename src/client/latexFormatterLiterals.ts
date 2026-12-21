@@ -31,11 +31,14 @@ export function shieldLatexLiteralBlocks(source: string): ShieldedLatexLiteralBl
   const blocks = literalBlocks(source);
   if (!blocks.length) return { text: source, blocks, marker: "", tokens: [] };
   const prefix = "TEXLITE_LITERAL_BLOCK_";
-  let suffixLength = 0;
-  for (const match of source.matchAll(/TEXLITE_LITERAL_BLOCK_+/g)) {
-    suffixLength = Math.max(suffixLength, match[0].length - prefix.length + 1);
+  const used = new Set<number>();
+  for (const match of source.matchAll(/TEXLITE_LITERAL_BLOCK_([0-9]+)_/g)) {
+    const value = Number(match[1]);
+    if (Number.isSafeInteger(value)) used.add(value);
   }
-  const marker = prefix + "_".repeat(suffixLength);
+  let nonce = 0;
+  while (used.has(nonce)) nonce += 1;
+  const marker = `${prefix}${nonce}_`;
   const parts: string[] = [];
   const tokens: string[] = [];
   let cursor = 0;

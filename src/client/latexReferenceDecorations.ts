@@ -1,7 +1,10 @@
 import type { Text } from "@codemirror/state";
 import {
+  extractLatexReferenceKeys,
   findLatexReferences,
   findLatexReferencesForCommand,
+  pendingReferenceCommandStarts,
+  probeLatexReferenceCommand,
   scanLatexReferencesChunk,
   type LatexReference,
   type LatexReferenceScanState
@@ -22,7 +25,32 @@ interface ReferenceCheckpoint {
   through: number;
   offset: number;
   count: number;
+  resolvedCount: number;
   state: LatexReferenceScanState;
+}
+
+function compareReferences(left: LatexReference, right: LatexReference): number {
+  return left.from - right.from || left.to - right.to;
+}
+
+function mergeSortedReferences(base: readonly LatexReference[], extra: readonly LatexReference[]): LatexReference[] {
+  if (extra.length === 0) return [...base];
+  if (base.length === 0) return [...extra].sort(compareReferences);
+  const sortedExtra = [...extra].sort(compareReferences);
+  const merged: LatexReference[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < base.length && j < sortedExtra.length) {
+    if (compareReferences(base[i], sortedExtra[j]) <= 0) merged.push(base[i++]);
+    else merged.push(sortedExtra[j++]);
+  }
+  while (i < base.length) merged.push(base[i++]);
+  while (j < sortedExtra.length) merged.push(sortedExtra[j++]);
+  return merged;
+}
+
+function referenceSignature(reference: LatexReference): string {
+  return `${reference.kind}:${reference.from}:${reference.to}:${reference.command}:${reference.key}`;
 }
 
 /**
@@ -36,6 +64,9 @@ export class LatexReferenceViewportCache {
   private document: Text | null = null;
   private references: readonly LatexReference[] = [];
   private committedReferences: LatexReference[] = [];
+  private resolvedPendingReferences: LatexReference[] = [];
+  private mergedCommitted: LatexReference[] = this.committedReferences;
+  private provisionalByCommand = new Map<number, readonly LatexReference[]>();
   private safeOffset = 0;
   private scanState: LatexReferenceScanState = { openLiteralEnvironment: null };
   private scannedTo = -1;
@@ -59,47 +90,116 @@ export class LatexReferenceViewportCache {
         const chunkOffset = this.safeOffset;
         let end = allowFullScan ? Math.min(to, Math.max(chunkOffset + scanChunkSize, this.scannedTo + scanChunkSize)) : to;
         let result = scanLatexReferencesChunk(document.sliceString(chunkOffset, end), chunkOffset, this.scanState, end === document.length);
-        if (result.exceededRollbackLimit && !allowFullScan) return [...this.committedReferences, ...result.references];
+        if (result.exceededRollbackLimit && !allowFullScan) {
+          return mergeSortedReferences(this.mergedCommitted, result.references);
+        }
         // Keep viewport work bounded even for incomplete environment headers.
-        // A non-viewport index may finish a long reference once to avoid
-        // repeatedly parsing the same argument on successive extensions.
+        // A non-viewport index may finish a long lexical rollback once to avoid
+        // repeatedly parsing the same prefix on successive extensions.
         while (result.exceededRollbackLimit && end < document.length) {
           if (end >= to && (completeViewport || !result.pendingReferenceCommands?.length)) break;
           end = end >= to ? document.length : Math.min(to, chunkOffset + 2 * (end - chunkOffset));
           result = scanLatexReferencesChunk(document.sliceString(chunkOffset, end), chunkOffset, this.scanState, end === document.length);
         }
         const tail: LatexReference[] = [];
+        let committedAppended = false;
         for (const reference of result.references) {
-          if (reference.from < result.nextSafeOffset) this.committedReferences.push(reference);
-          else tail.push(reference);
+          if (reference.from < result.nextSafeOffset) {
+            this.committedReferences.push(reference);
+            if (this.mergedCommitted !== this.committedReferences) {
+              if (this.mergedCommitted.length === 0 || compareReferences(this.mergedCommitted.at(-1)!, reference) <= 0) {
+                this.mergedCommitted.push(reference);
+              } else {
+                committedAppended = true;
+              }
+            }
+          } else {
+            tail.push(reference);
+          }
+        }
+        const newlyResolved: LatexReference[] = [];
+        if (result.completedPendingArguments?.length) {
+          for (const argument of result.completedPendingArguments) {
+            const content = document.sliceString(argument.contentFrom, argument.contentTo);
+            const extracted = extractLatexReferenceKeys(content, argument.contentFrom, argument.kind, argument.command, argument.keyList);
+            for (const reference of extracted) newlyResolved.push(reference);
+            this.provisionalByCommand.delete(argument.commandFrom);
+          }
+        }
+        if (newlyResolved.length > 0) {
+          for (const reference of newlyResolved) this.resolvedPendingReferences.push(reference);
+          this.mergedCommitted = mergeSortedReferences(this.committedReferences, this.resolvedPendingReferences);
+        } else if (committedAppended) {
+          this.mergedCommitted = mergeSortedReferences(this.committedReferences, this.resolvedPendingReferences);
         }
         this.safeOffset = result.nextSafeOffset;
         this.scanState = result.state;
         this.scannedTo = end;
-        this.checkpoints.push({ through: end, offset: this.safeOffset, count: this.committedReferences.length, state: this.scanState });
-        if (completeViewport && to <= end && result.pendingReferenceCommands?.length) {
-          // These ranges are provisional: only publish visible keys, without
-          // advancing the safe checkpoint past the command's opening token.
-          const seen = new Set(tail.map((reference) =>
-            `${reference.kind}:${reference.from}:${reference.to}:${reference.command}:${reference.key}`));
+        this.checkpoints.push({
+          through: end,
+          offset: this.safeOffset,
+          count: this.committedReferences.length,
+          resolvedCount: this.resolvedPendingReferences.length,
+          state: this.scanState
+        });
+        const pendingStarts = result.pendingReferenceCommands ?? [];
+        if (this.provisionalByCommand.size > 0) {
+          const active = new Set(pendingStarts);
+          for (const from of this.provisionalByCommand.keys()) {
+            if (!active.has(from)) this.provisionalByCommand.delete(from);
+          }
+        }
+        if (completeViewport && to <= end && pendingStarts.length > 0) {
+          // Probe each newly pending command at most once within the lookahead
+          // window so an unclosed \cite{ never forces repeated reslicing while scrolling.
           let budget = viewportCommandBudget;
-          const starts = result.pendingReferenceCommands;
-          for (let index = starts.length - 1, count = 0; index >= 0 && budget > 0 && count < 4; index--, count++) {
-            const from = starts[index];
-            const length = Math.min(document.length - from, commandLookaheadLimit, budget);
-            if (from + length <= end) continue;
-            budget -= length;
-            for (const reference of findLatexReferencesForCommand(document.sliceString(from, from + length), from)) {
-              if (reference.from < this.safeOffset || reference.to > end) continue;
-              const signature = `${reference.kind}:${reference.from}:${reference.to}:${reference.command}:${reference.key}`;
+          for (let index = pendingStarts.length - 1, count = 0; index >= 0 && budget > 0 && count < 4; index--) {
+            const from = pendingStarts[index];
+            if (this.provisionalByCommand.has(from)) continue;
+            const maxLength = Math.min(document.length - from, commandLookaheadLimit, budget);
+            if (from + maxLength <= end) {
+              this.provisionalByCommand.set(from, []);
+              continue;
+            }
+            count += 1;
+            // Probe a small tail past `end` first so ordinary short citations
+            // straddling a chunk boundary do not slice 64 KB each.
+            const smallLength = Math.min(maxLength, end - from + 256);
+            budget -= smallLength;
+            const probe = probeLatexReferenceCommand(document.sliceString(from, from + smallLength), from);
+            let probed = probe.references;
+            if (probe.incomplete && smallLength < maxLength && budget > 0) {
+              const fullLength = Math.min(maxLength, budget + smallLength);
+              if (fullLength > smallLength) {
+                budget -= fullLength - smallLength;
+                probed = findLatexReferencesForCommand(document.sliceString(from, from + fullLength), from);
+              }
+            }
+            this.provisionalByCommand.set(from, probed);
+          }
+          const provisional: LatexReference[] = [];
+          for (const cached of this.provisionalByCommand.values()) {
+            for (const reference of cached) {
+              if (reference.to <= end) provisional.push(reference);
+            }
+          }
+          if (provisional.length > 0) {
+            const seen = new Set<string>(tail.map(referenceSignature));
+            for (const reference of provisional) {
+              const signature = referenceSignature(reference);
               if (seen.has(signature)) continue;
+              const existing = matchingReference(this.mergedCommitted, reference.from, (candidate) =>
+                candidate.kind === reference.kind && candidate.from === reference.from
+                && candidate.to === reference.to && candidate.command === reference.command && candidate.key === reference.key);
+              if (existing) continue;
               seen.add(signature);
               tail.push(reference);
             }
           }
-          tail.sort((a, b) => a.from - b.from || a.to - b.to);
         }
-        this.references = tail.length && to <= end ? [...this.committedReferences, ...tail] : this.committedReferences;
+        this.references = tail.length && to <= end
+          ? mergeSortedReferences(this.mergedCommitted, tail)
+          : this.mergedCommitted;
       } else {
         const references = this.scan(document.sliceString(0, to));
         this.references = references;
@@ -116,7 +216,12 @@ export class LatexReferenceViewportCache {
     while (this.checkpoints.length && this.checkpoints.at(-1)!.through >= invalidFrom) this.checkpoints.pop();
     const checkpoint = this.checkpoints.at(-1);
     this.committedReferences.length = checkpoint?.count ?? 0;
-    this.references = this.committedReferences;
+    this.resolvedPendingReferences.length = checkpoint?.resolvedCount ?? 0;
+    this.mergedCommitted = this.resolvedPendingReferences.length > 0
+      ? mergeSortedReferences(this.committedReferences, this.resolvedPendingReferences)
+      : this.committedReferences;
+    this.provisionalByCommand.clear();
+    this.references = this.mergedCommitted;
     this.safeOffset = checkpoint?.offset ?? 0;
     // The checkpoint's lookahead was safe to retain, but its provisional
     // references were discarded. Rebuild them if a lookup enters that tail.
@@ -127,9 +232,22 @@ export class LatexReferenceViewportCache {
   /** Revalidate one position without traversing a cold or invalidated document prefix. */
   referenceAt(document: Text, position: number, matches: (reference: LatexReference) => boolean): LatexReference | null {
     if (position < 0 || position > document.length) return null;
-    if (this.document === document && position < this.safeOffset) return matchingReference(this.committedReferences, position, matches);
     const cached = this.cachedThrough(document, Math.min(document.length, position + 1_024));
     if (cached) return matchingReference(cached, position, matches);
+    if (this.document === document && position < this.safeOffset) {
+      const committed = matchingReference(this.mergedCommitted, position, matches);
+      if (committed) return committed;
+      const pending = pendingReferenceCommandStarts(this.scanState.pending);
+      for (let index = pending.length - 1, attempts = 0; index >= 0 && attempts < 2; index--) {
+        const from = pending[index];
+        if (from > position || position - from >= commandLookaheadLimit) continue;
+        attempts++;
+        const to = Math.min(document.length, from + commandLookaheadLimit);
+        const candidate = matchingReference(findLatexReferencesForCommand(document.sliceString(from, to), from), position, matches);
+        if (candidate) return candidate;
+      }
+      return null;
+    }
     const offset = this.document === document ? this.safeOffset : 0;
     if (position - offset > synchronousContextLimit) return null;
     if (this.scan !== findLatexReferences) return matchingReference(this.referencesThrough(document, position + 4_096, false), position, matches);
@@ -138,6 +256,17 @@ export class LatexReferenceViewportCache {
     const result = scanLatexReferencesChunk(document.sliceString(offset, end), offset, state, end === document.length);
     const match = matchingReference(result.references, position, matches);
     if (match) return match;
+    if (result.completedPendingArguments?.length) {
+      for (const argument of result.completedPendingArguments) {
+        if (position < argument.contentFrom || position > argument.contentTo) continue;
+        const extracted = extractLatexReferenceKeys(
+          document.sliceString(argument.contentFrom, argument.contentTo),
+          argument.contentFrom, argument.kind, argument.command, argument.keyList
+        );
+        const resolved = matchingReference(extracted, position, matches);
+        if (resolved) return resolved;
+      }
+    }
     // A visible key can precede its closing brace by thousands of characters.
     // A lexer-confirmed command may get bounded lookahead; don't rescan the suffix.
     const pending = result.pendingReferenceCommands ?? [];
@@ -165,6 +294,9 @@ export class LatexReferenceViewportCache {
     this.document = null;
     this.references = [];
     this.committedReferences = [];
+    this.resolvedPendingReferences = [];
+    this.mergedCommitted = this.committedReferences;
+    this.provisionalByCommand.clear();
     this.safeOffset = 0;
     this.scanState = { openLiteralEnvironment: null };
     this.scannedTo = -1;

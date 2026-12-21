@@ -224,6 +224,13 @@ export function readLatexBalancedArgument(
   for (let index = start; index < scanLimit; index += 1) {
     const character = source[index];
     if (character === "\\" && index + 1 < source.length) {
+      if (activeCache) {
+        const opaque = skipOpaqueInScan(activeCache, index);
+        if (opaque !== null) {
+          index = opaque.end - 1;
+          continue;
+        }
+      }
       index += 1;
       continue;
     }

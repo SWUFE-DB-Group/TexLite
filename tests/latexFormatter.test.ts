@@ -205,4 +205,20 @@ describe("LaTeX formatting", () => {
     // LaTeX selections with an unclosed literal in the prefix still stay untouched.
     expect(reindentLatexSelection("  x\n", "x\n", bibPrefix)).toBe("  x\n");
   });
+
+  it("keeps literal shield placeholders bounded in length and collision-free", () => {
+    const longUnderscores = `TEXLITE_LITERAL_BLOCK_${"_".repeat(4_000)}\n`;
+    const manyBlocks = Array.from({ length: 256 }, (_, i) => `\\begin{minted}{py}\nx = ${i}\n\\end{minted}\n`).join("");
+    const source = longUnderscores + manyBlocks;
+    const shielded = shieldLatexLiteralBlocks(source);
+    expect(shielded.marker.length).toBeLessThan(40);
+    expect(shielded.text.length).toBeLessThan(source.length + 256 * 80);
+    expect(restoreShieldedLatexLiteralBlocks(source, shielded.text, shielded)).toBe(source);
+
+    const colliding = "TEXLITE_LITERAL_BLOCK_0_ and TEXLITE_LITERAL_BLOCK_1_\n\\begin{minted}{py}\nprint(1)\n\\end{minted}\n";
+    const shieldedColliding = shieldLatexLiteralBlocks(colliding);
+    expect(shieldedColliding.marker).toBe("TEXLITE_LITERAL_BLOCK_2_");
+    expect(colliding.includes(shieldedColliding.marker)).toBe(false);
+    expect(restoreShieldedLatexLiteralBlocks(colliding, shieldedColliding.text, shieldedColliding)).toBe(colliding);
+  });
 });

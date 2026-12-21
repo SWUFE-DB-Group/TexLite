@@ -8,6 +8,7 @@ import { latexEnvironmentBeginStart } from "../src/client/latexFolding";
 import { latexLanguage } from "../src/client/latexLanguage";
 import { indexedLatexOpaqueAt, latexPairLiteralIndex } from "../src/client/latexPairLiteralIndex";
 import { latexContextAt } from "../src/client/latex/context";
+import { latexOpaqueContextAt } from "../src/shared/latexLiterals";
 
 describe("LaTeX auto pairs", () => {
   it("does not flatten the document for ordinary input or skipped non-candidate braces", () => {
@@ -300,5 +301,22 @@ describe("large-document literal fallback", () => {
     const sameLineComment = "\\begin{verbatim}\nbody\n\\end{verbatim} % \\end{verbatim} \\begin{verbatim}\noutside normal prose\n";
     const sameLineState = EditorState.create({ doc: sameLineComment, extensions: [latexPairLiteralIndex] });
     expect(indexedLatexOpaqueAt(sameLineState, sameLineComment.indexOf("outside") + 2)).toBe(false);
+  });
+
+  it("ignores fake closing markers inside multiline literal environment headers", () => {
+    const samples = [
+      "\\begin%\n% \\end{verbatim}\n{verbatim}\n\\left",
+      "\\begin%\n% \\end{verbatim} \\begin{verbatim}\n{verbatim}\n\\left",
+      "\\begin%\n% \\end{verbatim}\n{verbatim} \\end{verbatim}\n\\left",
+      "\\begin{verbatim%\n% \\end{verbatim}\n}\n\\left",
+      "\\begin% \\end{verbatim}\n{verbatim}\n\\left\n\\end{verbatim}\noutside"
+    ];
+    for (const source of samples) {
+      const state = EditorState.create({ doc: source, extensions: [latexPairLiteralIndex] });
+      for (let pos = 0; pos <= source.length; pos += 1) {
+        expect(indexedLatexOpaqueAt(state, pos), `${JSON.stringify(source)} @ ${pos}`)
+          .toBe(Boolean(latexOpaqueContextAt(source, pos)));
+      }
+    }
   });
 });

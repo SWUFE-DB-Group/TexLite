@@ -1,6 +1,6 @@
 import { EditorState } from "@codemirror/state";
 import { describe, expect, it, vi } from "vitest";
-import { findLatexReferences } from "../src/shared/latexReferences";
+import { findLatexReferences, scanLatexReferencesChunk, type LatexReferenceScanState } from "../src/shared/latexReferences";
 import {
   LatexReferenceViewportCache,
   referenceScanWindows
@@ -267,5 +267,102 @@ describe("LaTeX reference viewport cache", () => {
     const partial = cache.referencesThrough(doc, 16_384, true, true);
     expect(partial.map((ref) => ref.key)).toEqual(["first", "second"]);
     expect(cache.referencesFor(doc)).toEqual(findLatexReferences(source));
+  });
+
+  it.each(["{", "["])("shares pending %s stacks across checkpoints without mutating earlier scans", (opening) => {
+    const chunk = ("\\cite" + opening + "x\n").repeat(50);
+    let state: LatexReferenceScanState = { openLiteralEnvironment: null };
+    const nodes = new Set<object>();
+    for (let i = 0; i < 80; i++) {
+      const result = scanLatexReferencesChunk(chunk, i * chunk.length, state, false);
+      expect(result.nextSafeOffset).toBe((i + 1) * chunk.length);
+      expect(result.pendingReferenceCommands!.length).toBeLessThanOrEqual(4);
+      state = result.state;
+      let node = state.pending?.braceWaiters ?? state.pending?.bracketFrames?.buckets;
+      while (node && !nodes.has(node)) {
+        nodes.add(node);
+        node = node.previous;
+      }
+    }
+    expect(nodes.size).toBe(4_000);
+    const suffix = opening === "{" ? "}" : "]{key}";
+    const finish = () => scanLatexReferencesChunk(suffix, 80 * chunk.length, state, true);
+    const result = finish();
+    expect(result.references.length + result.completedPendingArguments!.length).toBe(1);
+    expect(finish().references).toEqual(result.references);
+    expect(finish().completedPendingArguments).toEqual(result.completedPendingArguments);
+  });
+
+  it.each(["cites", "crefrange"])("shows both keys of a long %s before its second argument closes", (command) => {
+    const source = "\\" + command + "{first}{second\n" + "% a note\n".repeat(200) + "}\n";
+    const { doc } = EditorState.create({ doc: source });
+    const cache = new LatexReferenceViewportCache();
+    const expected = findLatexReferences(source);
+    expect(expected.map((reference) => reference.key)).toEqual(["first", "second"]);
+    for (const end of [1_100, 1_400, doc.length]) {
+      expect(cache.referencesThrough(doc, end, true, true)).toEqual(expected);
+    }
+  });
+
+  it("resolves a split key list larger than the JS call argument limit", () => {
+    const source = "\\cite{" + "a,".repeat(130_000) + "last}";
+    const { doc } = EditorState.create({ doc: source });
+    const cache = new LatexReferenceViewportCache();
+    cache.referencesThrough(doc, 1_000, true, true);
+    const keys = cache.referencesFor(doc);
+    expect(keys).toHaveLength(130_001);
+    expect(keys.at(-1)?.key).toBe("last");
+  });
+
+  it("keeps scrolling O(N) with completeViewport=true when an unclosed citation precedes a large document", () => {
+    const source = [
+      "\\cite{unfinished",
+      ...Array.from({ length: 4_000 }, (_, i) => `Ordinary paragraph ${i} discussing \\cite{key_${i}} and \\ref{sec_${i}}.`)
+    ].join("\n");
+    const expected = findLatexReferences(source);
+    const { doc } = EditorState.create({ doc: source });
+    const sliceSpy = vi.spyOn(doc, "sliceString");
+    const cache = new LatexReferenceViewportCache();
+
+    let last: readonly ReturnType<typeof findLatexReferences>[number][] = [];
+    for (let to = 2_000; to < doc.length; to += 2_000) {
+      last = cache.referencesThrough(doc, to, true, true);
+    }
+    const callsBeforeFinalStep = sliceSpy.mock.calls.length;
+    last = cache.referencesThrough(doc, doc.length, true, true);
+    expect(last).toEqual(expected);
+
+    const finalStepSliced = sliceSpy.mock.calls.slice(callsBeforeFinalStep).reduce(
+      (sum, [from = 0, to = doc.length]) => sum + Math.max(0, to - from),
+      0
+    );
+    expect(finalStepSliced).toBeLessThanOrEqual(16_384);
+
+    const totalSliced = sliceSpy.mock.calls.reduce(
+      (sum, [from = 0, to = doc.length]) => sum + Math.max(0, to - from),
+      0
+    );
+    expect(totalSliced).toBeLessThan(source.length * 2);
+    sliceSpy.mockRestore();
+  });
+
+  it("matches full scanning across arbitrary chunk splits with nested brackets, literals, and multi-arg pending references", () => {
+    const cases = [
+      "\\cite[{{[}]}}]{first}\n\\cite[{{[}}]{second}\n\\ref{after}",
+      "\\cite{a,\n\\begin{verbatim}\n}\n\\end{verbatim}\nb}\n\\cite{c, \\verb|}|, d}",
+      "\\cites{first}{second}\n[p. 3]{third}{fourth} prose \\ref{after}",
+      "\\hyperref[sec:target]{Title}\n\\cite{outer, \\cite{inner}, tail}\n\\ref{end}"
+    ];
+    for (const source of cases) {
+      const expected = findLatexReferences(source);
+      const { doc } = EditorState.create({ doc: source });
+      for (const step of [3, 7, 19]) {
+        const cache = new LatexReferenceViewportCache();
+        for (let to = step; to < doc.length; to += step) {
+          cache.referencesThrough(doc, to, true, true);
+        }
+        expect(cache.referencesFor(doc), `${source} (step ${step})`).toEqual(expected);
+      }
+    }
   });
 });

@@ -156,9 +156,95 @@ export function findLatexReferenceCompletion(
   return activeStart >= 0 ? currentReferenceKey(source, activeStart, activeKeyList) : null;
 }
 
+export function extractLatexReferenceKeys(
+  content: string,
+  contentFrom: number,
+  kind: LatexReferenceKind,
+  command: string,
+  keyList: boolean
+): LatexReference[] {
+  return keyRanges(content, { from: 0, to: content.length, contentFrom: 0, contentTo: content.length }, keyList)
+    .map((range) => ({
+      kind,
+      command,
+      key: range.key,
+      from: contentFrom + range.from,
+      to: contentFrom + range.to
+    }));
+}
+
+interface PendingReferenceCommand {
+  readonly commandFrom: number;
+  readonly command: string;
+  readonly kind: LatexReferenceKind;
+  readonly argumentKind: "mandatory" | "optional";
+  readonly maximumArguments: number;
+  readonly keyList: boolean;
+  readonly argumentsRead: number;
+  readonly contentFrom?: number;
+  readonly isKeyArgument?: boolean;
+}
+
+// Immutable stack nodes let every checkpoint share the unchanged prefix.
+// A bracket bucket holds openers that will close at the same ']'.
+interface PendingBraceGroup {
+  readonly depth: number;
+  readonly commands: readonly PendingReferenceCommand[];
+  readonly previous?: PendingBraceGroup;
+}
+
+interface BracketBucket {
+  readonly commands: readonly PendingReferenceCommand[];
+  readonly previous?: BracketBucket;
+  readonly previousWaiting?: BracketBucket;
+}
+
+function bracketBucket(commands: readonly PendingReferenceCommand[], previous?: BracketBucket): BracketBucket {
+  return { commands, previous, previousWaiting: previous?.commands.length ? previous : previous?.previousWaiting };
+}
+
+// An unmatched '[' inside braces aligns with the outer stack from the top.
+// Rebuild only the overlap and reuse the longer stack's remaining tail.
+function mergeBuckets(left: BracketBucket, right: BracketBucket): BracketBucket {
+  const overlap: (readonly PendingReferenceCommand[])[] = [];
+  let a: BracketBucket | undefined = left;
+  let b: BracketBucket | undefined = right;
+  while (a && b) {
+    overlap.push(a.commands.concat(b.commands));
+    a = a.previous;
+    b = b.previous;
+  }
+  let tail = a ?? b;
+  while (overlap.length) tail = bracketBucket(overlap.pop()!, tail);
+  return tail!;
+}
+
+interface PendingBracketFrame {
+  readonly buckets: BracketBucket;
+  readonly emptyBraces: number;
+  readonly previous?: PendingBracketFrame;
+}
+
+export interface PendingLatexReferenceState {
+  readonly trivia: readonly PendingReferenceCommand[];
+  readonly braceDepth: number;
+  readonly braceWaiters?: PendingBraceGroup;
+  readonly bracketFrames?: PendingBracketFrame;
+}
+
+export interface CompletedPendingReferenceArgument {
+  readonly kind: LatexReferenceKind;
+  readonly command: string;
+  readonly keyList: boolean;
+  readonly commandFrom: number;
+  readonly contentFrom: number;
+  readonly contentTo: number;
+}
+
 export interface LatexReferenceScanState {
   openLiteralEnvironment: string | null;
   atLineStart?: boolean;
+  pending?: PendingLatexReferenceState;
 }
 
 export interface LatexReferenceChunkResult {
@@ -169,7 +255,212 @@ export interface LatexReferenceChunkResult {
   exceededRollbackLimit: boolean;
   /** Commands with arguments that could continue beyond this chunk. */
   pendingReferenceCommands?: number[];
+  /** Arguments opened in an earlier chunk that closed before nextSafeOffset. */
+  completedPendingArguments?: CompletedPendingReferenceArgument[];
   state: LatexReferenceScanState;
+}
+
+/** Only the most recent commands can use the viewport's four lookahead
+ * probes. Older waiters remain on the stacks for exact resolution. */
+export function pendingReferenceCommandStarts(pending?: PendingLatexReferenceState): number[] {
+  if (!pending) return [];
+  const starts = new Set<number>();
+  const add = (commands: readonly PendingReferenceCommand[]) => {
+    for (let i = commands.length - 1; i >= 0 && i >= commands.length - 4; i--) starts.add(commands[i].commandFrom);
+  };
+  add(pending.trivia);
+  let group = pending.braceWaiters;
+  for (let i = 0; group && i < 4; i++, group = group.previous) add(group.commands);
+  let remaining = 4;
+  for (let frame = pending.bracketFrames; frame && remaining; frame = frame.previous) {
+    let bucket: BracketBucket | undefined = frame.buckets;
+    while (bucket && remaining) {
+      if (bucket.commands.length) { add(bucket.commands); remaining--; }
+      bucket = bucket.previousWaiting;
+    }
+  }
+  return [...starts].sort((left, right) => left - right).slice(-4);
+}
+
+class PendingReferenceTracker {
+  private trivia: PendingReferenceCommand[];
+  private braceDepth: number;
+  private braceWaiters?: PendingBraceGroup;
+  private bracketFrames?: PendingBracketFrame;
+  private activations: Array<{ at: number; command: PendingReferenceCommand }> = [];
+
+  constructor(initial?: PendingLatexReferenceState) {
+    this.trivia = initial ? [...initial.trivia] : [];
+    this.braceDepth = initial?.braceDepth ?? 0;
+    this.braceWaiters = initial?.braceWaiters;
+    this.bracketFrames = initial?.bracketFrames;
+  }
+
+  hasActive(): boolean {
+    return this.trivia.length > 0 || !!this.braceWaiters || !!this.bracketFrames || this.activations.length > 0;
+  }
+
+  schedule(at: number, command: PendingReferenceCommand): void {
+    this.activations.push({ at, command });
+  }
+
+  activateUpTo(offset: number): void {
+    if (this.activations.length === 0) return;
+    let remaining: Array<{ at: number; command: PendingReferenceCommand }> | null = null;
+    for (const entry of this.activations) {
+      if (entry.at <= offset) this.trivia.push(entry.command);
+      else (remaining ??= []).push(entry);
+    }
+    this.activations = remaining ?? [];
+  }
+
+  clearTrivia(): void {
+    if (this.trivia.length > 0) this.trivia = [];
+  }
+
+  snapshot(): PendingLatexReferenceState | undefined {
+    if (!this.trivia.length && !this.braceWaiters && !this.bracketFrames) return undefined;
+    return {
+      trivia: this.trivia,
+      braceDepth: this.braceDepth,
+      braceWaiters: this.braceWaiters,
+      bracketFrames: this.bracketFrames
+    };
+  }
+
+  private pushBracketBucket(commands: PendingReferenceCommand[]): void {
+    const top = this.bracketFrames;
+    if (!top || top.emptyBraces > 0) {
+      // Ordinary brackets within braces cannot affect an outer option.
+      if (!commands.length) return;
+      const previous = top && { ...top, emptyBraces: top.emptyBraces - 1 };
+      this.bracketFrames = { buckets: bracketBucket(commands), emptyBraces: 0, previous };
+    } else {
+      this.bracketFrames = { ...top, buckets: bracketBucket(commands, top.buckets) };
+    }
+  }
+
+  private enterBrace(): void {
+    const top = this.bracketFrames;
+    if (top) this.bracketFrames = { ...top, emptyBraces: top.emptyBraces + 1 };
+  }
+
+  private leaveBrace(): void {
+    const top = this.bracketFrames;
+    if (!top) return;
+    const parent = top.previous;
+    if (top.emptyBraces > 0) {
+      this.bracketFrames = { ...top, emptyBraces: top.emptyBraces - 1 };
+    } else if (parent && parent.emptyBraces > 0) {
+      this.bracketFrames = { ...top, previous: { ...parent, emptyBraces: parent.emptyBraces - 1 } };
+    } else if (parent) {
+      this.bracketFrames = { ...parent, buckets: mergeBuckets(parent.buckets, top.buckets) };
+    }
+  }
+
+  onChar(
+    chunk: string,
+    index: number,
+    chunkOffset: number,
+    onCompleted: (argument: CompletedPendingReferenceArgument) => void
+  ): void {
+    if (this.activations.length > 0) this.activateUpTo(index);
+    const code = chunk.charCodeAt(index);
+    if (code <= 32 || (code >= 127 && /\s/.test(chunk[index]))) return;
+
+    if (this.trivia.length > 0) {
+      const waiting = this.trivia;
+      this.trivia = [];
+      if (code === 91 /* [ */) {
+        const contentFrom = chunkOffset + index + 1;
+        const bucket = waiting.map((command) => ({
+          ...command,
+          contentFrom,
+          isKeyArgument: command.argumentKind === "optional"
+        }));
+        this.pushBracketBucket(bucket);
+        return;
+      }
+      if (code === 123 /* { */) {
+        const contentFrom = chunkOffset + index + 1;
+        const mandatory = waiting
+          .filter((command) => command.argumentKind === "mandatory")
+          .map((command) => ({ ...command, contentFrom, isKeyArgument: true }));
+        if (mandatory.length > 0) {
+          this.braceDepth += 1;
+          this.braceWaiters = { depth: this.braceDepth, commands: mandatory, previous: this.braceWaiters };
+        } else if (this.braceWaiters) {
+          this.braceDepth += 1;
+        }
+        this.enterBrace();
+        return;
+      }
+    }
+
+    if (code === 123 /* { */) {
+      if (this.braceWaiters) this.braceDepth += 1;
+      this.enterBrace();
+      return;
+    }
+
+    if (code === 125 /* } */) {
+      if (this.braceWaiters) {
+        const top = this.braceWaiters;
+        if (top.depth === this.braceDepth) {
+          this.braceWaiters = top.previous;
+          for (const command of top.commands) {
+            onCompleted({
+              kind: command.kind,
+              command: command.command,
+              keyList: command.keyList,
+              commandFrom: command.commandFrom,
+              contentFrom: command.contentFrom!,
+              contentTo: chunkOffset + index
+            });
+            const nextRead = command.argumentsRead + 1;
+            if (nextRead < command.maximumArguments) {
+              this.trivia.push({ ...command, argumentsRead: nextRead, contentFrom: undefined, isKeyArgument: undefined });
+            }
+          }
+        }
+        this.braceDepth = Math.max(0, this.braceDepth - 1);
+        if (!this.braceWaiters) this.braceDepth = 0;
+      }
+      this.leaveBrace();
+      return;
+    }
+
+    if (code === 91 /* [ */) {
+      if (this.bracketFrames) this.pushBracketBucket([]);
+      return;
+    }
+
+    const top = this.bracketFrames;
+    if (code === 93 /* ] */ && top && top.emptyBraces === 0) {
+      const parent = top.previous;
+      this.bracketFrames = top.buckets.previous
+        ? { ...top, buckets: top.buckets.previous }
+        : parent && { ...parent, emptyBraces: parent.emptyBraces + 1 };
+      for (const command of top.buckets.commands) {
+        if (command.isKeyArgument) {
+          onCompleted({
+            kind: command.kind,
+            command: command.command,
+            keyList: command.keyList,
+            commandFrom: command.commandFrom,
+            contentFrom: command.contentFrom!,
+            contentTo: chunkOffset + index
+          });
+          const nextRead = command.argumentsRead + 1;
+          if (nextRead < command.maximumArguments) {
+            this.trivia.push({ ...command, argumentsRead: nextRead, contentFrom: undefined, isKeyArgument: undefined });
+          }
+        } else {
+          this.trivia.push({ ...command, contentFrom: undefined, isKeyArgument: undefined });
+        }
+      }
+    }
+  }
 }
 
 const MAX_INCOMPLETE_ROLLBACK = 4_096;
@@ -205,7 +496,7 @@ export function scanLatexReferencesChunk(
   let index = 0;
   let openLiteralEnvironment = state.openLiteralEnvironment;
   const references: LatexReference[] = [];
-  const pendingReferenceCommands: number[] = [];
+  const completedPendingArguments: CompletedPendingReferenceArgument[] = [];
   let safeEnd = chunk.length;
   const closeLiteral = (start: number, name: string) => {
     const close = literalEnvironmentEnd(chunk, start, name, state.atLineStart ?? false);
@@ -231,7 +522,9 @@ export function scanLatexReferencesChunk(
         references,
         nextSafeOffset: chunkOffset + safeEnd,
         exceededRollbackLimit: false,
-        state: { openLiteralEnvironment, atLineStart: atLineStart(safeEnd) }
+        pendingReferenceCommands: pendingReferenceCommandStarts(state.pending),
+        completedPendingArguments,
+        state: { openLiteralEnvironment, atLineStart: atLineStart(safeEnd), pending: state.pending }
       };
     }
     index = close.to;
@@ -239,24 +532,44 @@ export function scanLatexReferencesChunk(
   }
 
   const cache = createLatexArgumentCache(chunk);
+  const tracker = new PendingReferenceTracker(state.pending);
+  let pendingAtSafeEnd: PendingLatexReferenceState | undefined;
+  let capturedSafeEndPending = false;
   // Only a header on the final line can be cut off by the chunk boundary.
   const lastLineStart = isEndOfDocument ? chunk.length : chunk.lastIndexOf("\n") + 1;
   let exceededRollbackLimit = false;
   const rollbackIfNearEnd = (position: number) => {
     if (isEndOfDocument) return;
+    if (!capturedSafeEndPending && position < safeEnd) {
+      tracker.activateUpTo(position);
+      pendingAtSafeEnd = tracker.snapshot();
+      capturedSafeEndPending = true;
+    }
     safeEnd = Math.min(safeEnd, position);
     if (chunk.length - position > MAX_INCOMPLETE_ROLLBACK) exceededRollbackLimit = true;
+  };
+  const recordCompletedPending = (argument: CompletedPendingReferenceArgument) => {
+    if (argument.contentFrom >= chunkOffset) {
+      const content = chunk.slice(argument.contentFrom - chunkOffset, argument.contentTo - chunkOffset);
+      for (const key of extractLatexReferenceKeys(content, argument.contentFrom, argument.kind, argument.command, argument.keyList)) references.push(key);
+    } else {
+      completedPendingArguments.push(argument);
+    }
   };
 
   while (index < chunk.length) {
     const code = chunk.charCodeAt(index);
     if (code === 37 /* % */ && !isLatexEscaped(chunk, index)) {
+      if (!capturedSafeEndPending) tracker.activateUpTo(index);
       const commentEnd = skipLatexComment(chunk, index);
       if (!isEndOfDocument && commentEnd >= chunk.length) rollbackIfNearEnd(index);
       index = commentEnd;
       continue;
     }
     if (code !== 92 /* \ */) {
+      if (!capturedSafeEndPending && tracker.hasActive()) {
+        tracker.onChar(chunk, index, chunkOffset, recordCompletedPending);
+      }
       index += 1;
       continue;
     }
@@ -269,6 +582,10 @@ export function scanLatexReferencesChunk(
       const literalEnd = cache.readLiteral(index);
       if (literalEnd !== null) {
         if (!isEndOfDocument && literalEnd >= chunk.length) rollbackIfNearEnd(index);
+        if (!capturedSafeEndPending) {
+          tracker.activateUpTo(index);
+          tracker.clearTrivia();
+        }
         index = literalEnd;
         continue;
       }
@@ -278,12 +595,20 @@ export function scanLatexReferencesChunk(
     }
     const command = readLatexCommandAt(chunk, index);
     if (!command) {
+      if (!capturedSafeEndPending) {
+        tracker.activateUpTo(index);
+        tracker.clearTrivia();
+      }
       index += 1;
       continue;
     }
     if (!isEndOfDocument && command.to >= chunk.length) {
       rollbackIfNearEnd(command.from);
       break;
+    }
+    if (!capturedSafeEndPending) {
+      tracker.activateUpTo(index);
+      tracker.clearTrivia();
     }
     if (command.name === "begin") {
       // An invalid header cannot become opaque later. Only reconsider a
@@ -299,6 +624,10 @@ export function scanLatexReferencesChunk(
         if (safeEnd >= literal.to) {
           openLiteralEnvironment = literal.name;
           if (!isEndOfDocument) {
+            if (!capturedSafeEndPending) {
+              pendingAtSafeEnd = tracker.snapshot();
+              capturedSafeEndPending = true;
+            }
             safeEnd = Math.min(safeEnd, Math.max(literal.to, chunk.length - (literal.name.length + 64)));
           }
         }
@@ -321,38 +650,57 @@ export function scanLatexReferencesChunk(
           });
         }
       }
-      if (!isEndOfDocument) {
+      if (!isEndOfDocument && !capturedSafeEndPending) {
         const lastEnd = argumentsFound.at(-1)?.to ?? command.to;
         if (argumentsFound.length < spec.maximumArguments && hasIncompleteReferenceArguments(chunk, lastEnd, spec, cache)) {
-          rollbackIfNearEnd(command.from);
-          pendingReferenceCommands.push(chunkOffset + command.from);
+          // Track incomplete reference arguments across chunks without pinning
+          // the lexical checkpoint back to this command's opening token.
+          tracker.schedule(lastEnd, {
+            commandFrom: chunkOffset + command.from,
+            command: command.name,
+            kind: spec.kind,
+            argumentKind: spec.argumentKind,
+            maximumArguments: spec.maximumArguments,
+            keyList: spec.keyList,
+            argumentsRead: argumentsFound.length
+          });
         }
       }
     }
     index = command.to;
   }
 
+  if (!capturedSafeEndPending) tracker.activateUpTo(safeEnd);
+  const nextPending = capturedSafeEndPending ? pendingAtSafeEnd : tracker.snapshot();
   references.sort((left, right) => left.from - right.from || left.to - right.to);
   return {
     references,
     nextSafeOffset: chunkOffset + safeEnd,
     exceededRollbackLimit,
-    pendingReferenceCommands,
-    state: { openLiteralEnvironment, atLineStart: atLineStart(safeEnd) }
+    pendingReferenceCommands: pendingReferenceCommandStarts(nextPending),
+    completedPendingArguments,
+    state: { openLiteralEnvironment, atLineStart: atLineStart(safeEnd), pending: nextPending }
   };
 }
 
 /** Read only the command at offset zero. The caller has already verified its lexical context. */
 export function findLatexReferencesForCommand(source: string, offset: number): LatexReference[] {
+  return probeLatexReferenceCommand(source, offset).references;
+}
+
+export function probeLatexReferenceCommand(source: string, offset: number): { references: LatexReference[]; incomplete: boolean } {
   const command = readLatexCommandAt(source, 0);
   const spec = command && classifyLatexReferenceCommand(command.name);
-  if (!command || !spec) return [];
+  if (!command || !spec) return { references: [], incomplete: false };
   const cache = createLatexArgumentCache(source);
   const args = spec.argumentKind === "optional"
     ? readLatexOptionalArguments(source, command.to, spec.maximumArguments, cache)
     : readLatexMandatoryArguments(source, command.to, spec.maximumArguments, cache);
-  return args.flatMap((argument) => keyRanges(source, argument, spec.keyList).map(({ key, from, to }) =>
+  const references = args.flatMap((argument) => keyRanges(source, argument, spec.keyList).map(({ key, from, to }) =>
     ({ kind: spec.kind, command: command.name, key, from: offset + from, to: offset + to })));
+  const incomplete = args.length < spec.maximumArguments
+    && hasIncompleteReferenceArguments(source, args.at(-1)?.to ?? command.to, spec, cache);
+  return { references, incomplete };
 }
 
 /**
