@@ -1,5 +1,6 @@
 import { createTestConfig } from "./helpers/testConfig";
 import fs from "node:fs";
+import { Socket } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -100,7 +101,20 @@ describe("application mounted below the origin root", () => {
     expect(created.statusCode).toBe(201);
     const projectId = created.json().project.id as string;
 
-    const socket = await app.injectWS(`/tools/texlite/api/collaboration/${projectId}`, { headers: { cookie: sessionCookie } });
+    // The upgrade alone also succeeds for clients immediately closed with 1008.
+    // Wait for the collaboration handshake behind a TLS-terminating proxy.
+    const socket = await new Promise<WebSocket>((resolve, reject) => {
+      void app.injectWS(`/tools/texlite/api/collaboration/${projectId}`, {
+        headers: { cookie: sessionCookie, host: "editor.test:8443", origin: "https://editor.test:8443", "x-forwarded-proto": "https" },
+        socket: new Socket()
+      }, {
+        onInit: (peer) => {
+          peer.once("message", () => resolve(peer));
+          peer.once("close", (code) => reject(new Error(`Closed before collaboration handshake: ${code}`)));
+          peer.once("error", reject);
+        }
+      }).catch(reject);
+    });
     expect(socket.readyState).toBe(WebSocket.OPEN);
     await new Promise<void>((resolve) => {
       socket.once("close", () => resolve());

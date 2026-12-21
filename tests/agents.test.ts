@@ -2041,7 +2041,7 @@ describe("agent HTTP and WebSocket permissions", () => {
     const connect = async (cookie: string, supportsReview: boolean) => {
       const ready = deferred<void>();
       const messages: number[] = [];
-      const socket = await app!.injectWS(`/api/collaboration/${projectId}`, { headers: { cookie } }, { onInit: (peer) => {
+      const socket = await app!.injectWS(`/api/collaboration/${projectId}`, { headers: { cookie, host: "localhost", origin: "http://localhost" }, socket: new Socket() }, { onInit: (peer) => {
         peer.on("message", (payload: Buffer) => {
           const decoder = decoding.createDecoder(payload);
           const type = decoding.readVarUint(decoder);
@@ -2080,7 +2080,7 @@ describe("agent HTTP and WebSocket permissions", () => {
     const { ownerCookie } = await httpApp();
     db.prepare("UPDATE agent_policy SET allowed = '[\"codex\"]' WHERE id = 1").run();
     const ready = deferred<void>();
-    const socket = await app!.injectWS(`/api/collaboration/${projectId}`, { headers: { cookie: ownerCookie } }, {
+    const socket = await app!.injectWS(`/api/collaboration/${projectId}`, { headers: { cookie: ownerCookie, host: "localhost", origin: "http://localhost" }, socket: new Socket() }, {
       onInit: (peer) => {
         peer.on("message", (payload: Buffer) => {
           const decoder = decoding.createDecoder(payload);

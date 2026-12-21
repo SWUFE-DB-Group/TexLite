@@ -1,5 +1,6 @@
 import { createTestConfig } from "./helpers/testConfig";
 import fs from "node:fs";
+import { Socket } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { EventEmitter } from "node:events";
@@ -695,6 +696,32 @@ describe("project collaboration", () => {
     }
   });
 
+  it("rejects missing or mismatched browser origins before joining a room even with a valid session", async () => {
+    const created = await app.inject({
+      method: "POST", url: "/api/projects", headers: { cookie: adminCookie }, payload: { name: "Collaboration origin" }
+    });
+    const projectId = created.json().project.id as string;
+    const connect = vi.spyOn(CollaborationService.prototype, "connect");
+    try {
+      for (const origin of [undefined, "null", "invalid", "http://editor.test:5173", "http://other.editor.test:3000", "https://editor.test:3000"]) {
+        const headers = { cookie: adminCookie, host: "editor.test:3000", ...(origin ? { origin } : {}) };
+        const closed = new Promise<number>((resolve, reject) => {
+          void app.injectWS(`/api/collaboration/${projectId}`, { headers, socket: new Socket() }, {
+            onInit: (socket) => {
+              socket.once("close", resolve);
+              socket.once("error", reject);
+              socket.once("message", () => reject(new Error("Unexpected collaboration data")));
+            }
+          }).catch(reject);
+        });
+        expect(await closed, String(origin)).toBe(1008);
+      }
+      expect(connect).not.toHaveBeenCalled();
+    } finally {
+      connect.mockRestore();
+    }
+  });
+
   it("forces a legacy collaboration handshake to reload instead of accepting an incompatible client", async () => {
     const created = await app.inject({
       method: "POST", url: "/api/projects", headers: { cookie: adminCookie }, payload: { name: "Protocol migration" }
@@ -702,7 +729,7 @@ describe("project collaboration", () => {
     const projectId = created.json().project.id as string;
     const epochs: string[] = [];
     const closed = new Promise<number>((resolve) => {
-      void app.injectWS(`/api/collaboration/${projectId}`, { headers: { cookie: adminCookie } }, {
+      void app.injectWS(`/api/collaboration/${projectId}`, { headers: { cookie: adminCookie, host: "localhost", origin: "http://localhost" }, socket: new Socket() }, {
         onInit: (createdSocket) => {
           createdSocket.binaryType = "arraybuffer";
           createdSocket.on("message", (data) => {
@@ -3199,7 +3226,7 @@ class TestPeer {
     seed?.(peer.doc);
     const socket = await app.injectWS(
       `/api/collaboration/${projectId}`,
-      { headers: { cookie } },
+      { headers: { cookie, host: "localhost", origin: "http://localhost" }, socket: new Socket() },
       {
         onInit: (created) => peer.attach(created),
         onOpen: () => peer.start()

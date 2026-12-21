@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { Socket } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import http from "node:http";
@@ -403,7 +404,7 @@ describe("anonymous project reading", () => {
     const doc = new Y.Doc(); doc.getText("main.tex").insert(0, "hacked");
     const message = encoding.createEncoder(); encoding.writeVarUint(message, 0); syncProtocol.writeUpdate(message, Y.encodeStateAsUpdate(doc));
     const closed = new Promise<number>((resolve, reject) => {
-      void app.injectWS(`${prefix}/api/collaboration/${projectId}?token=${parts(link).token}`, { headers: { cookie } }, {
+      void app.injectWS(`${prefix}/api/collaboration/${projectId}?token=${parts(link).token}`, { headers: { cookie, host: "localhost", origin: "http://localhost" }, socket: new Socket() }, {
         onInit: (socket) => { socket.on("close", (code) => resolve(code)); socket.on("error", reject); },
         onOpen: (socket) => socket.send(encoding.toUint8Array(message))
       }).catch(reject);

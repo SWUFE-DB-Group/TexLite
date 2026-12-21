@@ -1,5 +1,6 @@
 import { performance } from "node:perf_hooks";
 import type { FastifyInstance } from "fastify";
+import { browserOriginAllowed } from "../browserOrigin.js";
 import { currentUser } from "../auth.js";
 import type { CollaborationService } from "../collaboration.js";
 import type { DatabaseConnection } from "../db.js";
@@ -17,6 +18,10 @@ export function registerCollaborationRoutes(app: FastifyInstance, context: Colla
   const { db, collaboration, metrics } = context;
 
   app.get("/api/collaboration/:id", { websocket: true }, (socket, request) => {
+    if (!browserOriginAllowed(request)) {
+      socket.close(1008, "Access denied");
+      return;
+    }
     const user = currentUser(request, db);
     const token = request.cookies.texlite_session;
     if (!user || !token || user.must_change_password) {
