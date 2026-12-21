@@ -13,6 +13,17 @@ function windowAround(source: string, needle: string): { from: number; to: numbe
 }
 
 describe("LaTeX reference viewport cache", () => {
+  it("avoids full fallback on a synchronous lookup across a long comment", () => {
+    const source = "\\cite{first}\n%" + "x".repeat(60_000) + "\n\\cite{last}";
+    const { doc } = EditorState.create({ doc: source });
+    const cache = new LatexReferenceViewportCache();
+    const slice = vi.spyOn(doc, "sliceString");
+    expect(cache.referencesThrough(doc, 6_000, false).map((ref) => ref.key)).toEqual(["first"]);
+    expect(slice).toHaveBeenCalledExactlyOnceWith(0, 6_000);
+    slice.mockRestore();
+    expect(cache.referencesFor(doc)).toEqual(findLatexReferences(source));
+  });
+
   it("reuses bounded prefix coverage and extends it only when needed", () => {
     const source = "\\cite{first}\n" + "Paragraph.\n".repeat(600) + "\\cite{last}";
     const state = EditorState.create({ doc: source });

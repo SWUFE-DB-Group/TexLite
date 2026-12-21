@@ -113,6 +113,20 @@ describe("deferred LaTeX reference marks", () => {
     h.plugin.destroy();
   });
 
+  it("resolves a newly visible citation before the scroll debounce and limits click scans after edits", () => {
+    vi.useFakeTimers();
+    const source = "prose\n".repeat(800) + "\\cite{paper,\n other}\n" + "x".repeat(80_000);
+    const position = source.indexOf("paper");
+    const h = harness(source, vi.fn(findLatexReferences), { from: 0, to: 10 });
+    h.scroll({ from: position, to: position + 6 });
+    const citation = h.plugin.citationAt(position);
+    expect(citation?.key).toBe("paper");
+    h.edit({ changes: { from: source.length, insert: "!" } });
+    expect(h.plugin.resolve(citation!)).toEqual(citation);
+    expect(h.scan.mock.calls.at(-1)![0].length).toBeLessThan(position + 5_000);
+    h.plugin.destroy();
+  });
+
   it("coalesces scrolling and reuses coverage instead of rescanning the same prefix", () => {
     vi.useFakeTimers();
     const source = "\\cite{first}\n" + "Paragraph.\n".repeat(1_000) + "\\cite{last}";

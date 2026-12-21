@@ -252,15 +252,9 @@ export function maskLatexComments(source: string): string {
   return chunks.join("");
 }
 
-/**
- * Mask literal source while preserving offsets and line structure. Callers can
- * then use lightweight regular expressions without learning project commands
- * declared inside listings or verbatim examples.
- */
-export function maskLatexLiteralContent(source: string): string {
+/** Visit opaque spans in source order, distinguishing environments from inline commands. */
+export function forEachLatexLiteralSpan(source: string, visit: (from: number, to: number, environment: string | null) => void): void {
   const readLiteral = createInlineLiteralReader(source);
-  let chunks: string[] | null = null;
-  let copied = 0;
   for (let cursor = 0; cursor < source.length;) {
     const code = source.charCodeAt(cursor);
     if (code === 37 /* % */) {
@@ -274,10 +268,7 @@ export function maskLatexLiteralContent(source: string): string {
     }
     const inlineEnd = readLiteral(cursor);
     if (inlineEnd !== null) {
-      chunks ??= [];
-      if (cursor > copied) chunks.push(source.slice(copied, cursor));
-      chunks.push(maskRange(source, cursor, inlineEnd));
-      copied = inlineEnd;
+      visit(cursor, inlineEnd, null);
       cursor = inlineEnd;
       continue;
     }
@@ -285,10 +276,7 @@ export function maskLatexLiteralContent(source: string): string {
     if (environment) {
       const close = literalEnvironmentEnd(source, environment.to, environment.name);
       const end = close?.to ?? source.length;
-      chunks ??= [];
-      if (cursor > copied) chunks.push(source.slice(copied, cursor));
-      chunks.push(maskRange(source, cursor, end));
-      copied = end;
+      visit(cursor, end, environment.name);
       cursor = end;
       continue;
     }
@@ -296,7 +284,22 @@ export function maskLatexLiteralContent(source: string): string {
     // `\\`, `\%`, or the first letter of an ordinary command) in O(1).
     cursor += 2;
   }
-  if (!chunks) return source;
+}
+
+/**
+ * Mask literal source while preserving offsets and line structure. Callers can
+ * then use lightweight regular expressions without learning project commands
+ * declared inside listings or verbatim examples.
+ */
+export function maskLatexLiteralContent(source: string): string {
+  const chunks: string[] = [];
+  let copied = 0;
+  forEachLatexLiteralSpan(source, (from, to) => {
+    if (from > copied) chunks.push(source.slice(copied, from));
+    chunks.push(maskRange(source, from, to));
+    copied = to;
+  });
+  if (!chunks.length) return source;
   if (copied < source.length) chunks.push(source.slice(copied));
   return chunks.join("");
 }

@@ -1057,9 +1057,9 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
         setError(t("editor.formatSelectionChanged"));
         return;
       }
-      const prefix = joinParagraphLines(filePath) ? sharedText.toString().slice(0, range.startOffset) : undefined;
-      const result = await formatSource(filePath, selectedText, texFmtConfig, prefix);
-      const formatted = reindentLatexSelection(selectedText, result.formatted);
+      const prefix = sharedText.toString().slice(0, range.startOffset);
+      const result = await formatSource(filePath, selectedText, texFmtConfig, joinParagraphLines(filePath) ? prefix : undefined);
+      const formatted = reindentLatexSelection(selectedText, result.formatted, prefix);
       await lease.confirm();
       const edits = await createSourceTextEdits(filePath, selectedText, formatted);
       await lease.confirm();

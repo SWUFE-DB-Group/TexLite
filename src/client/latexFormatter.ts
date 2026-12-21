@@ -1,5 +1,6 @@
 const latexSourcePattern = /\.(?:tex|bib|cls|sty)$/i;
 
+import { forEachLatexLiteralSpan, latexOpaqueContextAt } from "../shared/latexLiterals";
 import { texFmtToolStatus } from "./clientToolStatus";
 import type { LatexFormatterWorkerRequest, LatexFormatterWorkerResponse, LatexTextEdit, TexFmtFailureKind, TexFmtResult } from "./latexFormatterProtocol";
 
@@ -36,8 +37,9 @@ export function isTexFmtError(error: unknown): error is TexFmtError {
 }
 
 function stopFormatterWorker(error: TexFmtError): void {
-  formatterWorker?.terminate();
+  const worker = formatterWorker;
   formatterWorker = null;
+  worker?.terminate();
   formatterWorkerReady = false;
   if (formatterWorkerLoadTimeout !== null) window.clearTimeout(formatterWorkerLoadTimeout);
   formatterWorkerLoadTimeout = null;
@@ -72,7 +74,7 @@ function runNextFormatterRequest(): void {
   }
   activeRequestId = id;
   pending.timeout = window.setTimeout(() => {
-    if (activeRequestId !== id) return;
+    if (formatterWorker !== worker || activeRequestId !== id) return;
     stopFormatterWorker(new TexFmtError("result", "The formatter did not respond within 30 seconds."));
   }, FORMATTER_WORKER_TIMEOUT_MS);
   try {
@@ -90,13 +92,15 @@ function getFormatterWorker(): Worker {
     throw error;
   }
   texFmtToolStatus.loading();
+  let worker: Worker;
   try {
-    formatterWorker = new Worker(new URL("./latexFormatterWorker.ts", import.meta.url), {
+    worker = new Worker(new URL("./latexFormatterWorker.ts", import.meta.url), {
       type: "module",
       name: "texlite-latex-formatter"
     });
+    formatterWorker = worker;
     formatterWorkerLoadTimeout = window.setTimeout(() => {
-      if (formatterWorkerReady) return;
+      if (formatterWorker !== worker || formatterWorkerReady) return;
       stopFormatterWorker(new TexFmtError("load", "The formatter did not finish loading within 30 seconds."));
     }, FORMATTER_WORKER_TIMEOUT_MS);
   } catch {
@@ -104,9 +108,10 @@ function getFormatterWorker(): Worker {
     texFmtToolStatus.failed(error);
     throw error;
   }
-  formatterWorker.onmessage = (event: MessageEvent<LatexFormatterWorkerResponse>) => {
+  worker.onmessage = (event: MessageEvent<LatexFormatterWorkerResponse>) => {
+    if (formatterWorker !== worker) return;
     const response = event.data;
-    if (response && "type" in response) {
+    if (response && typeof response === "object" && "type" in response) {
       if (response.type === "ready") {
         formatterWorkerReady = true;
         if (formatterWorkerLoadTimeout !== null) window.clearTimeout(formatterWorkerLoadTimeout);
@@ -119,11 +124,12 @@ function getFormatterWorker(): Worker {
       stopFormatterWorker(new TexFmtError("result", "The formatter worker returned an invalid response."));
       return;
     }
+    if (response.id !== activeRequestId) return;
     const pending = pendingRequests.get(response.id);
     if (!pending) return;
     pendingRequests.delete(response.id);
     if (pending.timeout !== null) window.clearTimeout(pending.timeout);
-    if (activeRequestId === response.id) activeRequestId = null;
+    activeRequestId = null;
     if (response.ok) {
       texFmtToolStatus.working();
       pending.resolve(response.result);
@@ -141,10 +147,12 @@ function getFormatterWorker(): Worker {
       }
     }
   };
-  formatterWorker.onerror = () => {
+  worker.onerror = () => {
+    if (formatterWorker !== worker) return;
     stopFormatterWorker(new TexFmtError("load", "The bundled tex-fmt formatter could not be loaded."));
   };
-  formatterWorker.onmessageerror = () => {
+  worker.onmessageerror = () => {
+    if (formatterWorker !== worker) return;
     stopFormatterWorker(new TexFmtError("result", "The formatter worker returned an unreadable response."));
   };
   return formatterWorker;
@@ -175,9 +183,10 @@ export function formatWithTexFmt(source: string, config = "", paragraphPrefix?: 
 export async function preloadTexFmt(): Promise<void> {
   if (formatterWorker && texFmtToolStatus.getSnapshot().status === "working") return;
   if (!formatterPreload) {
-    formatterPreload = requestFormatterWorker<true>({ action: "probe" })
+    const pending = requestFormatterWorker<true>({ action: "probe" })
       .then(() => undefined)
-      .finally(() => { formatterPreload = null; });
+      .finally(() => { if (formatterPreload === pending) formatterPreload = null; });
+    formatterPreload = pending;
   }
   await formatterPreload;
 }
@@ -195,26 +204,55 @@ export function isFormattableLatexFile(filePath: string): boolean {
   return latexSourcePattern.test(filePath);
 }
 
-function trailingLineBreaks(source: string): string {
-  return source.match(/(?:\r?\n)+$/)?.[0] ?? "";
+function bodyEnd(text: string): number {
+  let end = text.length;
+  while (text[end - 1] === "\n") {
+    end--;
+    if (text[end - 1] === "\r") end--;
+  }
+  return end;
 }
 
-/**
- * Put formatted selection text back at the indentation level from which it
- * was selected. Formatters generally format from column zero, while a
- * selection inside an environment should remain nested in the document.
- */
-export function reindentLatexSelection(source: string, formatted: string): string {
-  const trailing = trailingLineBreaks(source);
-  const body = trailing ? source.slice(0, -trailing.length) : source;
-  const lines = body.split(/\r?\n/);
-  const firstContentLine = lines.find((line) => line.trim());
-  const baseIndent = firstContentLine?.match(/^[\t ]*/)?.[0] ?? "";
-  const normalized = formatted.replace(/(?:\r?\n)+$/, "");
-  const reindented = baseIndent
-    ? normalized.split("\n").map((line) => line ? `${baseIndent}${line}` : line).join("\n")
-    : normalized;
-  return `${reindented}${trailing}`;
+function literalBlocks(text: string) {
+  const blocks: { from: number; to: number; name: string }[] = [];
+  forEachLatexLiteralSpan(text, (from, to, name) => {
+    if (!name) return;
+    let start = from;
+    while (text[start - 1] === " " || text[start - 1] === "\t") start--;
+    blocks.push({ from: start === 0 || text[start - 1] === "\n" ? start : from, to, name });
+  });
+  return blocks;
+}
+
+/** Restore selection indentation without changing whitespace in literal code. */
+export function reindentLatexSelection(source: string, formatted: string, prefix = ""): string {
+  if (prefix && latexOpaqueContextAt(prefix, prefix.length) === "literal") return source;
+  const end = bodyEnd(source);
+  const original = source.slice(0, end);
+  const output = formatted.slice(0, bodyEnd(formatted));
+  const indent = original.match(/^[\t ]*(?=\S)/m)?.[0] ?? "";
+  const newline = source.match(/\r?\n/)?.[0] ?? "\n";
+  const blocks = literalBlocks(original);
+  const targets = literalBlocks(output);
+  // tex-fmt can expand tabs and strip trailing spaces even inside minted.
+  // Never guess which original block to restore after structural changes.
+  if (blocks.length !== targets.length) return source;
+  const parts: string[] = [];
+  let cursor = 0;
+  const appendProse = (to: number) => {
+    const prose = output.slice(cursor, to).replace(/\r?\n/g, newline);
+    parts.push(prose.replace(/^[\t ]*(?=\S)/gm, (spaces, offset) =>
+      offset === 0 && cursor > 0 && output[cursor - 1] !== "\n" ? spaces : indent + spaces));
+  };
+  for (const [index, target] of targets.entries()) {
+    const block = blocks[index];
+    if (block.name !== target.name) return source;
+    appendProse(target.from);
+    parts.push(original.slice(block.from, block.to));
+    cursor = target.to;
+  }
+  appendProse(output.length);
+  return parts.join("") + source.slice(end);
 }
 
 export async function createLatexTextEdits(source: string, formatted: string, baseOffset = 0): Promise<LatexTextEdit[]> {

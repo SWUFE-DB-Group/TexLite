@@ -82,6 +82,7 @@ export class LatexReferenceMarkPlugin {
         this.references = cached;
         this.scannedDocument = update.state.doc;
       } else {
+        this.scannedDocument = null;
         // Reflow/scroll must not bypass the pending typing debounce.
         this.schedule();
       }
@@ -93,8 +94,7 @@ export class LatexReferenceMarkPlugin {
   /** Revalidate rare clicks while an edit has invalidated the scan snapshot. */
   resolve(reference: LatexReference): LatexReference | null {
     if (this.destroyed || !this.view.state.facet(referenceNavigationSettings).enabled) return null;
-    const references = this.scannedDocument === this.view.state.doc
-      ? this.references : this.cache.referencesFor(this.view.state.doc);
+    const references = this.lookupReferences(reference.to);
     return references.find((candidate) => candidate.kind === reference.kind && candidate.key === reference.key
       && candidate.from === reference.from && candidate.to === reference.to && candidate.command === reference.command) ?? null;
   }
@@ -102,8 +102,7 @@ export class LatexReferenceMarkPlugin {
   /** Return the visible citation containing a document position, if any. */
   citationAt(position: number): LatexReference | null {
     if (this.destroyed || !this.view.state.facet(referenceNavigationSettings).enabled) return null;
-    const references = this.scannedDocument === this.view.state.doc
-      ? this.references : this.cache.referencesFor(this.view.state.doc);
+    const references = this.lookupReferences(position);
     return references.find((reference) => reference.kind === "citation"
       && position >= reference.from && position <= reference.to) ?? null;
   }
@@ -115,6 +114,15 @@ export class LatexReferenceMarkPlugin {
     this.references = [];
     this.scannedDocument = null;
     this.decorations = Decoration.none;
+  }
+
+  private lookupReferences(position: number): readonly LatexReference[] {
+    const doc = this.view.state.doc;
+    if (position < 0 || position > doc.length) return [];
+    // Include nearby closing braces, even across lines, without expanding
+    // a click to the end of a long unwrapped line.
+    return this.cache.cachedThrough(doc, Math.min(doc.length, position + 1_024))
+      ?? this.cache.referencesThrough(doc, position + 4_096, false);
   }
 
   private scanEnd(): number {

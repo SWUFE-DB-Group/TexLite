@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { isFormattableLatexFile, reindentLatexSelection } from "../src/client/latexFormatter";
+import { describe, expect, it, vi } from "vitest";
+import { isFormattableLatexFile, reindentLatexSelection, reloadTexFmt, preloadTexFmt } from "../src/client/latexFormatter";
 import { formatTexSource, LatexFormatterWorkerError } from "../src/client/latexFormatterWorkerCore";
 import { calculateLatexTextEdits } from "../src/client/formatterTextEdits";
 
@@ -84,6 +84,50 @@ describe("LaTeX formatting", () => {
     const result = formatTexSource("\\begin{document}\n{x\n", "");
     expect(result.output).toBe("\\begin{document}\n{x\n");
     expect(result.logs).toContain("Indent does not return to zero");
+  });
+
+  it.each(["verbatim", "minted", "lstlisting"])("preserves %s blocks and CRLF blank lines", (env) => {
+    const block = "  \\begin{" + env + "}" + (env === "minted" ? "{python}" : "")
+      + "\r\n\tx  \r\n\r\n    y\r\n  \\end{" + env + "}";
+    const source = "  Before\r\n\r\n" + block + "\r\n  After\r\n";
+    const formatted = formatTexSource(source, "").output;
+    expect(reindentLatexSelection(source, formatted)).toBe(source);
+    expect(reindentLatexSelection(source, formatted.replace(/\n/g, "\r\n"))).toBe(source);
+    expect(reindentLatexSelection("\tx  \n", "x\n", "\\begin{" + env + "}\n")).toBe("\tx  \n");
+  });
+
+  it("ignores late events from a terminated formatter during reload", async () => {
+    class FakeWorker {
+      static workers: FakeWorker[] = [];
+      constructor() { FakeWorker.workers.push(this); }
+      terminate = vi.fn();
+      postMessage = vi.fn();
+      onmessage!: (event: { data: unknown }) => void;
+      onerror!: () => void;
+      onmessageerror!: () => void;
+    }
+    vi.stubGlobal("Worker", FakeWorker);
+    vi.stubGlobal("window", globalThis);
+    try {
+      const first = expect(preloadTexFmt()).rejects.toMatchObject({ kind: "load" });
+      const retry = reloadTexFmt();
+      await first;
+      const [old, current] = FakeWorker.workers;
+      old.onmessage({ data: { type: "ready" } });
+      old.onerror();
+      old.onmessageerror();
+      expect(current.terminate).not.toHaveBeenCalled();
+      expect(current.postMessage).not.toHaveBeenCalled();
+      const concurrent = preloadTexFmt();
+      current.onmessage({ data: { type: "ready" } });
+      const { id } = current.postMessage.mock.calls[0][0];
+      old.onmessage({ data: { id, ok: false, kind: "load" } });
+      current.onmessage({ data: { id, ok: true, result: true } });
+      expect(current.postMessage).toHaveBeenCalledTimes(1);
+      await Promise.all([retry, concurrent]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("reindents formatted selection output", () => {

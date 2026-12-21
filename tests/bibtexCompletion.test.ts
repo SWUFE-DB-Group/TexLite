@@ -119,7 +119,18 @@ describe("BibTeX completion quality", () => {
     expect(next.from).toBe(position + 5);
   });
 
+  it("invalidates cached empty field choices when a value appears after the cursor", () => {
+    const { state, position, result } = complete("@article{target, journal = ▮}");
+    const next = state.update({ changes: { from: position, insert: "{Science}" } }).state;
+    const validFor = result!.validFor as Exclude<CompletionResult["validFor"], RegExp | undefined>;
+    expect(validFor("", position, position, next)).toBe(false);
+    expect(updateResult(result!, next, position, position)).toBeNull();
+  });
+
   it.each([
+    "@article{target, journal = % note\n ▮{Science}}",
+    "@article{target, journal =▮\"Science\"}",
+    "@article{target, journal = ▮  macro}",
     "@article{source, year = {2025}}\n@article{target, journal = {Sci}▮}",
     "@article{source, year = {2025}}\n@article{target, journal = \"Sci\"▮}",
     "@article{source, year = {2025}}\n@article{target, month = {jan}▮}",

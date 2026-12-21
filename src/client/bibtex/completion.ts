@@ -249,11 +249,20 @@ function valueCompletionResult(
   from: number,
   to: number,
   options: readonly ValueCompletion[],
-  acceptsText: (text: string) => boolean
+  acceptsText: (text: string) => boolean,
+  emptyOperand: boolean
 ): CompletionResult | null {
   // All field-value applications are strings. Retain the original choices
   // for backspacing without rebuilding the document-wide value index.
   const applications = new Set(options.map((option) => option.apply));
+  // A cached popup for an empty operand may outlive insertion of its value
+  // to the right of the cursor (e.g. by a collaborator).
+  const stillMissing = (state: CompletionContext['state'], to: number) => {
+    if (!emptyOperand) return true;
+    const field = findAncestor(syntaxTree(state).resolveInner(to, -1), 'Field');
+    const value = field?.getChild('Value');
+    return !!field && (!value || value.to <= to);
+  };
   const resultAt = (context: CompletionContext, from: number, to: number): CompletionResult => {
     const text = context.state.sliceDoc(from, to);
     const hasNoOp = applications.has(text);
@@ -262,10 +271,10 @@ function valueCompletionResult(
       options: options.filter((option) => option.apply !== text),
       // Ordinary input can reuse the list. Completing an option or
       // changing a suppressed value needs the cheap update below.
-      validFor: (next) => acceptsText(next) && (next === text ||
+      validFor: (next, _from, to, state) => stillMissing(state, to) && acceptsText(next) && (next === text ||
         !applications.has(next) && !hasNoOp),
       update: (_current, from, to, context) => context.pos >= from && context.pos <= to
-        && acceptsText(context.state.sliceDoc(from, to))
+        && stillMissing(context.state, to) && acceptsText(context.state.sliceDoc(from, to))
         ? resultAt(context, from, to) : null
     };
   };
@@ -390,7 +399,8 @@ function completeFieldValue(
         // Whitespace belongs to the separator, not the next person's
         // replacement range, including when typed after a trailing `and`.
         && (!followsPersonSeparator || !/^\s/.test(text))
-      : (text) => validValueText.test(text)
+      : (text) => validValueText.test(text),
+    !atom
   );
 }
 
@@ -421,9 +431,11 @@ export function bibtexCompletionSource(context: CompletionContext): CompletionRe
   // is typing. It has no Value child yet, but completion should still offer
   // field values rather than a second field-name template.
   const field = findAncestor(node, 'Field');
+  const existing = field?.getChild('Value');
   const fieldName = field?.getChild('FieldName');
+  if (fieldName && existing && context.pos > fieldName.to && context.pos <= existing.from) return null;
   if (field && fieldName && /^\s*=\s*$/.test(context.state.sliceDoc(fieldName.to, context.pos))) {
-    return field.getChild('Value') ? null : completeFieldValue(context, node);
+    return existing ? null : completeFieldValue(context, node);
   }
 
   const entry = findAncestor(node, 'Entry');

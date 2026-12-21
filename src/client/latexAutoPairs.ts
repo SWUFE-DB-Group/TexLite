@@ -1,3 +1,4 @@
+import { isLatexEscaped } from "../shared/latexScanner";
 import { EditorState, StateEffect, StateField, Text, Transaction } from "@codemirror/state";
 import { indentUnit } from "@codemirror/language";
 import type { EditorView } from "@codemirror/view";
@@ -46,7 +47,8 @@ function environmentPair(context: ReturnType<typeof lineContext>, match: RegExpM
 
 function delimiterMatch(context: ReturnType<typeof lineContext>): RegExpMatchArray | null {
   if (context.suffix.trim()) return null;
-  return context.prefix.match(/^(.*\\left\s*)(\\[{}]|[()[\]|.])$/);
+  const match = /\\left[ \t]*(\\[{}]|[()[\]|.])$/.exec(context.prefix);
+  return match && !isLatexEscaped(context.prefix, match.index) ? match : null;
 }
 
 function delimiterPair(match: RegExpMatchArray): LatexAutoPair | null {
@@ -59,7 +61,7 @@ function delimiterPair(match: RegExpMatchArray): LatexAutoPair | null {
     "\\{": "\\right\\}",
     "\\}": "\\right\\{"
   };
-  const insert = closing[match[2]];
+  const insert = closing[match[1]];
   if (!insert) return null;
   return { insert, cursorOffset: 0, kind: "delimiter" };
 }

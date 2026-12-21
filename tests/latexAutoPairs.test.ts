@@ -92,6 +92,22 @@ describe("LaTeX auto pairs", () => {
     expect(latexAutoPair(source, from, from, "}")).toBeNull();
   });
 
+  it("ignores escaped left commands but pairs one following a line break", () => {
+    for (const count of [2, 3, 4]) {
+      const source = "\\".repeat(count) + "left";
+      const expected = count === 3 ? "\\right)" : undefined;
+      expect(latexAutoPair(source, source.length, source.length, "(")?.insert).toBe(expected);
+      expect(latexAutoPairAtCursor(source + "(", source.length + 1)?.insert).toBe(expected);
+      expect(latexAutoPairAtCursor(source + "( ", source.length + 2)).toBeNull();
+    }
+  });
+
+  it("keeps an outer end even with an unclosed unrelated environment", () => {
+    const prefix = "\\begin{itemize}\n\\begin{figure}\n  \\begin{itemize";
+    const source = prefix + "\n\\end{itemize}";
+    expect(latexAutoPair(source, prefix.length, prefix.length, "}")?.insert).toContain("\\end{itemize}");
+  });
+
   it("does not reuse an outer closing environment for a nested completion", () => {
     const source = "\\begin{itemize}\n  \\begin{itemize\n\\end{itemize}";
     const from = source.indexOf("\n  \\begin{itemize") + "\n  \\begin{itemize".length;

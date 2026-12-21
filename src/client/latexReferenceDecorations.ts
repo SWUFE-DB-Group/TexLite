@@ -35,7 +35,7 @@ export class LatexReferenceViewportCache {
   }
 
   /** Scan only the prefix needed for a viewport, extending coverage incrementally. */
-  referencesThrough(document: Text, to: number): readonly LatexReference[] {
+  referencesThrough(document: Text, to: number, allowFullScan = true): readonly LatexReference[] {
     to = Math.max(0, Math.min(to, document.length));
     if (document !== this.document) {
       this.document = document;
@@ -51,6 +51,9 @@ export class LatexReferenceViewportCache {
         const chunk = document.sliceString(chunkOffset, to);
         const result = scanLatexReferencesChunk(chunk, chunkOffset, this.scanState, to >= document.length);
         if (result.exceededRollbackLimit) {
+          // A synchronous lookup must not promote a prefix to a full scan.
+          // Leave the checkpoint intact for the deferred viewport refresh.
+          if (!allowFullScan) return [...this.committedReferences, ...result.references];
           // A >4KB incomplete construct straddled a chunk boundary: fall back once
           // to a linear full-document scan and cache the complete immutable doc.
           const full = findLatexReferences(document.sliceString(0, document.length));
