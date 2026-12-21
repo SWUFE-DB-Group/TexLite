@@ -37,6 +37,7 @@ import { loadPdfPreview, type WorkspacePreload } from "../workspacePreload";
 import { hasDocumentClass as hasDocumentClassInSource } from "../latexRoot";
 import { findLatexSourceIncludes } from "../../shared/latexDependencies";
 import { WorkspaceTopbar } from "../workspace/WorkspaceTopbar";
+import { WorkspaceSaveProgress } from "../workspace/workspaceSaveProgress";
 import { collaborationSaveState } from "../workspace/collaborationStatus";
 import { WorkspaceFilePanel } from "../workspace/WorkspaceFilePanel";
 import { WorkspaceEditorPanel } from "../workspace/WorkspaceEditorPanel";
@@ -259,8 +260,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
   openTabsRef.current = openTabs;
   const uploadInput = useRef<HTMLInputElement>(null);
   const filesPanel = useRef<PanelImperativeHandle>(null);
-  const localEditSequence = useRef(0);
-  const persistedEditSequence = useRef(0);
+  const saveProgress = useRef(new WorkspaceSaveProgress());
   const activeFileRef = useRef("");
   const activeMainFileRef = useRef("");
   const openSourceFileRef = useRef<(path: string) => void>(() => undefined);
@@ -768,11 +768,11 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
         contentSyncTimer = window.setTimeout(flushContentSync, delay);
       }
       if (transaction?.local && project?.permission !== "read") {
-        localEditSequence.current += 1;
+        saveProgress.current.edited();
         setDirty(true);
         setSaveState("editor.pending");
         scheduleAutosaveRef.current();
-      } else if (localEditSequence.current <= persistedEditSequence.current) {
+      } else if (!saveProgress.current.pending) {
         setSaveState(lastSavedAtRef.current ? "editor.savedAt" : "editor.saved");
       }
     };
@@ -785,14 +785,22 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
     };
   }, [activeFile, collaboration, collaborationSynced, localDraftReady, project?.permission]);
 
-  const persistPendingEdits = async (): Promise<CollaborationSaveReceipt> => {
-    if (!collaborationSynced) throw new Error("Collaboration is not synchronized");
-    const sequence = localEditSequence.current;
-    const receipt = await collaboration.flush();
-    persistedEditSequence.current = Math.max(persistedEditSequence.current, sequence);
+  const persistPendingEdits = async (onFailure?: (error: unknown) => void): Promise<CollaborationSaveReceipt> => {
+    const attempt = saveProgress.current.begin();
+    let receipt: CollaborationSaveReceipt;
+    try {
+      if (!collaborationSynced) throw new Error("Collaboration is not synchronized");
+      receipt = await collaboration.flush();
+    } catch (error) {
+      if (attempt.shouldReportFailure()) onFailure?.(error);
+      throw error;
+    }
+    const status = attempt.succeed();
+    if (!status) return receipt;
+    lastSavedAtRef.current = receipt.persistedAt;
     setLastSavedAt(receipt.persistedAt);
     if (/\.tex$/i.test(activeFileRef.current)) void loadProjectOutline();
-    if (localEditSequence.current === sequence) {
+    if (status === "saved") {
       clearAutosaveTimer();
       setDirty(false);
       setSaveState("editor.savedAt");
@@ -810,9 +818,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
     autosaveTimerRef.current = window.setTimeout(() => {
       autosaveTimerRef.current = null;
       setSaveState("editor.saving");
-      void persistPendingEdits().catch(() => {
-        setSaveState("editor.saveFailed");
-      });
+      void persistPendingEdits(() => setSaveState("editor.saveFailed")).catch(() => undefined);
     }, 750);
   };
 
@@ -830,12 +836,13 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
     if (!project || project.permission === "read" || collaborationPermission === "read" || !collaborationSynced || !activeFile) return false;
     setSaveState("editor.saving");
     try {
-      await persistPendingEdits();
+      await persistPendingEdits((saveError) => {
+        setSaveState("editor.saveFailed");
+        setError(errorMessage(saveError) || t("errors.collaborationUnavailable"));
+      });
       void loadCompletionIndex();
       return true;
-    } catch (saveError) {
-      setSaveState("editor.saveFailed");
-      setError(errorMessage(saveError) || t("errors.collaborationUnavailable"));
+    } catch {
       return false;
     }
   };
