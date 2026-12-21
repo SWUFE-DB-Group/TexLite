@@ -257,7 +257,32 @@ export function repliesForComment(db: DatabaseConnection, commentId: string) {
   }));
 }
 
-function commentsForScope(db: DatabaseConnection, config: Config, projectId: string, filePath?: string) {
+/** Synchronous so anchor validation and the database write cannot be
+ * separated by an incoming edit. Never follow a growing file past its size. */
+export function readCommentSource(config: Config, filePath: string, absolute: string) {
+  const stat = fs.statSync(absolute, { throwIfNoEntry: false });
+  if (!stat?.isFile()) return { error: "COMMENT_FILE_NOT_FOUND", status: 404 } as const;
+  if (stat.size > maxCollaborativeFileBytes(config)) return { error: "FILE_TOO_LARGE", status: 413 } as const;
+  if (!isCollaborativeTextFile(filePath)) return { error: "FILE_CONTENT_INVALID", status: 400 } as const;
+  const fd = fs.openSync(absolute, "r");
+  try {
+    const buffer = Buffer.allocUnsafe(stat.size + 1);
+    let length = 0;
+    while (length < buffer.length) {
+      const read = fs.readSync(fd, buffer, length, buffer.length - length, null);
+      if (!read) break;
+      length += read;
+    }
+    if (length !== stat.size) return { error: "COMMENT_SOURCE_CHANGED", status: 409 } as const;
+    const bytes = buffer.subarray(0, length);
+    if (!isTextContent(bytes)) return { error: "FILE_CONTENT_INVALID", status: 400 } as const;
+    return { raw: bytes.toString("utf8") };
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+function commentsForScope(db: DatabaseConnection, config: Config, projectId: string, filePath?: string, knownRaw?: string) {
   const hasFileScope = typeof filePath === "string";
   const fileClause = hasFileScope ? " AND c.file_path = ?" : "";
   // File-scoped reads retain chronological order for backwards compatibility.
@@ -283,7 +308,10 @@ function commentsForScope(db: DatabaseConnection, config: Config, projectId: str
   }
   for (const [name, comments] of byFile) {
     const absolute = resolveRecordedSourcePath(config, projectId, name);
-    const raw = absolute && fs.existsSync(absolute) ? fs.readFileSync(absolute, "utf8") : "";
+    const raw = knownRaw ?? (absolute ? readCommentSource(config, name, absolute).raw : undefined);
+    // An externally replaced file may now be binary or oversized. Do not
+    // migrate its saved anchors against a fabricated empty document.
+    if (raw === undefined) continue;
     const source = editorText(raw);
     upgradeCommentAnchors(db, raw, source, comments);
     sourceByPath.set(name, source);
@@ -359,8 +387,8 @@ function commentsForScope(db: DatabaseConnection, config: Config, projectId: str
 }
 
 /** Comments anchored in one source file, used for editor decorations. */
-export function commentsForFile(db: DatabaseConnection, config: Config, projectId: string, filePath: string) {
-  return commentsForScope(db, config, projectId, filePath).comments;
+export function commentsForFile(db: DatabaseConnection, config: Config, projectId: string, filePath: string, knownRaw?: string) {
+  return commentsForScope(db, config, projectId, filePath, knownRaw).comments;
 }
 
 /** All project comments in the configured root's expanded reading order. */

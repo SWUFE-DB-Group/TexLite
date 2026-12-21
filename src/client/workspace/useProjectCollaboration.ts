@@ -63,7 +63,9 @@ export function useProjectCollaboration(
   const [compilerSettingsRevision, setCompilerSettingsRevision] = useState("");
   const [formatLeaseStates, setFormatLeaseStates] = useState<FormatLeaseState[]>([]);
   const [localDraftReady, setLocalDraftReady] = useState(false);
-  const [permission, setPermission] = useState<Project["permission"]>(projectPermission);
+  const [livePermission, setPermission] = useState<Project["permission"] | null>(null);
+  // Before the first transport effect, the fetched project owns the permission.
+  const permission = livePermission ?? projectPermission;
   const [permissionDowngrade, setPermissionDowngrade] = useState<PermissionDowngradeNotice | null>(null);
   const [protocolUpgradeRequired, setProtocolUpgradeRequired] = useState(false);
   const [draftResetFailed, setDraftResetFailed] = useState(false);
@@ -269,7 +271,7 @@ export function useProjectCollaboration(
     initializedPermissionRef.current = { collaboration, ready };
     const previousPermission = collaboration.currentPermission;
     collaboration.setPermission(projectPermission);
-    setPermission(projectPermission);
+    setPermission(ready ? projectPermission : null);
     if (ready && projectPermission === "read" && (!wasReady || previousPermission !== "read")
       && (collaboration.hasWritableDraft || collaboration.hasOtherWritableDraft)) {
       setPermissionDowngrade({

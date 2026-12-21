@@ -187,6 +187,22 @@ describe("project reference navigation", () => {
     expect(edited?.revision).not.toBe(first?.revision);
   });
 
+  it("skips oversized bibliographies before opening them and rejects binary contents", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "texlite-reference-limit-"));
+    roots.push(root);
+    const config = referenceConfig(root);
+    const dir = path.join(root, "projects", "paper", "source");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "big.bib"), "@book{k,title={Huge}}");
+    fs.truncateSync(path.join(dir, "big.bib"), 6 * 1024 * 1024);
+    fs.writeFileSync(path.join(dir, "binary.bib"), "@book{k,title={Binary}}\0");
+    const open = vi.spyOn(fs.promises, "open");
+    try {
+      expect(await resolveProjectReference(config, "paper", "citation", "k")).toBeNull();
+      expect(open.mock.calls.map(([file]) => path.basename(String(file)))).toEqual(["binary.bib"]);
+    } finally { open.mockRestore(); }
+  });
+
   it("indexes an unchanged .bib once and re-reads it only when its revision changes", async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "texlite-reference-bib-index-"));
     roots.push(root);
@@ -199,7 +215,7 @@ describe("project reference navigation", () => {
     // A duplicate later in the file must not replace the first definition.
     fs.writeFileSync(refs, [...entries, "@misc{k3, title={Duplicate}}"].join("\n\n"));
     const config = referenceConfig(root);
-    const bibReads = vi.spyOn(fs.promises, "readFile");
+    const bibReads = vi.spyOn(fs.promises, "open");
     const readsOfRefs = () => bibReads.mock.calls.filter(([file]) => String(file).endsWith("refs.bib")).length;
     const lookup = (key: string) => resolveProjectReference(config, projectId, "citation", key, { mainFile: "main.tex" });
 
@@ -257,7 +273,7 @@ describe("project reference navigation", () => {
       fs.writeFileSync(path.join(source, name + ".tikz"), String.raw`\label{local}`);
     }
     const config = referenceConfig(root);
-    const read = vi.spyOn(fs.promises, "readFile");
+    const read = vi.spyOn(fs.promises, "open");
     const parse = vi.spyOn(documentGraph, "latexDocumentDirectives");
     const lookup = (main: string, preferred: string) => resolveProjectReference(config, projectId, "label", "local", {
       mainFile: main + ".tex", preferredPath: preferred + ".tex"
@@ -290,7 +306,7 @@ describe("project reference navigation", () => {
       fs.writeFileSync(path.join(source, name + ".tex"), `\\input{${name}.tikz}`);
       fs.writeFileSync(path.join(source, name + ".tikz"), String.raw`\label{local}` + "\n" + filler);
     }
-    const read = vi.spyOn(fs.promises, "readFile");
+    const read = vi.spyOn(fs.promises, "open");
     const config = referenceConfig(root);
     const lookup = (main: string) => resolveProjectReference(config, projectId, "label", "local", { mainFile: main + ".tex" });
     const filenames = () => read.mock.calls.map(([filename]) => path.basename(String(filename)));
@@ -423,7 +439,7 @@ describe("project reference source cache lifetime", () => {
       await references.resolveProjectReference(config, `bulk-${index}`, "citation", "k");
     }
     const perProject = fs.statSync(path.join(root, "projects", "bulk-0", "source", "main.tex")).size;
-    expect(references.projectReferenceCacheStats()).toEqual({ projects: 16, bytes: 16 * perProject });
+    expect(references.projectReferenceCacheStats()).toEqual({ projects: 16, bytes: 16 * Math.max(perProject, 64 + "citation\0k".length * 2) });
 
     await vi.advanceTimersByTimeAsync(TTL);
     expect(references.projectReferenceCacheStats()).toEqual({ projects: 0, bytes: 0 });

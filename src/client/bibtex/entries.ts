@@ -36,7 +36,7 @@ const predefinedMacros: ReadonlyArray<[string, BibtexMacro]> = [
 ].map((month) => [month.slice(0, 3).toLowerCase(), { text: month }]);
 
 export class BibtexMacroExpansionLimitError extends Error {}
-type MacroExpansionBudget = (length: number) => void;
+type MacroExpansionBudget = (length: number) => boolean;
 
 /**
  * Read every entry of a BibTeX source with the editor's Lezer grammar.
@@ -54,11 +54,14 @@ export function parseBibtexDocument(source: string, options?: { standaloneMaxCha
   const macros = new Map(predefinedMacros);
   // Allow headroom for intermediate expansions in addition to final values.
   // The caller still checks the actual bytes of the portable entries.
-  let remaining = options ? options.standaloneMaxChars * 2 : 0;
-  const consume: MacroExpansionBudget | undefined = options ? (length) => {
+  // Display-only parses also need a document-wide limit: a short chain
+  // of doubled string references can otherwise exhaust the hover worker.
+  let remaining = options ? options.standaloneMaxChars * 2 : 4 * 1024 * 1024;
+  const consume: MacroExpansionBudget = (length) => {
     remaining -= length;
-    if (remaining < 0) throw new BibtexMacroExpansionLimitError();
-  } : undefined;
+    if (remaining < 0 && options) throw new BibtexMacroExpansionLimitError();
+    return remaining >= 0;
+  };
   let hasSyntaxErrors = false;
   parser.parse(source).cursor().iterate((node: { name: string; type: { isError: boolean }; node: SyntaxNode }) => {
     if (node.type.isError) hasSyntaxErrors = true;
@@ -67,13 +70,13 @@ export function parseBibtexDocument(source: string, options?: { standaloneMaxCha
       return;
     }
     if (node.name !== "Entry") return;
-    const entry = readEntry(source, node.node, macros, consume);
+    const entry = readEntry(source, node.node, macros, consume, !!options);
     if (entry) entries.push(entry);
   });
   return { entries, hasSyntaxErrors };
 }
 
-function defineMacro(source: string, entry: SyntaxNode, macros: Map<string, BibtexMacro>, consume?: MacroExpansionBudget): void {
+function defineMacro(source: string, entry: SyntaxNode, macros: Map<string, BibtexMacro>, consume: MacroExpansionBudget): void {
   const nameNode = entry.getChild("StringName");
   const valueNode = entry.getChild("Value");
   if (!nameNode || !valueNode) return;
@@ -81,7 +84,7 @@ function defineMacro(source: string, entry: SyntaxNode, macros: Map<string, Bibt
   if (text !== null) macros.set(source.slice(nameNode.from, nameNode.to).toLowerCase(), { text, custom: true });
 }
 
-function readEntry(source: string, entry: SyntaxNode, macros: ReadonlyMap<string, BibtexMacro>, consume?: MacroExpansionBudget): BibtexDocumentEntry | null {
+function readEntry(source: string, entry: SyntaxNode, macros: ReadonlyMap<string, BibtexMacro>, consume: MacroExpansionBudget, standalone: boolean): BibtexDocumentEntry | null {
   const keyNode = entry.getChild("EntryKey");
   if (!keyNode) return null;
   const key = source.slice(keyNode.from, keyNode.to);
@@ -98,7 +101,7 @@ function readEntry(source: string, entry: SyntaxNode, macros: ReadonlyMap<string
   const fields: Record<string, string> = {};
   const seen = new Set<string>();
   const replacements: Array<{ from: number; to: number; text: string }> = [];
-  const record = consume ? (atom: SyntaxNode, text: string) => replacements.push({ from: atom.from, to: atom.to, text }) : undefined;
+  const record = standalone ? (atom: SyntaxNode, text: string) => replacements.push({ from: atom.from, to: atom.to, text }) : undefined;
   for (const field of entry.getChildren("Field")) {
     const nameNode = field.getChild("FieldName");
     const valueNode = field.getChild("Value");
@@ -129,7 +132,7 @@ function readEntry(source: string, entry: SyntaxNode, macros: ReadonlyMap<string
 
 /** The text of a value with its delimiters removed and macros expanded, or null when that is not possible. */
 function expandValue(source: string, valueNode: SyntaxNode, macros: ReadonlyMap<string, BibtexMacro>,
-  consume?: MacroExpansionBudget, record?: (atom: SyntaxNode, text: string) => void): string | null {
+  consume: MacroExpansionBudget, record?: (atom: SyntaxNode, text: string) => void): string | null {
   let text = "";
   let resolved = true;
   for (let child = valueNode.firstChild; child; child = child.nextSibling) {
@@ -150,7 +153,7 @@ function expandValue(source: string, valueNode: SyntaxNode, macros: ReadonlyMap<
         continue;
       }
       if (macro.custom) {
-        consume?.(macro.text.length + (record ? 2 : 0));
+        if (!consume(macro.text.length + (record ? 2 : 0))) return null;
         record?.(atom, macro.text);
       }
       text += macro.text;

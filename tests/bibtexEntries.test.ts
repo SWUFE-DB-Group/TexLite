@@ -3,6 +3,14 @@ import { parseBibtexDocument, withCrossrefFields } from "../src/client/bibtex/en
 import { findBibtexEntryKeys } from "../src/shared/bibtexReferences";
 
 describe("BibTeX document model", () => {
+  it("bounds display expansion without producing standalone source or dropping later entries", () => {
+    const chain = ['@string{x0="a"}'];
+    for (let i = 1; i <= 40; i++) chain.push("@string{x" + i + "=x" + (i - 1) + "#x" + (i - 1) + "}");
+    const { entries } = parseBibtexDocument([...chain, "@book{k,title=x40}", "@book{next,title={OK}}"].join("\n"));
+    expect(entries.map(entry => entry.fields.title)).toEqual(["x40", "OK"]);
+    expect(entries[0].standaloneSource).toBeUndefined();
+  });
+
   it("reports each entry's exact range, type as written, key and fields", () => {
     const source = "% heading\n@Article{smith2025,\n  Title = {One},\n  title = {Two},\n  YEAR = 2025\n}\n\n@book(b, author={X})\n";
     const { entries, hasSyntaxErrors } = parseBibtexDocument(source);

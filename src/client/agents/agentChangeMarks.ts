@@ -112,21 +112,31 @@ function restyle(marks: DecorationSet, input: AgentChangeMarksInput, state: Edit
 function excludeInsertions(marks: DecorationSet, transaction: Transaction): DecorationSet {
   const inserted: Array<[number, number]> = [];
   transaction.changes.iterChanges((_fromA, _toA, fromB, toB) => { if (toB > fromB) inserted.push([fromB, toB]); });
-  const covered = (from: number, to: number) => inserted.some(([start, end]) => start < to && from < end);
-  let affected = false;
+  if (!inserted.length) return marks;
+  const first = inserted[0][0], last = inserted[inserted.length - 1][1];
   const ranges: Range<Decoration>[] = [];
-  marks.between(0, transaction.newDoc.length, (from, to, value) => {
-    if (from === to || !covered(from, to)) { ranges.push(value.range(from, to)); return; }
-    affected = true;
+  const keep = (from: number, to: number, value: Decoration) => {
+    if (from === to) return true;
+    // Changes are ordered and disjoint. Marks can overlap and arrive in
+    // any order, so seek directly to the first possible intersection.
+    let low = 0, high = inserted.length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if (inserted[mid][1] <= from) low = mid + 1;
+      else high = mid;
+    }
+    if (low === inserted.length || inserted[low][0] >= to) return true;
     let cursor = from;
-    for (const [start, end] of inserted) {
-      if (end <= cursor || start >= to) continue;
+    for (let index = low; index < inserted.length && inserted[index][0] < to; index++) {
+      const [start, end] = inserted[index];
       if (start > cursor) ranges.push(value.range(cursor, start));
       cursor = end;
     }
     if (cursor < to) ranges.push(value.range(cursor, to));
-  });
-  return affected ? Decoration.set(ranges, true) : marks;
+    return false;
+  };
+  const filtered = marks.update({ filterFrom: first, filterTo: last, filter: keep });
+  return ranges.length ? filtered.update({ add: ranges, sort: true }) : filtered;
 }
 
 /** Where a change's marks currently start, following any edits since they were placed. */

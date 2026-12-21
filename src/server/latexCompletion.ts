@@ -19,7 +19,6 @@ interface MutableIndex {
   files: Map<string, LatexCompletionItem>;
 }
 
-const textExtensions = /\.(?:tex|sty|cls|def|cfg|bib|bst|fd|dtx|ins)$/i;
 const definitionExtensions = /\.(?:tex|sty|cls|def|cfg|dtx|ins)$/i;
 const maxIndexedFileBytes = 3 * 1024 * 1024;
 const maxIndexedBytes = 24 * 1024 * 1024;
@@ -145,16 +144,6 @@ function commandItem(index: MutableIndex, name: string, detail: string, source: 
 }
 
 function extractSymbols(index: MutableIndex, filePath: string, original: string): void {
-  const symbols = extractLatexSymbols(original);
-  for (const symbol of symbols.commands) {
-    commandItem(index, symbol.label, symbol.detail, filePath, symbol.apply);
-  }
-  for (const group of ["environments", "labels", "hypertargets", "packages", "classes", "files"] as const) {
-    for (const symbol of symbols[group]) {
-      const existing = index[group].get(symbol.label);
-      if (!existing || existing.source === "LaTeX") index[group].set(symbol.label, { ...symbol, source: filePath });
-    }
-  }
   // `\\bibitem` suggestions are scoped by the client to the file currently
   // open in the editor. Keep the server index reserved for standalone
   // project BibTeX databases, so old cite uses and other source files do
@@ -163,6 +152,17 @@ function extractSymbols(index: MutableIndex, filePath: string, original: string)
     for (const definition of findLatexReferenceDefinitions(original, "citation", true)) {
       const key = definition.key;
       if (key && !index.citations.has(key)) index.citations.set(key, item(key, "BibTeX key", "constant", filePath));
+    }
+    return;
+  }
+  const symbols = extractLatexSymbols(original);
+  for (const symbol of symbols.commands) {
+    commandItem(index, symbol.label, symbol.detail, filePath, symbol.apply);
+  }
+  for (const group of ["environments", "labels", "hypertargets", "packages", "classes", "files"] as const) {
+    for (const symbol of symbols[group]) {
+      const existing = index[group].get(symbol.label);
+      if (!existing || existing.source === "LaTeX") index[group].set(symbol.label, { ...symbol, source: filePath });
     }
   }
 }
@@ -245,7 +245,12 @@ export class LatexCompletionService {
   private async buildIncremental(projectId: string, mainFile?: string): Promise<LatexCompletionIndex> {
     const scope = completionScope(mainFile);
     const index = standardIndex();
-    const allEntries = (await listProjectFilesAsync(this.config, projectId)).filter((entry) => entry.type === "file").slice(0, maxIndexedFiles);
+    const files = (await listProjectFilesAsync(this.config, projectId)).filter((entry) => entry.type === "file");
+    // Reserve the indexing budget for sources. Keep file-name suggestions
+    // bounded separately so binary assets cannot crowd out declarations.
+    const sources = files.filter((entry) => (definitionExtensions.test(entry.path) || /\.bib$/i.test(entry.path))
+      && (entry.size ?? Infinity) <= maxIndexedFileBytes).slice(0, maxIndexedFiles);
+    const allEntries = [...new Set([...sources, ...files.slice(0, maxIndexedFiles)])];
     const signature = allEntries.map((entry) => `${entry.path}:${entry.size ?? 0}:${entry.mtimeMs ?? 0}`).sort().join("\n");
     const cachedResult = this.resultCache.get(projectId)?.get(scope);
     if (cachedResult?.signature === signature) {
@@ -254,14 +259,14 @@ export class LatexCompletionService {
     }
     const projectCache = this.cache.get(projectId) ?? new Map<string, CachedSymbols>();
     this.cache.set(projectId, projectCache);
-    const livePaths = new Set(allEntries.map((entry) => entry.path));
+    const livePaths = new Set(sources.map((entry) => entry.path));
     for (const cachedPath of [...projectCache.keys()]) if (!livePaths.has(cachedPath)) projectCache.delete(cachedPath);
     for (const entry of allEntries) addProjectFile(index, entry.path);
 
     const indexedFiles: Array<{ path: string; symbols: CachedSymbols }> = [];
     const sourceDirectives = new Map<string, LatexDocumentDirectives>();
     let indexedBytes = 0;
-    for (const entry of allEntries.filter((candidate) => textExtensions.test(candidate.path))) {
+    for (const entry of sources) {
       const size = entry.size ?? 0;
       if (size > maxIndexedFileBytes || indexedBytes + size > maxIndexedBytes) continue;
       indexedBytes += size;
@@ -272,7 +277,7 @@ export class LatexCompletionService {
         try { content = await fs.promises.readFile(resolveSourcePath(this.config, projectId, entry.path), "utf8"); }
         catch { projectCache.delete(entry.path); continue; }
         const fileIndex = createIndex();
-        if (definitionExtensions.test(entry.path) || /\.bib$/i.test(entry.path)) extractSymbols(fileIndex, entry.path, content);
+        extractSymbols(fileIndex, entry.path, content);
         cached = {
           signature,
           index: fileIndex,

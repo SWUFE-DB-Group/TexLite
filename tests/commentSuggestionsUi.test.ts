@@ -215,7 +215,18 @@ describe("suggestions as comment attachments", () => {
     expect(host.querySelector<HTMLButtonElement>(".save-button")!.disabled).toBe(true);
     expect([...host.querySelectorAll(".suggestion-revision-editor .comment-form-actions > button")].map((button) => button.textContent)).toEqual(["Cancel", "Save"]);
     await act(async () => change(host.querySelector("textarea")!, "indicate"));
-    expect(host.querySelector(".suggestion-diff ins")?.textContent).toBe("indicate");
+    const preview = host.querySelector<HTMLDetailsElement>(".suggestion-preview")!;
+    expect(preview.querySelector(".suggestion-diff")).toBeNull();
+    await act(async () => {
+      preview.open = true;
+      preview.dispatchEvent(new Event("toggle"));
+    });
+    expect(preview.querySelector(".suggestion-diff ins")?.textContent).toBe("indicate");
+    await act(async () => {
+      preview.open = false;
+      preview.dispatchEvent(new Event("toggle"));
+    });
+    expect(preview.querySelector(".suggestion-diff")).toBeNull();
     vi.mocked(api).mockRejectedValueOnce(new Error("Save failed"));
     await click(".save-button");
     expect(host.querySelector("textarea")?.value).toBe("indicate");

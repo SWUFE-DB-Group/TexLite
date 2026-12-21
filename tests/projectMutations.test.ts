@@ -2,6 +2,23 @@ import { describe, expect, it, vi } from "vitest";
 import { ProjectMutationCoordinator } from "../src/server/projectMutations.js";
 
 describe("project mutation coordination", () => {
+  it("falls back to a barrier if an autosave races a metadata-only cache hit", async () => {
+    let revision = 1;
+    const flushProject = vi.fn(() => null);
+    const beginSnapshotBarrier = vi.fn();
+    const coordinator = new ProjectMutationCoordinator({
+      currentRevision: () => revision,
+      canReadCachedSources: (_project: string, expected: number) => revision === expected,
+      flushProject, beginSnapshotBarrier, endSnapshotBarrier: () => null
+    } as never);
+    const result = await coordinator.runConsistentRead("paper", () => "fresh", {
+      tryCached: async () => { revision++; return "stale"; }
+    });
+    expect(result).toBe("fresh");
+    expect(flushProject).toHaveBeenCalledOnce();
+    expect(beginSnapshotBarrier).toHaveBeenCalledOnce();
+  });
+
   it("prevents new external writers during maintenance and drains the current one before reserving the queue", async () => {
     const events: string[] = [];
     const coordinator = new ProjectMutationCoordinator({ flushProject: () => null,

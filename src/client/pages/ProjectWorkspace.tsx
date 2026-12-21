@@ -267,7 +267,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
   const workspaceLayoutRef = useRef<WorkspaceLayout>(workspaceLayout);
   const projectLoadSequence = useRef(0);
   const completionRequest = useRef<AbortController | null>(null);
-  const completionScopeProject = useRef<string | null>(null);
+  const completionScope = useRef<{ root: string; file: string } | null>(null);
   const outlineRequest = useRef<AbortController | null>(null);
   const wordCountRequest = useRef<AbortController | null>(null);
   const mentionTargetRequest = useRef<AbortController | null>(null);
@@ -512,17 +512,19 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
   const loadCompletionIndex = async (options: LoadOptions = {}, mainFile = activeMainFileRef.current) => {
     completionRequest.current?.abort();
     completionRequest.current = null;
-    const controller = options.signal ? null : new AbortController();
-    if (controller) completionRequest.current = controller;
+    const controller = new AbortController();
+    completionRequest.current = controller;
+    const signal = options.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal;
+    const current = () => !signal.aborted && completionRequest.current === controller && (!options.isCurrent || options.isCurrent());
     try {
       const query = mainFile ? `?mainFile=${encodeURIComponent(mainFile)}` : "";
-      const result = await api<{ index: LatexCompletionIndex }>(`/api/projects/${projectId}/completions${query}`, { signal: options.signal ?? controller?.signal });
-      if (!options.isCurrent || options.isCurrent()) setCompletionIndex(result.index);
+      const result = await api<{ index: LatexCompletionIndex }>(`/api/projects/${projectId}/completions${query}`, { signal });
+      if (current()) setCompletionIndex(result.index);
     } catch (error) {
       if (isAbortError(error)) return;
-      if (!options.isCurrent || options.isCurrent()) setCompletionIndex(null);
+      if (current()) setCompletionIndex(null);
     } finally {
-      if (controller && completionRequest.current === controller) completionRequest.current = null;
+      if (completionRequest.current === controller) completionRequest.current = null;
     }
   };
   const loadProjectOutline = async (options: LoadOptions = {}, mainFile = activeMainFileRef.current) => {
@@ -556,6 +558,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
     const sequence = ++projectLoadSequence.current;
     const controller = new AbortController();
     const isCurrent = () => !cancelled && projectLoadSequence.current === sequence;
+    completionScope.current = null;
     let projectLoaded = false;
     let initialMainFile = "";
     setProject(null); setFiles([]); setProjectOutline({ mainFile: "", items: [] }); setActiveFile(""); setActiveMainFile(""); setRootIncludeState({ path: "", hasIncludes: false }); setContent(""); setLoadedFile(""); setCompileState(null);
@@ -584,7 +587,9 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
       // and retained-PDF requests finish and paint before starting these.
       deferredTimer = window.setTimeout(() => {
         if (!isCurrent()) return;
-        void loadCompletionIndex({ signal: controller.signal, isCurrent }, activeMainFileRef.current || initialMainFile);
+        const root = activeMainFileRef.current || initialMainFile;
+        completionScope.current = { root, file: activeFileRef.current || initialMainFile };
+        void loadCompletionIndex({ signal: controller.signal, isCurrent }, root);
         cancelDictionary = refreshWorkspace("dictionary", loadDictionary);
       }, 0);
     });
@@ -598,24 +603,16 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
     };
   }, [projectId, preload]);
 
-  // Completion candidates depend on the root document selected by this user:
-  // another root can declare an entirely different bibliography. The initial
-  // project load remains deferred above so PDF and editor paint first; only
-  // later root changes trigger an immediate scoped refresh.
+  // The deferred request owns initial load. Later file switches pick up
+  // newly defined symbols, and a root switch can change bibliography scope.
   useEffect(() => {
-    if (!project || !activeMainFile) return;
-    if (completionScopeProject.current !== projectId) {
-      completionScopeProject.current = projectId;
-      return;
+    const previous = completionScope.current;
+    if (!previous || project?.id !== projectId) return;
+    completionScope.current = { root: activeMainFile, file: activeFile };
+    if (activeMainFile !== previous.root || (activeFile && activeFile !== previous.file)) {
+      void loadCompletionIndex({}, activeMainFile);
     }
-    void loadCompletionIndex({}, activeMainFile);
-  }, [activeMainFile, project?.id, projectId]);
-
-  // Typing does not update the project index. Labels and citation keys added in
-  // one file are needed in the next one, and the server flushes before reading.
-  useEffect(() => {
-    if (project && activeFile) void loadCompletionIndex();
-  }, [activeFile]);
+  }, [activeFile, activeMainFile, project?.id, projectId]);
 
   // A project-list @ badge carries one notification id in the route. Resolve
   // it to a real file/thread here, but deliberately do not mark it read: that

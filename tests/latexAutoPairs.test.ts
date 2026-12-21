@@ -20,14 +20,14 @@ describe("LaTeX auto pairs", () => {
     flatten.mockRestore();
   });
 
-  it("still checks whole-document literal context for real pairing candidates", () => {
+  it("checks literal context without flattening the document for real pairing candidates", () => {
     const source = "\\begin{verbatim}\n" + "Raw.\n".repeat(200) + "\\begin{figure";
     const state = EditorState.create({ doc: source });
     const flatten = vi.spyOn(state.doc, "toString");
     const insert = vi.fn();
     const view = { state, composing: false } as unknown as EditorView;
     expect(latexAutoPairInput(view, source.length, source.length, "}", insert)).toBe(false);
-    expect(flatten).toHaveBeenCalledTimes(1);
+    expect(flatten).not.toHaveBeenCalled();
     expect(insert).not.toHaveBeenCalled();
     flatten.mockRestore();
   });

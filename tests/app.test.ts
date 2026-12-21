@@ -523,6 +523,11 @@ describe("texLite application", () => {
     fs.writeFileSync(path.join(source, "binary.unknown"), Buffer.from([0, 1, 255, 254]));
     fs.writeFileSync(path.join(source, "pretend.txt"), Buffer.concat([Buffer.from("x".repeat(9000)), Buffer.from([0])]));
     fs.writeFileSync(path.join(source, "large.txt"), "x".repeat(5 * 1024 * 1024 + 1));
+    for (const [file, status] of [["large.txt", 413], ["pretend.txt", 400], ["binary.unknown", 400]] as const) {
+      const response = await app.inject({ method: "POST", url: `/api/projects/${id}/comments`, headers: { cookie },
+        payload: { path: file, startOffset: 0, endOffset: 1, content: "test" } });
+      expect(response.statusCode).toBe(status);
+    }
     const listed = await app.inject({ method: "GET", url: `/api/projects/${id}/files`, headers: { cookie } });
     expect(listed.json().files).toEqual(expect.arrayContaining([
       expect.objectContaining({ path: "config.yaml", size: Buffer.byteLength(content) }),
@@ -613,7 +618,10 @@ describe("texLite application", () => {
     const label = await locate("label");
     expect(label.statusCode).toBe(200);
     expect(label.json().target).toMatchObject({ path: "figure.tikz", source: "label", line: 1 });
+    const barrier = vi.spyOn(CollaborationService.prototype, "beginSnapshotBarrier");
     const anchor = await locate("hypertarget");
+    expect(barrier).not.toHaveBeenCalled();
+    barrier.mockRestore();
     expect(anchor.statusCode).toBe(200);
     expect(anchor.json().target).toMatchObject({ path: "main.tex", source: "hypertarget", line: 1 });
   });

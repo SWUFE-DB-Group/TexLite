@@ -3,7 +3,7 @@ import { EditorState, StateEffect, StateField, Text, Transaction } from "@codemi
 import { indentUnit } from "@codemirror/language";
 import type { EditorView } from "@codemirror/view";
 import { latexOpaqueContextAt } from "../shared/latexLiterals";
-import { isEmptyInlineDollarPairAt, latexContextAt } from "./latex/context";
+import { isEmptyInlineDollarPairAt, latexContextAt, MAX_LATEX_CONTEXT_LENGTH } from "./latex/context";
 import { findReusableLatexEnvironmentEnd, latexEnvironmentBeginStart, latexEnvironmentTakesArguments } from "./latexFolding";
 
 export interface LatexAutoPair {
@@ -35,11 +35,10 @@ function environmentMatch(context: ReturnType<typeof lineContext>): RegExpMatchA
   return context.prefix.match(/^([ \t]*)\\begin\s*\{\s*([A-Za-z][A-Za-z0-9*:_-]*)\s*\}$/);
 }
 
-function environmentPair(context: ReturnType<typeof lineContext>, match: RegExpMatchArray, unit: string): LatexAutoPair | null {
+function environmentPair(doc: Text, cursor: number, match: RegExpMatchArray, unit: string): LatexAutoPair | null {
   const environment = match[2];
-  const doc = Text.of(context.nextSource.split("\n"));
-  const beginStart = latexEnvironmentBeginStart(doc, context.cursor);
-  if (beginStart !== null && findReusableLatexEnvironmentEnd(doc, beginStart, context.cursor, environment)) return null;
+  const beginStart = latexEnvironmentBeginStart(doc, cursor);
+  if (beginStart !== null && findReusableLatexEnvironmentEnd(doc, beginStart, cursor, environment)) return null;
   const bodyIndent = match[1] + unit;
   const insert = "\n" + bodyIndent + "\n" + match[1] + "\\end{" + environment + "}";
   return { insert, cursorOffset: latexEnvironmentTakesArguments(environment) ? 0 : 1 + bodyIndent.length, kind: "environment" };
@@ -84,7 +83,7 @@ export function latexAutoPair(
   const delimiter = environment ? null : delimiterMatch(context);
   if (!environment && !delimiter) return null;
   if (latexOpaqueContextAt(context.nextSource, context.cursor)) return null;
-  if (environment) return environmentPair(context, environment, unit);
+  if (environment) return environmentPair(Text.of(context.nextSource.split("\n")), context.cursor, environment, unit);
   if (delimiter) return delimiterPair(delimiter);
   return null;
 }
@@ -96,15 +95,27 @@ export function latexAutoPairAtCursor(source: string, cursor: number, unit = "\t
   const delimiter = environment ? null : delimiterMatch(context);
   if (!environment && !delimiter) return null;
   if (latexOpaqueContextAt(context.nextSource, context.cursor)) return null;
-  if (environment) return environmentPair(context, environment, unit);
+  if (environment) return environmentPair(Text.of(context.nextSource.split("\n")), context.cursor, environment, unit);
   if (delimiter) return delimiterPair(delimiter);
   return null;
 }
 
-function mayAutoPair(doc: Text, cursor: number, text: string): boolean {
-  const line = doc.lineAt(cursor);
+function opaqueAt(state: EditorState, position: number): boolean {
+  const context = latexContextAt(state, position);
+  if (context.available) return context.region === "literal" || context.region === "comment";
+  // With an incomplete syntax tree, never infer literal state from a tail.
+  return position > MAX_LATEX_CONTEXT_LENGTH || !!latexOpaqueContextAt(state.sliceDoc(0, position), position);
+}
+
+function editorPair(state: EditorState, cursor: number, text: string): LatexAutoPair | null {
+  const line = state.doc.lineAt(cursor);
   const context = lineContext(line.text, cursor - line.from, text);
-  return Boolean(environmentMatch(context) || delimiterMatch(context));
+  const environment = environmentMatch(context);
+  const delimiter = environment ? null : delimiterMatch(context);
+  if (!environment) return delimiter && !opaqueAt(state, cursor) ? delimiterPair(delimiter) : null;
+  if (opaqueAt(state, cursor)) return null;
+  const doc = text ? state.doc.replace(cursor, cursor, Text.of(text.split("\n"))) : state.doc;
+  return environmentPair(doc, cursor + text.length, environment, state.facet(indentUnit));
 }
 
 const escapedClosers: Readonly<Record<string, string>> = { "[": "\\]", "(": "\\)", "{": "\\}" };
@@ -128,7 +139,7 @@ function escapedDelimiterInput(view: EditorView, from: number, to: number, text:
     return true;
   }
   const closer = escapedClosers[text];
-  if (!closer || latexOpaqueContextAt(doc.toString(), from)) return false;
+  if (!closer || opaqueAt(view.state, from)) return false;
   const next = doc.sliceString(from, from + 1);
   const pairs = (!next || /[\s)\]}:;>]/.test(next)) && !sizedDelimiter.test(doc.sliceString(doc.lineAt(from).from, from));
   const input = insert();
@@ -225,7 +236,7 @@ export function latexAutoPairInput(view: EditorView, from: number, to: number, t
   // Ordinary prose never needs a whole-document string or literal-state scan.
   // Reuse the exact insertion predicates before materializing global context.
   if (text === "$") return dollarInput(view, from, to, insert);
-  const pair = from === to && text && mayAutoPair(view.state.doc, from, text) ? latexAutoPair(view.state.doc.toString(), from, to, text, view.state.facet(indentUnit)) : null;
+  const pair = from === to && text ? editorPair(view.state, from, text) : null;
   if (!pair) return escapedDelimiterInput(view, from, to, text, insert);
   const input = insert();
   if (!input.docChanged) return false;
@@ -256,8 +267,7 @@ export const latexSkippedBracePair = EditorState.transactionFilter.of((transacti
     || transaction.startState.readOnly || transaction.newSelection.ranges.length !== 1
     || !transaction.newSelection.main.empty) return transaction;
   const cursor = transaction.newSelection.main.head;
-  if (!mayAutoPair(transaction.newDoc, cursor, "")) return transaction;
-  const pair = latexAutoPairAtCursor(transaction.newDoc.toString(), cursor, transaction.startState.facet(indentUnit));
+  const pair = editorPair(transaction.startState, cursor, "");
   if (!pair) return transaction;
   return [transaction, {
     sequential: true,

@@ -69,6 +69,12 @@ describe("comment composer presentation", () => {
     let editor = dialog().querySelector<HTMLTextAreaElement>(".comment-compose-edit-fields textarea")!;
     await act(async () => change(editor, "The method can outperform existing approaches."));
     expect(dialog().querySelector(".comment-compose-status")?.textContent).toBe("Comment + suggested edit · Review requested");
+    expect(dialog().querySelector(".suggestion-diff")).toBeNull();
+    const preview = dialog().querySelector<HTMLDetailsElement>(".suggestion-preview")!;
+    await act(async () => {
+      preview.open = true;
+      preview.dispatchEvent(new Event("toggle"));
+    });
     expect(dialog().querySelector(".suggestion-diff del")?.textContent).toContain("outperforms");
     await click('[role="switch"]'); expect(dialog().querySelector(".comment-compose-edit-fields")).toBeNull();
     expect(dialog().querySelector("select")).toBeNull();

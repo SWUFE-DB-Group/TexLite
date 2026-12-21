@@ -1,4 +1,3 @@
-import fs from "node:fs";
 import { editorText } from "../sourceLines.js";
 import { createHash, randomUUID } from "node:crypto";
 import type { FastifyInstance } from "fastify";
@@ -11,7 +10,6 @@ import { resolveSourcePath, safeRelativePath } from "../files.js";
 import { apiError, httpError } from "../http.js";
 import type { ProjectMutationCoordinator } from "../projectMutations.js";
 import { accessibleProject, canEdit } from "../projects.js";
-import { isCollaborativeTextFile } from "../collaboration.js";
 import { attachSuggestion, suggestionReviewers, suggestionRow } from "../commentSuggestions.js";
 import { registerSuggestionRoutes } from "./commentSuggestions.js";
 import { defaultSuggestionComments } from "../../shared/suggestionMessages.js";
@@ -26,7 +24,7 @@ import {
   mentionableUsersForProject,
   unreadMentionCountsForProjects
 } from "../commentMentions.js";
-import { commentsForFile, commentsForProject, commentsSummaryForProject, now, repliesForComment, text } from "./projectShared.js";
+import { commentsForFile, commentsForProject, commentsSummaryForProject, now, readCommentSource, repliesForComment, text } from "./projectShared.js";
 import type { CommentMutationResult } from "../../shared/comments.js";
 
 export interface CommentRouteContext {
@@ -147,8 +145,9 @@ export function registerCommentRoutes(app: FastifyInstance, context: CommentRout
     const filePath = safeRelativePath(typeof body.path === "string" ? body.path : "");
     return await projectMutations.runWrite(id, () => {
       const absolute = resolveSourcePath(config, id, filePath);
-      if (!fs.existsSync(absolute)) return apiError(reply, 404, "COMMENT_FILE_NOT_FOUND");
-      const source = editorText(fs.readFileSync(absolute, "utf8"));
+      const snapshot = readCommentSource(config, filePath, absolute);
+      if (snapshot.error) return apiError(reply, snapshot.status, snapshot.error);
+      const source = editorText(snapshot.raw);
       if (!Number.isInteger(body.startOffset) || !Number.isInteger(body.endOffset)) {
         return apiError(reply, 400, "COMMENT_RANGE_INVALID");
       }
@@ -164,7 +163,7 @@ export function registerCommentRoutes(app: FastifyInstance, context: CommentRout
         if (currentHash !== body.sourceHash) return apiError(reply, 409, "COMMENT_SOURCE_CHANGED");
       }
       const anchor = createSourceAnchor(source, Number(body.startOffset), Number(body.endOffset));
-      if (body.suggestion !== undefined && (!isCollaborativeTextFile(filePath) || body.sourceHash === undefined
+      if (body.suggestion !== undefined && (body.sourceHash === undefined
         || Number(body.startOffset) < 0 || Number(body.endOffset) > source.length || Number(body.endOffset) <= Number(body.startOffset))) throw httpError(400, "SUGGESTION_INVALID");
       const comment = {
         id: randomUUID(), filePath,
@@ -187,7 +186,7 @@ export function registerCommentRoutes(app: FastifyInstance, context: CommentRout
         });
         if (body.suggestion !== undefined) attachSuggestion(db, id, comment.id, user.id, anchor.selectedText, body.suggestion);
       })();
-      const created = commentsForFile(db, config, id, filePath).find((item) => item.id === comment.id);
+      const created = commentsForFile(db, config, id, filePath, snapshot.raw).find((item) => item.id === comment.id);
       collaboration.signalComments(id);
       const result: CommentMutationResult = { change: { kind: "created", comment: created! }, summary: commentsSummaryForProject(db, id) };
       return reply.code(201).send({ comment: created, ...result });

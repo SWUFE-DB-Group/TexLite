@@ -119,9 +119,11 @@ describe("workspace collaboration connection status", () => {
     const initialLatest = new Promise<LatestCompileResponse>((resolve) => { resolveLatest = resolve; });
     let compilation!: ReturnType<typeof useProjectCompilation>;
     const permissionsAtConnect: string[] = [];
+    const permissionsAtRender: string[] = [];
     collaboration.connect.mockImplementation(() => { permissionsAtConnect.push(collaboration.currentPermission); collaboration.transport("connecting"); });
     function Workspace() {
       current = useProjectCollaboration(collaboration.client, project?.mainFile ?? "", project?.permission ?? "read", project?.id === "paper");
+      if (project) permissionsAtRender.push(current.permission);
       compilation = useProjectCompilation({ projectId: "paper", project, mainFile: project?.mainFile ?? "", initialLatest,
         collaborationSynced: current.synced, pdfVisible: true, sharedState: null, onSharedState: vi.fn(),
         save: async () => true, saveOnly: async () => true, saveShortcutMode: "compile", loadOutline: async () => {}, onPreviewTab: vi.fn(), onError: vi.fn(),
@@ -133,6 +135,7 @@ describe("workspace collaboration connection status", () => {
     project = { id: "paper", mainFile: "main.tex", permission } as Project;
     await act(async () => root.render(createElement(Workspace)));
     expect(permissionsAtConnect).toEqual([permission]);
+    expect(permissionsAtRender[0]).toBe(permission);
     expect(compilation.pdfLoading).toBe(true);
     await connect();
     await act(async () => { await vi.advanceTimersByTimeAsync(25_000); });

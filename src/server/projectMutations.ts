@@ -198,9 +198,9 @@ export class ProjectMutationCoordinator {
   async runConsistentRead<T>(
     projectId: string,
     operation: () => Promise<T> | T,
-    options: ProjectReadOptions = {}
+    options: ProjectReadOptions & { tryCached?: () => Promise<T | undefined> } = {}
   ): Promise<T> {
-    return this.runBarrieredRead(projectId, operation, options, true);
+    return this.runBarrieredRead(projectId, operation, options, true, options.tryCached);
   }
 
   /**
@@ -260,7 +260,8 @@ export class ProjectMutationCoordinator {
     projectId: string,
     operation: () => Promise<T> | T,
     options: ProjectReadOptions,
-    waitForRoom: boolean
+    waitForRoom: boolean,
+    tryCached?: () => Promise<T | undefined>
   ): Promise<T> {
     const { previous, tail, release } = this.reserve(projectId);
     await previous;
@@ -268,6 +269,16 @@ export class ProjectMutationCoordinator {
     try {
       if (waitForRoom) await this.collaboration.waitForReady?.(projectId);
       options.preflight?.();
+      // A metadata-only lookup can race an autosave. Accept a hit only
+      // when the same clean revision survived the entire cache probe.
+      if (tryCached) {
+        const revision = this.collaboration.currentRevision(projectId);
+        if (this.collaboration.canReadCachedSources(projectId, revision)) {
+          const result = await tryCached();
+          options.preflight?.();
+          if (result !== undefined && this.collaboration.canReadCachedSources(projectId, revision)) return result;
+        }
+      }
       this.flushProject(projectId);
       this.collaboration.beginSnapshotBarrier(projectId);
       barrierStarted = true;

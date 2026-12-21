@@ -10,7 +10,7 @@ interface EnvironmentCommand {
   to: number;
 }
 
-const environmentCommand = /^\\(begin|end)(?![A-Za-z@])/;
+const environmentCommand = /\\(begin|end)(?![A-Za-z@])/y;
 const environmentName = /^[A-Za-z0-9@:_*.+\-]+$/;
 const incompleteBeginCommand = /\\begin\s*\{\s*[A-Za-z0-9@:_*.+\-]*\s*(?:\}[ \t]*)?$/;
 const environmentLookahead = 8_192;
@@ -39,12 +39,13 @@ function* environmentCommands(doc: Text, start = 0, literal: { name: string | nu
         cursor = close.to;
         continue;
       }
-      if (text[cursor] === "%" && !isEscaped(text, cursor)) break;
-      if (text[cursor] !== "\\" || isEscaped(text, cursor)) { cursor++; continue; }
+      if (text[cursor] === "%") break;
+      if (text[cursor] !== "\\") { cursor++; continue; }
       const literalEnd = readLiteral(cursor);
       if (literalEnd !== null) { cursor = literalEnd; continue; }
-      const match = environmentCommand.exec(text.slice(cursor));
-      if (!match) { cursor++; continue; }
+      environmentCommand.lastIndex = cursor;
+      const match = environmentCommand.exec(text);
+      if (!match) { cursor = Math.min(cursor + 2, text.length); continue; }
       const from = line.from + cursor;
       const tokenEnd = from + match[0].length;
       const argumentSource = doc.sliceString(tokenEnd, Math.min(doc.length, tokenEnd + environmentLookahead));

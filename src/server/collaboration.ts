@@ -708,6 +708,12 @@ export class CollaborationService {
     return this.maintenanceProjects.has(projectId);
   }
 
+  canReadCachedSources(projectId: string, revision: number | null): boolean {
+    const room = this.rooms.get(projectId);
+    return !this.externalSources.has(projectId) && !this.isMaintaining(projectId)
+      && this.isStable(projectId, revision) && (!room || !this.roomNeedsFlush(room));
+  }
+
   isStable(projectId: string, revision: number | null): boolean {
     const room = this.rooms.get(projectId);
     return room

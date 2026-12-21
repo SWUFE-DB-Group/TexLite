@@ -138,6 +138,8 @@ const activeSpellCheckIssueMarks = StateField.define<DecorationSet>({
   provide: (field) => EditorView.decorations.from(field)
 });
 
+const disabledVim: Extension = [];
+
 /** The parts of an editor that depend on whether it can be edited right now. */
 function editabilityExtensions(readOnly: boolean, hasCollaborativeUndo: boolean) {
   return [EditorState.readOnly.of(readOnly), ...(hasCollaborativeUndo ? [
@@ -233,6 +235,17 @@ export function LatexEditor({
   const citationHover = useRef(new Compartment());
   const vimMode = useRef(new Compartment());
   const editability = useRef(new Compartment());
+  const editabilityExtension = useMemo(() => editabilityExtensions(readOnly, Boolean(undoManager)), [readOnly, undoManager]);
+  const displayExtensions = useMemo<Array<[Compartment, Extension]>>(() => [
+    [appearance.current, editorAppearance(preferences, nativeSpellCheck, theme)],
+    [referenceNavigation.current, isLatexEditorFile(filePath) ? referenceNavigationSettings.of(referenceNavigationOptions(t, preferences.citationHover)) : []],
+    [citationHover.current, preferences.citationHover && isLatexEditorFile(filePath) ? latexCitationHover({
+      projectId, filePath, mainFile, labels: citationHoverLabels(t)
+    }) : []],
+    [mathHover.current, preferences.mathPreviewOnHover && supportsLatexMathHover(filePath) ? latexMathHover({
+      loading: t("editor.mathPreviewLoading"), unavailable: t("editor.mathPreviewUnavailable"), preview: t("editor.mathPreview")
+    }) : []]
+  ], [preferences, nativeSpellCheck, projectId, filePath, mainFile, i18n.resolvedLanguage, theme, t]);
   const readOnlyRef = useRef(readOnly);
   readOnlyRef.current = readOnly;
   const auxiliaryLanguage = useRef(new Compartment());
@@ -303,14 +316,8 @@ export function LatexEditor({
           return buildSpellCheckIssueDecorations(spellCheckIssuesRef.current, state.doc.length);
         }),
         activeSpellCheckIssueMarks, agentChangeMarks,
-        referenceNavigation.current.of(isLatexFile ? referenceNavigationSettings.of(referenceNavigationOptions(t, preferences.citationHover)) : []),
+        ...displayExtensions.map(([slot, extension]) => slot.of(extension)),
         ...(isLatexFile ? [latexReferenceMarks, latexReferenceHover] : []),
-        citationHover.current.of(preferences.citationHover && isLatexFile ? latexCitationHover({
-          projectId, filePath, mainFile, labels: citationHoverLabels(t)
-        }) : []),
-        mathHover.current.of(preferences.mathPreviewOnHover && supportsLatexMathHover(filePath) ? latexMathHover({
-          loading: t("editor.mathPreviewLoading"), unavailable: t("editor.mathPreviewUnavailable"), preview: t("editor.mathPreview")
-        }) : []),
         editorSearch(t), editorSearchOverview, EditorState.phrases.of(searchPhrases(t)),
         // Ahead of the snippet keymap, so Tab in a snippet field accepts an open list first.
         Prec.highest(keymap.of([{ key: "Tab", run: acceptCompletion },
@@ -319,13 +326,13 @@ export function LatexEditor({
           override: isBibtexFile ? [bibtexCompletionSource] : isLatexFile ? [(context) => latexCompletions(context, t, completionIndexRef.current)] : undefined,
           activateOnTyping: true
         }),
-        vimMode.current.of([]),
+        vimMode.current.of(disabledVim),
         // Tab indents; Escape then Tab, or Ctrl-M, leaves the editor by keyboard.
         keymap.of([...(isLatexFile ? [{ key: "Backspace", run: deleteLatexEscapedPair }] : []), ...closeBracketsKeymap, ...completionKeymap,
           ...(isLatexFile ? [{ key: "Enter", run: enterLatexEnvironmentBody }] : []), ...editorSearchKeymap, ...foldKeymap,
           ...defaultKeymap, indentWithTab, ...(collaboration ? [] : historyKeymap)]),
         ...(collaboration ? [yCollabBinding(collaboration.text, collaboration.awareness, { undoManager: undoManager ?? false })] : []),
-        editability.current.of(editabilityExtensions(readOnly, Boolean(undoManager))), appearance.current.of(editorAppearance(preferences, nativeSpellCheck, theme)),
+        editability.current.of(editabilityExtension),
         nativeSpellIgnores.current.of(nativeSpellIgnoresExtension),
         EditorView.domEventHandlers({
           mousedown(event, editor) {
@@ -427,8 +434,11 @@ export function LatexEditor({
   // A dropped connection also makes the editor read-only. Reconfiguring keeps
   // its cursor, scroll position, folds and focus through the reconnect.
   useEffect(() => {
-    view.current?.dispatch({ effects: editability.current.reconfigure(editabilityExtensions(readOnly, Boolean(undoManager))) });
-  }, [readOnly, undoManager]);
+    const editor = view.current;
+    if (editor && editability.current.get(editor.state) !== editabilityExtension) {
+      editor.dispatch({ effects: editability.current.reconfigure(editabilityExtension) });
+    }
+  }, [editabilityExtension]);
 
   useEffect(() => {
     const editor = view.current;
@@ -448,17 +458,10 @@ export function LatexEditor({
   useEffect(() => {
     const editor = view.current;
     if (!editor) return;
-    editor.dispatch({ effects: [
-      appearance.current.reconfigure(editorAppearance(preferences, nativeSpellCheck, theme)),
-      referenceNavigation.current.reconfigure(isLatexEditorFile(filePath) ? referenceNavigationSettings.of(referenceNavigationOptions(t, preferences.citationHover)) : []),
-      citationHover.current.reconfigure(preferences.citationHover && isLatexEditorFile(filePath) ? latexCitationHover({
-        projectId, filePath, mainFile, labels: citationHoverLabels(t)
-      }) : []),
-      mathHover.current.reconfigure(preferences.mathPreviewOnHover && supportsLatexMathHover(filePath) ? latexMathHover({
-        loading: t("editor.mathPreviewLoading"), unavailable: t("editor.mathPreviewUnavailable"), preview: t("editor.mathPreview")
-      }) : [])
-    ] });
-  }, [preferences, nativeSpellCheck, projectId, filePath, mainFile, i18n.resolvedLanguage, theme]);
+    const effects = displayExtensions.flatMap(([slot, extension]) =>
+      slot.get(editor.state) === extension ? [] : [slot.reconfigure(extension)]);
+    if (effects.length) editor.dispatch({ effects });
+  }, [displayExtensions]);
 
   useEffect(() => {
     const editor = view.current;
@@ -476,7 +479,7 @@ export function LatexEditor({
     vimStatusCleanup.current?.();
     vimStatusCleanup.current = null;
     if (!preferences.vimMode) {
-      editor.dispatch({ effects: vimMode.current.reconfigure([]) });
+      if (vimMode.current.get(editor.state) !== disabledVim) editor.dispatch({ effects: vimMode.current.reconfigure(disabledVim) });
       setVimStatus(""); setVimLoadState("off");
       return;
     }
@@ -495,7 +498,7 @@ export function LatexEditor({
       if (cancelled || view.current !== editor) return;
       vimStatusCleanup.current?.();
       vimStatusCleanup.current = null;
-      editor.dispatch({ effects: vimMode.current.reconfigure([]) });
+      if (vimMode.current.get(editor.state) !== disabledVim) editor.dispatch({ effects: vimMode.current.reconfigure(disabledVim) });
       setVimStatus(""); setVimLoadState("error");
       onVimActiveFileChangeRef.current?.(null);
     });

@@ -17,6 +17,20 @@ describe("LaTeX formatting", () => {
     ]);
   });
 
+  it("preserves every anchored line through large indentation and wrapping changes", () => {
+    const before = "  anchored 😀 text\r\n".repeat(12_000);
+    const after = "\tanchored 😀\ntext\n".repeat(12_000);
+    const edits = calculateLatexTextEdits(before, after);
+    let cursor = 0;
+    const result: string[] = [];
+    for (const edit of edits) {
+      result.push(before.slice(cursor, edit.from), edit.replacement);
+      cursor = edit.to;
+    }
+    expect(edits.every(edit => !/\S/.test(before.slice(edit.from, edit.to)))).toBe(true);
+    expect(result.join("") + before.slice(cursor)).toBe(after);
+  });
+
   it("uses efficiency cleanup to combine edits separated by a trivial equality", () => {
     expect(calculateLatexTextEdits("abXcd", "xyXzw")).toEqual([
       { from: 0, to: 5, replacement: "xyXzw" }

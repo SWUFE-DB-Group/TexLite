@@ -50,12 +50,13 @@ export function SuggestionTextEditor({ original, replacement, onChange, disabled
   original: string; replacement: string; onChange: (text: string) => void; disabled?: boolean; autoFocus?: boolean;
 }) {
   const { t } = useTranslation();
+  const [previewOpen, setPreviewOpen] = useState(false);
   return <>
     <label className="form-field">{t("suggestions.replacement")}<textarea autoFocus={autoFocus} rows={4} maxLength={MAX_SUGGESTION_LENGTH} spellCheck={false} disabled={disabled}
       value={replacement} onChange={(event) => onChange(event.target.value)} /></label>
     {replacement === "" && <p className="field-hint">{t("suggestions.deletionHint")}</p>}
-    {replacement !== original && <details className="suggestion-preview"><summary>{t("suggestions.preview")}</summary>
-      <SuggestionDiff original={original} replacement={replacement} />
-    </details>}
+    <details hidden={replacement === original} className="suggestion-preview" onToggle={(event) => setPreviewOpen(event.currentTarget.open)}><summary>{t("suggestions.preview")}</summary>
+      {previewOpen && replacement !== original && <SuggestionDiff original={original} replacement={replacement} />}
+    </details>
   </>;
 }

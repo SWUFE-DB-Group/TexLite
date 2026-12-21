@@ -92,6 +92,15 @@ describe("agent change marks in the editor", () => {
     }
   });
 
+  it("splits an agent mark around multiple insertions and maps pure deletions", async () => {
+    await render({ agentChanges: { sourceHash: sourceHash(source), changes: [change("a", "A stronger")] } });
+    const from = source.indexOf("A stronger");
+    await act(async () => editor().dispatch({ changes: [{ from: from + 2, insert: "X" }, { from: from + 5, insert: "Y" }] }));
+    expect(marked().map(([text]) => text)).toEqual(["A ", "str", "onger"]);
+    await act(async () => editor().dispatch({ changes: { from: 0, to: from } }));
+    expect(marked().map(([text]) => text)).toEqual(["A ", "str", "onger"]);
+  });
+
   it("marks agent text on the revision it was computed for and emphasizes the change shown in the panel", async () => {
     const changes = [change("a", "A stronger"), change("b", "", { pieces: [], anchors: [source.indexOf("End")], before: null })];
     await render({ agentChanges: { sourceHash: sourceHash(source), changes }, activeAgentChangeId: "a" });

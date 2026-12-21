@@ -9,6 +9,19 @@ import { LatexCompletionService } from "../src/server/latexCompletion.js";
 const roots: string[] = [];
 
 describe("LaTeX completion cache", () => {
+  it("counts only indexable sources and never treats bibliography contents as declarations", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "texlite-assets-"));
+    roots.push(root);
+    const source = path.join(root, "projects", "paper", "source");
+    fs.mkdirSync(source, { recursive: true });
+    for (let i = 0; i < 510; i++) fs.writeFileSync(path.join(source, "asset" + i + ".png"), "");
+    fs.writeFileSync(path.join(source, "main.tex"), "\\label{here}\\bibliography{refs}");
+    fs.writeFileSync(path.join(source, "refs.bib"), "@book{paper, title={\\label{fake}}}");
+    const result = await new LatexCompletionService(completionConfig(root)).build("paper", "main.tex");
+    expect(result.labels.map(item => item.label)).toEqual(["here"]);
+    expect(result.citations.map(item => item.label)).toEqual(["paper"]);
+  });
+
   it("separates document classes from files and indexes bibliography definitions, not cite uses", async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "texlite-completions-"));
     roots.push(root);

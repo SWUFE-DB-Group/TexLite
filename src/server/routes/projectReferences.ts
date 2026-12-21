@@ -5,7 +5,7 @@ import type { DatabaseConnection } from "../db.js";
 import { safeRelativePath } from "../files.js";
 import { apiError, httpError } from "../http.js";
 import type { ProjectMutationCoordinator } from "../projectMutations.js";
-import { resolveProjectReference, validReferenceKey } from "../projectReferences.js";
+import { cachedProjectReference, resolveProjectReference, validReferenceKey } from "../projectReferences.js";
 import { accessibleProject } from "../projects.js";
 import { isLatexReferenceKind } from "../../shared/latexReferenceCommands.js";
 
@@ -37,6 +37,10 @@ export function registerProjectReferenceRoutes(app: FastifyInstance, context: Pr
     return await projectMutations.runConsistentRead(id, async () => ({
       target: await resolveProjectReference(config, id, kind, key, { preferredPath, mainFile })
     }), {
+      tryCached: async () => {
+        const target = await cachedProjectReference(config, id, kind, key, { preferredPath, mainFile });
+        return target === undefined ? undefined : { target };
+      },
       preflight: () => {
         if (!accessibleProject(db, id, user)) throw httpError(404, "PROJECT_NOT_FOUND");
       }
