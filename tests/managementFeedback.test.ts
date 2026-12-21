@@ -13,8 +13,8 @@ import { citationEditor, replaceCitationBibtex } from "./helpers/citationEditor"
 
 vi.mock("../src/client/api", async (original) => ({ ...await original<typeof import("../src/client/api")>(), api: vi.fn() }));
 vi.mock("../src/client/Dialog", () => ({
-  Modal: ({ open, children, footer, className }: { open: boolean; children: ReactNode; footer?: ReactNode; className?: string }) =>
-    open ? createElement("section", { "data-test-modal": true, className }, children, footer) : null,
+  Modal: ({ open, title, children, footer, className }: { open: boolean; title: string; children: ReactNode; footer?: ReactNode; className?: string }) =>
+    open ? createElement("section", { "data-test-modal": true, "aria-label": title, className }, children, footer) : null,
   ConfirmDialog: () => null
 }));
 const admin: User = { id: "admin", username: "admin", displayName: "Administrator", role: "admin", disabled: false,
@@ -193,6 +193,68 @@ describe("management action feedback", () => {
     await click(items(rows[0]).querySelector<HTMLElement>('[aria-label="Reset password"]')!);
     expect(host.querySelector('[data-test-modal] input')).not.toBeNull();
     expect(vi.mocked(api).mock.calls.every(([, options]) => !options?.method)).toBe(true);
+  });
+
+  it("keeps new sign-in details available until done, copying only on request", async () => {
+    const write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+    await render(createElement(AdminUsers, { currentUser: admin, minPasswordLength: 8, onBack: vi.fn() }));
+    const add = host.querySelector<HTMLButtonElement>(".admin-user-add")!;
+    const dialog = () => host.querySelector<HTMLElement>("[data-test-modal]")!;
+    const button = (label: string) => [...dialog().querySelectorAll("button")].find((item) => item.textContent === label)!;
+    await click(add);
+    await act(async () => {
+      changeText(dialog().querySelector("input")!, " reader ");
+      changeText(dialog().querySelector<HTMLInputElement>("#new-user-password")!, "Test&Pass#42");
+    });
+    vi.mocked(api).mockRejectedValueOnce(new Error("Username already exists"));
+    await click(button("Create user"));
+    expect(dialog().querySelector('[role="alert"]')?.textContent).toBe("Username already exists");
+    expect(dialog().querySelector<HTMLInputElement>("#new-user-password")?.value).toBe("Test&Pass#42");
+
+    vi.mocked(api).mockResolvedValueOnce({ user: reader });
+    await click(button("Create user"));
+    expect(dialog().getAttribute("aria-label")).toBe("User created");
+    expect(dialog().querySelector("input")?.value).toBe("reader");
+    const password = dialog().querySelector<HTMLInputElement>("#created-user-password")!;
+    expect(password.value).not.toContain("Test&Pass#42");
+    expect(write).not.toHaveBeenCalled();
+    await click(button("Show password"));
+    expect(password.value).toBe("Test&Pass#42");
+    await click(button("Hide password"));
+    expect(password.value).not.toContain("Test&Pass#42");
+    await click(button("Copy sign-in details"));
+    expect(write).toHaveBeenCalledExactlyOnceWith(
+      `Sign in to TexLite: ${window.location.origin}/\nUsername: reader\nTemporary password: Test&Pass#42\n\nChange this password on your first sign-in.`
+    );
+    expect(button("Copied")).toBeDefined();
+    await click(button("Done"));
+    expect(dialog()).toBeNull();
+    await click(add);
+    expect(dialog().getAttribute("aria-label")).toBe("Add user");
+    expect(dialog().querySelector("input")?.value).toBe("");
+    expect(dialog().querySelector<HTMLInputElement>("#new-user-password")?.value).toBe("");
+    assertNoBanner();
+  });
+
+  it("keeps the sign-in details open when the clipboard rejects copying", async () => {
+    const write = vi.spyOn(navigator.clipboard, "writeText").mockRejectedValueOnce(new Error("Clipboard denied")).mockResolvedValue();
+    await render(createElement(AdminUsers, { currentUser: admin, minPasswordLength: 8, onBack: vi.fn() }));
+    await click(host.querySelector<HTMLButtonElement>(".admin-user-add")!);
+    const dialog = host.querySelector<HTMLElement>("[data-test-modal]")!;
+    await act(async () => {
+      changeText(dialog.querySelector("input")!, "reader");
+      changeText(dialog.querySelector<HTMLInputElement>("#new-user-password")!, "temp-password");
+    });
+    vi.mocked(api).mockResolvedValueOnce({ user: reader });
+    await click(dialog.querySelector<HTMLButtonElement>("button.primary")!);
+    const copy = dialog.querySelector<HTMLButtonElement>("button.primary")!;
+    await click(copy);
+    expect(dialog.querySelector('[role="alert"]')?.textContent).toContain("Couldn’t copy");
+    expect(copy.textContent).toBe("Copy sign-in details");
+    await click(copy);
+    expect(write).toHaveBeenCalledTimes(2);
+    expect(copy.textContent).toBe("Copied");
+    expect(dialog.querySelector('[role="alert"]')).toBeNull();
   });
 
   it("shows password-reset success on the originating user's icon, retaining errors on failure", async () => {

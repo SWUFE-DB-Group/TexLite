@@ -10,6 +10,7 @@ interface ModalProps {
   onOpenChange: (open: boolean) => void;
   onEscapeKeyDown?: (event: KeyboardEvent) => void;
   onCloseAutoFocus?: (event: Event) => void;
+  dismissOnOutsideClick?: boolean;
   children: ReactNode;
   footer?: ReactNode;
   headerActions?: ReactNode;
@@ -27,7 +28,7 @@ interface DragState extends DragOffset { pointerId: number; clientX: number; cli
 
 const DIALOG_DRAG_THRESHOLD_PX = 4;
 
-export function Modal({ open, title, description, onOpenChange, onEscapeKeyDown, onCloseAutoFocus, children, footer, headerActions, hideCloseTooltip, wide, extraWide, className, variant, draggable = false }: ModalProps) {
+export function Modal({ open, title, description, onOpenChange, onEscapeKeyDown, onCloseAutoFocus, dismissOnOutsideClick = true, children, footer, headerActions, hideCloseTooltip, wide, extraWide, className, variant, draggable = false }: ModalProps) {
   const { t } = useTranslation();
   const contentRef = useRef<HTMLDivElement>(null);
   const dragState = useRef<DragState | null>(null);
@@ -92,6 +93,7 @@ export function Modal({ open, title, description, onOpenChange, onEscapeKeyDown,
     <DialogPrimitive.Portal>
       <DialogPrimitive.Overlay className={`dialog-overlay${variant ? ` dialog-${variant}-overlay` : ""}`} />
       <DialogPrimitive.Content ref={contentRef} style={contentStyle} onEscapeKeyDown={onEscapeKeyDown} onCloseAutoFocus={onCloseAutoFocus}
+        onPointerDownOutside={dismissOnOutsideClick ? undefined : (event) => event.preventDefault()}
         data-dragging={dragging || undefined} className={`dialog-content${variant ? ` dialog-${variant}` : ""}${wide ? " dialog-wide" : ""}${extraWide ? " dialog-extra-wide" : ""}${draggable ? " dialog-draggable" : ""}${className ? ` ${className}` : ""}`}>
         <div className={`dialog-header${draggable ? " dialog-drag-handle" : ""}`} onPointerDown={startDrag} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag} onLostPointerCapture={endDrag}>
           <div><DialogPrimitive.Title>{title}</DialogPrimitive.Title>

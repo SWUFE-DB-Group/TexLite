@@ -1,6 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api } from "../api";
+import { appPath } from "../basePath";
+import { copyTextToClipboard } from "../clipboard";
 import { ConfirmDialog, Modal } from "../Dialog";
 import { errorMessage } from "../errors";
 import { useSuccessNotice } from "../SuccessNotice";
@@ -9,7 +11,7 @@ import { InfoPopover } from "../InfoPopover";
 import type { UserManagementSummary } from "../../shared/userManagement";
 import type { ProjectListPagination, SiteConfig, User } from "../types";
 import {
-  ArrowLeft, CheckCircle2, ChevronLeft, ChevronRight, Dices, KeyRound, LoaderCircle, LockKeyhole, MoreHorizontal, Search, Trash2,
+  ArrowLeft, CheckCircle2, ChevronLeft, ChevronRight, Copy, Dices, Eye, EyeOff, KeyRound, LoaderCircle, LockKeyhole, MoreHorizontal, Search, Trash2,
   UserPlus, Users, X
 } from "lucide-react";
 
@@ -26,6 +28,8 @@ interface PendingUserSetting {
   setting: RestrictedUserSetting;
 }
 
+const emptyCreateForm = { username: "", displayName: "", password: "", role: "user" as "user" | "admin", canCreateProjects: false };
+
 export function AdminUsers({ currentUser, minPasswordLength, onBack }: { currentUser: User; minPasswordLength: SiteConfig["minPasswordLength"]; onBack: () => void }) {
   const { t } = useTranslation();
   const [users, setUsers] = useState<User[]>([]);
@@ -41,7 +45,15 @@ export function AdminUsers({ currentUser, minPasswordLength, onBack }: { current
   const [mutationBusy, setMutationBusy] = useState(false);
   const [formError, setFormError] = useState("");
   const [createOpen, setCreateOpen] = useState(false);
-  const [createForm, setCreateForm] = useState({ username: "", displayName: "", password: "", role: "user" as "user" | "admin", canCreateProjects: false });
+  const [createForm, setCreateForm] = useState(emptyCreateForm);
+  const [createdLogin, setCreatedLogin] = useState<{ username: string; password: string } | null>(null);
+  const [passwordVisible, setPasswordVisible] = useState(false);
+  const [copyBusy, setCopyBusy] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
+  const copyNotice = useSuccessNotice();
+  const addUserButton = useRef<HTMLButtonElement>(null);
+  const loginDetails = useRef<HTMLDivElement>(null);
+  const copyAttempt = useRef(0);
   const [resetTarget, setResetTarget] = useState<User | null>(null);
   const [resetValue, setResetValue] = useState("");
   const [expandedUserId, setExpandedUserId] = useState<string | null>(null);
@@ -85,18 +97,47 @@ export function AdminUsers({ currentUser, minPasswordLength, onBack }: { current
     if (createForm.password.length < minPasswordLength) return setFormError(t("auth.passwordMinimum", { count: minPasswordLength }));
     setMutationBusy(true); setFormError(""); completedAction.clear();
     try {
-      await api("/api/admin/users", { method: "POST", body: JSON.stringify({
+      const { user } = await api<{ user: User }>("/api/admin/users", { method: "POST", body: JSON.stringify({
         username: createForm.username,
         displayName: createForm.displayName || createForm.username,
         password: createForm.password,
         role: createForm.role,
         canCreateProjects: createForm.canCreateProjects
       }) });
-      setCreateOpen(false); setCreateForm({ username: "", displayName: "", password: "", role: "user", canCreateProjects: false });
+      setCreatedLogin({ username: user.username, password: createForm.password });
+      setCreateForm(emptyCreateForm);
       refreshUsers();
-      completedAction.show("create");
     } catch (e) { setFormError(errorMessage(e)); }
     finally { setMutationBusy(false); }
+  };
+  const closeCreate = () => {
+    if (mutationBusy) return;
+    copyAttempt.current += 1;
+    setCreateOpen(false);
+    setCreateForm(emptyCreateForm);
+    setCreatedLogin(null);
+    setPasswordVisible(false);
+    setCopyBusy(false);
+    setCopyFailed(false);
+    copyNotice.clear();
+    setFormError("");
+  };
+  const copyLogin = async () => {
+    if (!createdLogin || copyBusy) return;
+    const attempt = ++copyAttempt.current;
+    setCopyBusy(true);
+    setCopyFailed(false);
+    copyNotice.clear();
+    try {
+      await copyTextToClipboard(t("users.loginDetailsText", {
+        ...createdLogin, url: new URL(appPath("/"), window.location.origin).href
+      }), () => copyAttempt.current === attempt ? loginDetails.current : null);
+      if (copyAttempt.current === attempt) copyNotice.show("copied");
+    } catch {
+      if (copyAttempt.current === attempt) setCopyFailed(true);
+    } finally {
+      if (copyAttempt.current === attempt) setCopyBusy(false);
+    }
   };
   const toggleRole = async (target: User) => {
     setPendingSetting({ target, setting: target.role === "admin" ? "demote" : "promote" });
@@ -161,7 +202,7 @@ export function AdminUsers({ currentUser, minPasswordLength, onBack }: { current
       <div className="admin-user-search" role="search"><Search aria-hidden size={16} /><input role="searchbox" aria-label={t("users.searchPlaceholder")} placeholder={t("users.searchPlaceholder")} value={query} onChange={(event) => { setQuery(event.target.value); setPageNumber(1); }} />{query && <button type="button" aria-label={t("users.clearSearch")} title={t("users.clearSearch")} onClick={() => { setQuery(""); setPageNumber(1); }}><X aria-hidden size={14} /></button>}</div>
       {search && !loading && !listFailed && <span className="admin-user-count" role="status">{t("users.total", { count: pagination.total })}</span>}
       </div>
-      <button className="primary icon-button admin-user-add" onClick={() => { completedAction.clear(); setFormError(""); setCreateOpen(true); }}><UserPlus aria-hidden size={15} /><span role="status">{t(completedAction.message === "create" ? "common.done" : "users.add")}</span></button>
+      <button ref={addUserButton} className="primary icon-button admin-user-add" onClick={() => { completedAction.clear(); setFormError(""); setCreateOpen(true); }}><UserPlus aria-hidden size={15} />{t("users.add")}</button>
     </div>
     {error && <p className="error" role="alert">{error}</p>}
     <div className="table-card admin-user-table" aria-busy={loading}><table><thead><tr><th>{t("common.user")}</th><th>{t("users.role")}</th><th>{t("users.createProjects")}</th><th>{t("users.ownedProjects")}</th><th>{t("users.actions")}</th></tr></thead>
@@ -187,8 +228,34 @@ export function AdminUsers({ currentUser, minPasswordLength, onBack }: { current
     {pagination.totalPages > 1 && <nav className="project-pagination admin-user-pagination" aria-label={t("users.pagination")}><button type="button" disabled={loading || listFailed || pagination.page <= 1} onClick={() => setPageNumber(pagination.page - 1)}><ChevronLeft size={15} />{t("users.previousPage")}</button><span>{t("users.pageOf", { page: pagination.page, totalPages: pagination.totalPages })}</span><button type="button" disabled={loading || listFailed || pagination.page >= pagination.totalPages} onClick={() => setPageNumber(pagination.page + 1)}>{t("users.nextPage")}<ChevronRight size={15} /></button></nav>}
     </div>
     </div>
-    <Modal className="management-dialog" open={createOpen} title={t("users.add")} onOpenChange={(open) => { if (!mutationBusy) setCreateOpen(open); }} footer={<><button className="icon-button" disabled={mutationBusy} onClick={() => setCreateOpen(false)}><X aria-hidden size={14} />{t("common.cancel")}</button><button className="primary icon-button" disabled={mutationBusy || !createForm.username.trim() || createForm.password.length < minPasswordLength} onClick={() => void create()}><UserPlus aria-hidden size={14} />{t("users.createUser")}</button></>}>
-      {formError && <p className="error" role="alert">{formError}</p>}<fieldset className="admin-user-form form-stack" disabled={mutationBusy}><label className="form-field">{t("auth.username")}<input value={createForm.username} onChange={(e) => setCreateForm({ ...createForm, username: e.target.value })} /></label><label className="form-field">{t("users.displayName")}<input value={createForm.displayName} onChange={(e) => setCreateForm({ ...createForm, displayName: e.target.value })} /></label><div className="form-field"><div className="user-password-heading"><label htmlFor="new-user-password">{t("users.initialPassword")}</label><InfoPopover content={t("users.addDescription")} /></div><span className="password-generator"><input id="new-user-password" minLength={minPasswordLength} autoComplete="new-password" value={createForm.password} onChange={(e) => setCreateForm({ ...createForm, password: e.target.value })} /><button type="button" title={t("users.generatePassword")} onClick={() => setCreateForm({ ...createForm, password: randomPassword() })}><Dices size={15} />{t("users.randomPassword")}</button></span><small className="field-hint">{t("auth.passwordMinimum", { count: minPasswordLength })}</small></div><label className="form-field">{t("users.role")}<select value={createForm.role} onChange={(e) => setCreateForm({ ...createForm, role: e.target.value as "user" | "admin" })}><option value="user">{t("common.user")}</option><option value="admin">{t("common.admin")}</option></select></label><label className="checkbox-field"><input type="checkbox" checked={createForm.canCreateProjects || createForm.role === "admin"} disabled={createForm.role === "admin"} onChange={(e) => setCreateForm({ ...createForm, canCreateProjects: e.target.checked })} /> {t("users.allowCreate")}</label></fieldset>
+    <Modal className="management-dialog" open={createOpen} title={t(createdLogin ? "users.userCreated" : "users.add")}
+      description={createdLogin ? t("users.loginDetailsHint") : undefined}
+      onOpenChange={(open) => { if (!open) closeCreate(); }}
+      onCloseAutoFocus={(event) => { event.preventDefault(); addUserButton.current?.focus(); }}
+      dismissOnOutsideClick={!createdLogin}
+      footer={createdLogin ? <>
+        <button type="button" className="icon-button" onClick={closeCreate}>{t("common.done")}</button>
+        <button key="copy-login" type="button" autoFocus className="primary icon-button" aria-busy={copyBusy} disabled={copyBusy} onClick={() => void copyLogin()}>
+          {copyNotice.message ? <CheckCircle2 aria-hidden size={14} /> : <Copy aria-hidden size={14} />}
+          <span role="status">{t(copyNotice.message ? "users.loginDetailsCopied" : "users.copyLoginDetails")}</span>
+        </button>
+      </> : <><button type="button" className="icon-button" disabled={mutationBusy} onClick={closeCreate}><X aria-hidden size={14} />{t("common.cancel")}</button><button type="button" className="primary icon-button" disabled={mutationBusy || !createForm.username.trim() || createForm.password.length < minPasswordLength} onClick={() => void create()}><UserPlus aria-hidden size={14} />{t("users.createUser")}</button></>}>
+      {createdLogin ? <div className="form-stack" ref={loginDetails}>
+        <label className="form-field">{t("auth.username")}<input readOnly value={createdLogin.username} /></label>
+        <div className="form-field">
+          <label htmlFor="created-user-password">{t("users.initialPassword")}</label>
+          <span className="password-generator">
+            <input id="created-user-password" readOnly value={passwordVisible ? createdLogin.password : "••••••••"} />
+            <button type="button" onClick={() => setPasswordVisible(!passwordVisible)}>
+              {passwordVisible ? <EyeOff size={15} aria-hidden /> : <Eye size={15} aria-hidden />}
+              {t(passwordVisible ? "auth.hidePassword" : "auth.showPassword")}
+            </button>
+          </span>
+        </div>
+        {copyFailed && <p className="error" role="alert">{t("users.loginDetailsCopyFailed")}</p>}
+      </div> : <>
+        {formError && <p className="error" role="alert">{formError}</p>}<fieldset className="admin-user-form form-stack" disabled={mutationBusy}><label className="form-field">{t("auth.username")}<input value={createForm.username} onChange={(e) => setCreateForm({ ...createForm, username: e.target.value })} /></label><label className="form-field">{t("users.displayName")}<input value={createForm.displayName} onChange={(e) => setCreateForm({ ...createForm, displayName: e.target.value })} /></label><div className="form-field"><div className="user-password-heading"><label htmlFor="new-user-password">{t("users.initialPassword")}</label><InfoPopover content={t("users.addDescription")} /></div><span className="password-generator"><input id="new-user-password" minLength={minPasswordLength} autoComplete="new-password" value={createForm.password} onChange={(e) => setCreateForm({ ...createForm, password: e.target.value })} /><button type="button" title={t("users.generatePassword")} onClick={() => setCreateForm({ ...createForm, password: randomPassword() })}><Dices size={15} />{t("users.randomPassword")}</button></span><small className="field-hint">{t("auth.passwordMinimum", { count: minPasswordLength })}</small></div><label className="form-field">{t("users.role")}<select value={createForm.role} onChange={(e) => setCreateForm({ ...createForm, role: e.target.value as "user" | "admin" })}><option value="user">{t("common.user")}</option><option value="admin">{t("common.admin")}</option></select></label><label className="checkbox-field"><input type="checkbox" checked={createForm.canCreateProjects || createForm.role === "admin"} disabled={createForm.role === "admin"} onChange={(e) => setCreateForm({ ...createForm, canCreateProjects: e.target.checked })} /> {t("users.allowCreate")}</label></fieldset>
+      </>}
     </Modal>
     <Modal className="management-dialog" open={Boolean(resetTarget)} title={t("users.resetPassword")} description={t("users.resetDescription", { username: resetTarget?.username ?? "" })} onOpenChange={(open) => { if (!open && !mutationBusy) setResetTarget(null); }} footer={<><button className="icon-button" disabled={mutationBusy} onClick={() => setResetTarget(null)}><X aria-hidden size={14} />{t("common.cancel")}</button><button className="primary icon-button" disabled={mutationBusy || resetValue.length < minPasswordLength} onClick={() => void resetPassword()}><KeyRound aria-hidden size={14} />{t("users.reset")}</button></>}>
       {formError && <p className="error" role="alert">{formError}</p>}<label className="form-field">{t("auth.newPassword")}<span className="password-generator"><input disabled={mutationBusy} autoFocus minLength={minPasswordLength} autoComplete="new-password" value={resetValue} onChange={(e) => setResetValue(e.target.value)} /><button type="button" disabled={mutationBusy} onClick={() => setResetValue(randomPassword())}><Dices size={15} />{t("users.randomPassword")}</button></span><small className="field-hint">{t("auth.passwordMinimum", { count: minPasswordLength })}</small></label>
