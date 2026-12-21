@@ -4,7 +4,7 @@ import type { EditorView } from "@codemirror/view";
 import { history, undo } from "@codemirror/commands";
 import { closeBrackets } from "@codemirror/autocomplete";
 import { latexAutoPair, latexAutoPairAtCursor, latexAutoPairInput, latexSkippedBracePair } from "../src/client/latexAutoPairs";
-import { latexEnvironmentBeginStart } from "../src/client/latexFolding";
+import { findReusableLatexEnvironmentEnd, latexEnvironmentBeginStart } from "../src/client/latexFolding";
 import { latexLanguage } from "../src/client/latexLanguage";
 import { indexedLatexOpaqueAt, latexPairLiteralIndex } from "../src/client/latexPairLiteralIndex";
 import { latexContextAt } from "../src/client/latex/context";
@@ -318,5 +318,29 @@ describe("large-document literal fallback", () => {
           .toBe(Boolean(latexOpaqueContextAt(source, pos)));
       }
     }
+  });
+
+  it("avoids slicing lookahead windows for single-line environments while preserving multiline begin/end matching", () => {
+    const repeated = "\\begin{equation}\nx\n\\end{equation}\n".repeat(1_000);
+    const source = `${repeated}\\begin{itemize}\nbody\n\\end{itemize}\n`;
+    const doc = Text.of(source.split("\n"));
+    const sliceSpy = vi.spyOn(doc, "sliceString");
+    const beginStart = source.indexOf("\\begin{itemize}");
+    const afterBegin = beginStart + "\\begin{itemize}".length;
+    const reusable = findReusableLatexEnvironmentEnd(doc, beginStart, afterBegin, "itemize");
+    expect(reusable).toEqual({
+      from: source.lastIndexOf("\\end{itemize}"),
+      to: source.lastIndexOf("\\end{itemize}") + "\\end{itemize}".length
+    });
+    expect(sliceSpy).not.toHaveBeenCalled();
+    sliceSpy.mockRestore();
+
+    const multiline = "\\begin%\n{figure}\nbody\n\\end%\n{\n  figure%\n}\n";
+    const multiDoc = Text.of(multiline.split("\n"));
+    const multiAfter = multiline.indexOf("{figure}") + "{figure}".length;
+    expect(findReusableLatexEnvironmentEnd(multiDoc, 0, multiAfter, "figure")).toEqual({
+      from: multiline.indexOf("\\end%"),
+      to: multiline.lastIndexOf("}") + 1
+    });
   });
 });

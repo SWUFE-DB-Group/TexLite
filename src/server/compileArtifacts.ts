@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { Config } from "./config.js";
 import { publishedCompileArtifacts } from "./compiler.js";
-import { outputRoot, resolveSourcePath, safeRelativePath, texFileStem } from "./files.js";
+import { isMissingPathError, outputRoot, resolveSourcePath, safeRelativePath, texFileStem } from "./files.js";
 import { isMainDocumentCandidateSync } from "./latexRoot.js";
 import { MAX_TEXT_PREVIEW_BYTES } from "./limits.js";
 import { withBasePath } from "../shared/basePath.js";
@@ -100,7 +100,7 @@ export function compileMainFile(
     if (!fs.statSync(absolute).isFile()) return null;
     if (!isMainDocumentCandidateSync(config, projectId, mainFile)) return null;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    if (isMissingPathError(error)) return null;
     throw error;
   }
   return mainFile;

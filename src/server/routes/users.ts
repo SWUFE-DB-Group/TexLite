@@ -85,10 +85,17 @@ export function registerUserManagementRoutes(app: FastifyInstance, context: User
       must_change_password: 1, can_create_projects: body?.canCreateProjects === true ? 1 : 0, created_at: now()
     };
     refreshAdministrator(request);
-    db.prepare(`INSERT INTO users
-      (id, username, display_name, password_hash, role, disabled, must_change_password, can_create_projects, created_at)
-      VALUES (?, ?, ?, ?, ?, 0, 1, ?, ?)`)
-      .run(user.id, user.username, user.display_name, user.password_hash, user.role, user.can_create_projects, user.created_at);
+    try {
+      db.prepare(`INSERT INTO users
+        (id, username, display_name, password_hash, role, disabled, must_change_password, can_create_projects, created_at)
+        VALUES (?, ?, ?, ?, ?, 0, 1, ?, ?)`)
+        .run(user.id, user.username, user.display_name, user.password_hash, user.role, user.can_create_projects, user.created_at);
+    } catch (error) {
+      if ((error as { code?: unknown } | null)?.code === "SQLITE_CONSTRAINT_UNIQUE") {
+        return apiError(reply, 409, "USERNAME_EXISTS");
+      }
+      throw error;
+    }
     return reply.code(201).send({ user: publicUser(user) });
   });
 

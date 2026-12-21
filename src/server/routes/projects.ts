@@ -10,6 +10,7 @@ import type { DatabaseConnection, ProjectRow, UserRow } from "../db.js";
 import {
   createProjectFiles,
   duplicateProjectFiles,
+  isMissingPathError,
   outputRoot,
   removeProjectDirectory,
   resolveSourcePath,
@@ -374,30 +375,40 @@ export function registerProjectCatalogRoutes(app: FastifyInstance, context: Proj
   app.post("/api/projects/:id/duplicate", async (request, reply) => {
     const user = requireProjectCreator(request);
     const { id } = request.params as { id: string };
-    const source = accessibleProject(db, id, user);
-    if (!source) return apiError(reply, 404, "PROJECT_NOT_FOUND");
+    const initialSource = accessibleProject(db, id, user);
+    if (!initialSource) return apiError(reply, 404, "PROJECT_NOT_FOUND");
     const body = request.body as { name?: unknown } | undefined;
-    const requestedName = typeof body?.name === "string" && body.name.trim() ? body.name : `${source.name.slice(0, 115)} (1)`;
-    const project: ProjectRow = {
-      id: randomUUID(), owner_id: user.id, last_modified_by: user.id, name: text(requestedName, 120),
-      main_file: source.main_file, latexmkrc: source.latexmkrc, engine: source.engine, icon: source.icon, icon_color: source.icon_color,
-      chktex_enabled: source.chktex_enabled, tex_fmt_config: source.tex_fmt_config, created_at: now(), updated_at: now()
-    };
+    const explicitName = typeof body?.name === "string" && body.name.trim() ? text(body.name, 120) : null;
+    const projectId = randomUUID();
     const checkSource = () => {
-      if (!accessibleProject(db, source.id, requireProjectCreator(request))) throw httpError(404, "PROJECT_NOT_FOUND");
+      const current = accessibleProject(db, id, requireProjectCreator(request));
+      if (!current) throw httpError(404, "PROJECT_NOT_FOUND");
+      return current;
     };
+    let project: ProjectRow;
     try {
       // Duplicate the source tree only after flushing the live Yjs room and
       // while a short source barrier prevents autosave from changing files
-      // between directory entries. The copy is asynchronous, so a large
-      // project does not block the Node.js event loop for its entire duration.
-      await projectMutations.runConsistentRead(source.id, () => duplicateProjectFiles(config, source.id, project.id), {
-        preflight: checkSource
+      // between directory entries. Read source settings inside the same barrier
+      // so main_file and compiler configuration stay aligned with copied files.
+      project = await projectMutations.runConsistentRead(id, async () => {
+        const current = checkSource();
+        const timestamp = now();
+        const duplicated: ProjectRow = {
+          id: projectId, owner_id: user.id, last_modified_by: user.id,
+          name: explicitName ?? text(`${current.name.slice(0, 115)} (1)`, 120),
+          main_file: current.main_file, latexmkrc: current.latexmkrc, engine: current.engine, icon: current.icon, icon_color: current.icon_color,
+          chktex_enabled: current.chktex_enabled, tex_fmt_config: current.tex_fmt_config, created_at: timestamp, updated_at: timestamp
+        };
+        await duplicateProjectFiles(config, id, projectId);
+        return duplicated;
+      }, {
+        preflight: () => { checkSource(); }
       });
       checkSource();
       addProject.run(project);
     } catch (error) {
-      removeProjectDirectory(config, project.id);
+      removeProjectDirectory(config, projectId);
       throw error;
     }
     recordHistory(project.id, user.id, "initial");
@@ -708,7 +719,7 @@ export function registerProjectCatalogRoutes(app: FastifyInstance, context: Proj
       try {
         stat = fs.statSync(mainFileAbsolute);
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+        if (isMissingPathError(error)) {
           return apiError(reply, 400, "MAIN_FILE_NOT_FOUND", { path: mainFile });
         }
         throw error;
@@ -726,7 +737,7 @@ export function registerProjectCatalogRoutes(app: FastifyInstance, context: Proj
         try {
           rcStat = fs.statSync(rcAbsolute);
         } catch (error) {
-          if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+          if (isMissingPathError(error)) {
             return apiError(reply, 400, "LATEXMKRC_NOT_FOUND", { path: latexmkrc });
           }
           throw error;

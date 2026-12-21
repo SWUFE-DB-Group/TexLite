@@ -77,7 +77,7 @@ export function useProjectCompilation(options: UseProjectCompilationOptions) {
   const [artifactLoading, setArtifactLoading] = useState(false);
   const [cleaningOwner, setCleaningOwner] = useState<CompilationResults | null>(null);
   const [compilingTargets, setCompilingTargets] = useState<ReadonlySet<string>>(() => new Set());
-  const [cancellingTargets, setCancellingTargets] = useState<ReadonlySet<string>>(() => new Set());
+  const [cancellingTargets, setCancellingTargets] = useState<ReadonlyMap<string, string | null>>(() => new Map());
   const [editorNotice, setEditorNotice] = useState("");
   const latestRequest = useRef<ScopedRequest | null>(null);
   const completedRequest = useRef<ScopedRequest | null>(null);
@@ -100,6 +100,10 @@ export function useProjectCompilation(options: UseProjectCompilationOptions) {
   const selectionVisible = snapshot.selection === owner.selection;
   const localCompiling = compilingTargets.has(key);
   const cleaning = cleaningOwner === owner;
+  const clearCancelling = (id: string) => setCancellingTargets((current) => {
+    if (!current.has(id)) return current;
+    const next = new Map(current); next.delete(id); return next;
+  });
 
   const abortReads = (scope: CompilationResults) => {
     for (const ref of [latestRequest, completedRequest, artifactsRequest, previewRequest]) abortRequest(ref, scope);
@@ -209,7 +213,10 @@ export function useProjectCompilation(options: UseProjectCompilationOptions) {
       return next.size === current.size ? current : next;
     };
     setCompilingTargets(retainProjectTargets);
-    setCancellingTargets(retainProjectTargets);
+    setCancellingTargets((current) => {
+      const next = new Map([...current].filter(([id]) => id.startsWith(projectPrefix)));
+      return next.size === current.size ? current : next;
+    });
     if (cleanRequest.current?.owner !== owner) abortRequest(cleanRequest);
     if (!mainFile) return;
     if (!owner.restoreRetained) {
@@ -292,13 +299,28 @@ export function useProjectCompilation(options: UseProjectCompilationOptions) {
   }, [owner, sharedState?.runId, sharedState?.status, sharedState?.cleanMode, sharedState?.mainFile]);
 
   useEffect(() => {
-    if (sharedState?.mainFile === mainFile && (sharedState.status === "queued" || sharedState.status === "running")) {
-      owner.observeRunning();
-      return;
-    }
+    const running = sharedState?.status === "queued" || sharedState?.status === "running";
+    if (sharedState?.mainFile === mainFile && running) owner.observeRunning();
     setCancellingTargets((current) => {
-      if (!current.has(key)) return current;
-      const next = new Set(current); next.delete(key); return next;
+      let next: Map<string, string | null> | null = null;
+      const drop = (id: string) => {
+        if (!(next ?? current).has(id)) return;
+        next ??= new Map(current);
+        next.delete(id);
+      };
+      if (sharedState) {
+        const sharedKey = targetKey(projectId, sharedState.mainFile);
+        if (!running) {
+          drop(sharedKey);
+        } else {
+          const cancellingRun = current.get(sharedKey);
+          if (cancellingRun && cancellingRun !== sharedState.runId) drop(sharedKey);
+        }
+      }
+      if ((sharedState?.mainFile !== mainFile || !running) && !cancelRequests.current.has(key) && !compileRequests.current.has(key)) {
+        drop(key);
+      }
+      return next ?? current;
     });
   }, [owner, sharedState?.mainFile, sharedState?.status, sharedState?.runId]);
 
@@ -380,7 +402,7 @@ export function useProjectCompilation(options: UseProjectCompilationOptions) {
       if (compileRequests.current.get(id) === request) {
         compileRequests.current.delete(id);
         setCompilingTargets((current) => { const next = new Set(current); next.delete(id); return next; });
-        setCancellingTargets((current) => { const next = new Set(current); next.delete(id); return next; });
+        clearCancelling(id);
       }
     }
   };
@@ -390,20 +412,19 @@ export function useProjectCompilation(options: UseProjectCompilationOptions) {
     const id = targetKey(projectId, mainFile);
     if (!mainFile || cancelRequests.current.has(id)) return;
     const request = { owner, controller: new AbortController() };
+    const shared = callbacks.current.sharedState;
+    const activeRunId = shared?.mainFile === mainFile && (shared.status === "queued" || shared.status === "running")
+      ? shared.runId : null;
     cancelRequests.current.set(id, request);
-    setCancellingTargets((current) => new Set([...current, id]));
+    setCancellingTargets((current) => new Map([...current, [id, activeRunId]]));
     try {
       const result = await api<{ cancelled: boolean }>(`/api/projects/${projectId}/compile/cancel`, {
         method: "POST", signal: request.controller.signal, body: JSON.stringify({ mainFile })
       });
-      if (!result.cancelled && isCurrent(owner, request.controller.signal)) {
-        setCancellingTargets((current) => { const next = new Set(current); next.delete(id); return next; });
-      }
+      if (!result.cancelled && mounted.current && !request.controller.signal.aborted) clearCancelling(id);
     } catch (error) {
-      if (isCurrent(owner, request.controller.signal)) {
-        setCancellingTargets((current) => { const next = new Set(current); next.delete(id); return next; });
-        if (!isAbortError(error)) callbacks.current.onError(errorMessage(error));
-      }
+      if (mounted.current && !request.controller.signal.aborted) clearCancelling(id);
+      if (isCurrent(owner, request.controller.signal) && !isAbortError(error)) callbacks.current.onError(errorMessage(error));
     } finally { if (cancelRequests.current.get(id) === request) cancelRequests.current.delete(id); }
   };
 

@@ -4966,6 +4966,152 @@ Second version.
       .toEqual([expect.objectContaining({ citationKey: "shared2026", ownerUsername: "admin" })]);
     expect(readerCreated.statusCode).toBe(201);
   });
+
+  it("returns 409 USERNAME_EXISTS when creating a duplicate username (case-insensitively)", async () => {
+    const first = await app.inject({
+      method: "POST", url: "/api/admin/users", headers: { cookie },
+      payload: { username: "dup_user_check", displayName: "Dup User", password: "valid-password-1" }
+    });
+    expect(first.statusCode).toBe(201);
+
+    const exact = await app.inject({
+      method: "POST", url: "/api/admin/users", headers: { cookie },
+      payload: { username: "dup_user_check", displayName: "Dup Again", password: "valid-password-2" }
+    });
+    expect(exact.statusCode).toBe(409);
+    expect(exact.json().code).toBe("USERNAME_EXISTS");
+
+    const folded = await app.inject({
+      method: "POST", url: "/api/admin/users", headers: { cookie },
+      payload: { username: "DUP_USER_CHECK", displayName: "Dup Upper", password: "valid-password-3" }
+    });
+    expect(folded.statusCode).toBe(409);
+    expect(folded.json().code).toBe("USERNAME_EXISTS");
+  });
+
+  it("reads source settings inside the consistent-read barrier when duplicating a project", async () => {
+    const created = await app.inject({
+      method: "POST", url: "/api/projects", headers: { cookie },
+      payload: { name: "Duplicate Race Source" }
+    });
+    expect(created.statusCode).toBe(201);
+    const sourceId = created.json().project.id as string;
+    const originalRun = ProjectMutationCoordinator.prototype.runConsistentRead;
+    const spy = vi.spyOn(ProjectMutationCoordinator.prototype, "runConsistentRead").mockImplementationOnce(function (
+      this: ProjectMutationCoordinator,
+      projectId,
+      operation,
+      options
+    ) {
+      if (projectId === sourceId) {
+        fs.renameSync(path.join(sourceRoot(config, sourceId), "main.tex"), path.join(sourceRoot(config, sourceId), "renamed.tex"));
+        db.prepare("UPDATE projects SET main_file = ?, engine = ?, name = ? WHERE id = ?")
+          .run("renamed.tex", "xelatex", "Renamed While Queued", sourceId);
+      }
+      return originalRun.call(this, projectId, operation, options);
+    });
+    try {
+      const duplicated = await app.inject({
+        method: "POST", url: `/api/projects/${sourceId}/duplicate`, headers: { cookie }, payload: {}
+      });
+      expect(duplicated.statusCode, duplicated.body).toBe(201);
+      const copy = duplicated.json().project;
+      expect(copy.mainFile).toBe("renamed.tex");
+      expect(copy.engine).toBe("xelatex");
+      expect(copy.name).toBe("Renamed While Queued (1)");
+      expect(fs.existsSync(path.join(sourceRoot(config, copy.id), "renamed.tex"))).toBe(true);
+      expect(fs.existsSync(path.join(sourceRoot(config, copy.id), "main.tex"))).toBe(false);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("passes --no-ext-diff and guards '-' filenames when diffing untracked files in git", async () => {
+    const created = await app.inject({
+      method: "POST", url: "/api/projects", headers: { cookie },
+      payload: { name: "Git Diff Untracked Guard" }
+    });
+    expect(created.statusCode).toBe(201);
+    const projectId = created.json().project.id as string;
+    const init = await app.inject({
+      method: "POST", url: `/api/projects/${projectId}/git/init`, headers: { cookie },
+      payload: { repositoryName: "git-diff-untracked-guard" }
+    });
+    expect(init.statusCode, init.body).toBe(200);
+    const repoDir = sourceRoot(config, projectId);
+    const markerFile = path.join(root, "git-ext-diff-marker.txt");
+    // Configure a repo-local diff.external command that would fail/write a marker if invoked.
+    await execFileAsync("git", ["config", "diff.external", `node -e "require('fs').writeFileSync(${JSON.stringify(markerFile)}, 'ran'); process.exit(1)"`], { cwd: repoDir });
+    fs.writeFileSync(path.join(repoDir, "-"), "Literal dash filename content\n");
+
+    const diff = await app.inject({ method: "GET", url: `/api/projects/${projectId}/git/diff`, headers: { cookie } });
+    expect(diff.statusCode, diff.body).toBe(200);
+    expect(diff.json().diff).toContain("+Literal dash filename content");
+    expect(fs.existsSync(markerFile)).toBe(false);
+  });
+
+  it("returns 4xx rather than 500 for ENOTDIR paths traversing through a regular file", async () => {
+    const created = await app.inject({
+      method: "POST", url: "/api/projects", headers: { cookie },
+      payload: { name: "ENOTDIR Path Handling" }
+    });
+    expect(created.statusCode).toBe(201);
+    const projectId = created.json().project.id as string;
+    const badPath = "main.tex/sub.tex";
+
+    const latest = await app.inject({
+      method: "GET", url: `/api/projects/${projectId}/compile/latest?mainFile=${encodeURIComponent(badPath)}`, headers: { cookie }
+    });
+    expect(latest.statusCode).toBe(400);
+    expect(latest.json().code).toBe("MAIN_DOCUMENT_INVALID");
+
+    const compile = await app.inject({
+      method: "POST", url: `/api/projects/${projectId}/compile`, headers: { cookie },
+      payload: { mainFile: badPath }
+    });
+    expect(compile.statusCode).toBe(400);
+    expect(compile.json().code).toBe("MAIN_DOCUMENT_INVALID");
+
+    const syncPdf = await app.inject({
+      method: "GET",
+      url: `/api/projects/${projectId}/sync/pdf?mainFile=main.tex&run=${randomUUID()}&path=${encodeURIComponent(badPath)}&line=1`,
+      headers: { cookie }
+    });
+    expect(syncPdf.statusCode).toBe(404);
+    expect(syncPdf.json().code).toBe("SOURCE_FILE_NOT_FOUND");
+
+    const read = await app.inject({
+      method: "GET", url: `/api/projects/${projectId}/file?path=${encodeURIComponent(badPath)}`, headers: { cookie }
+    });
+    expect(read.statusCode).toBe(404);
+
+    const mkdir = await app.inject({
+      method: "POST", url: `/api/projects/${projectId}/folders`, headers: { cookie },
+      payload: { path: "main.tex/sub" }
+    });
+    expect(mkdir.statusCode).toBe(409);
+    expect(mkdir.json().code).toBe("PATH_EXISTS");
+
+    const putFile = await app.inject({
+      method: "PUT", url: `/api/projects/${projectId}/file`, headers: { cookie },
+      payload: { path: badPath, content: "content" }
+    });
+    expect(putFile.statusCode).toBe(409);
+    expect(putFile.json().code).toBe("PATH_EXISTS");
+
+    const del = await app.inject({
+      method: "DELETE", url: `/api/projects/${projectId}/file?path=${encodeURIComponent(badPath)}`, headers: { cookie }
+    });
+    expect(del.statusCode).toBe(404);
+    expect(del.json().code).toBe("PATH_NOT_FOUND");
+
+    const patchMain = await app.inject({
+      method: "PATCH", url: `/api/projects/${projectId}`, headers: { cookie },
+      payload: { mainFile: badPath }
+    });
+    expect(patchMain.statusCode).toBe(400);
+    expect(patchMain.json().code).toBe("MAIN_FILE_NOT_FOUND");
+  });
 });
 
 function multipartBody(filename: string, file: Buffer): { boundary: string; body: Buffer } {

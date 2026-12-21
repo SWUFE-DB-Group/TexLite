@@ -494,7 +494,7 @@ export class ProjectGitService {
       let previewed = 0;
       for (const file of untracked.slice(0, MAX_DIFF_UNTRACKED_FILES)) {
         if (Buffer.byteLength(output, "utf8") >= MAX_DIFF_OUTPUT) break;
-        const addition = await this.git(root, ["diff", "--no-index", "--", "/dev/null", file], [1]);
+        const addition = await this.git(root, ["diff", "--no-ext-diff", "--no-index", "--", "/dev/null", file === "-" ? "./-" : file], [1]);
         output += `${output && !output.endsWith("\n") ? "\n" : ""}${addition.stdout}`;
         previewed++;
       }

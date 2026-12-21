@@ -220,4 +220,30 @@ describe("isolated anonymous reader", () => {
     expect(host.querySelector(".shared-reader-workspace")).toBeNull();
     expect(host.querySelector('[role="alert"]')?.textContent).toContain("Ask the project owner");
   });
+
+  it("busts cached source PDF and image resource URLs when clicking refresh", async () => {
+    data.files.push({ path: "diagram.pdf", type: "file" });
+    await render(); await settle();
+    const fileButton = (name: string) => [...host.querySelectorAll<HTMLButtonElement>(".shared-reader-files button")]
+      .find((button) => button.querySelector("span")?.textContent === name)!;
+    const refreshButton = () => host.querySelector<HTMLButtonElement>('button[aria-label="Refresh"]')!;
+
+    await click(fileButton("diagram.pdf")); await settle();
+    const pdfBefore = host.querySelector<HTMLElement>(".shared-reader-source .test-pdf")?.getAttribute("data-url");
+    expect(pdfBefore).toContain(`${endpoint}/resource?path=diagram.pdf&v=`);
+
+    await click(refreshButton()); await settle();
+    const pdfAfter = host.querySelector<HTMLElement>(".shared-reader-source .test-pdf")?.getAttribute("data-url");
+    expect(pdfAfter).toContain(`${endpoint}/resource?path=diagram.pdf&v=`);
+    expect(pdfAfter).not.toBe(pdfBefore);
+
+    await click(fileButton("figure.png")); await settle();
+    const imgBefore = host.querySelector<HTMLImageElement>(".shared-reader-image img")?.getAttribute("src");
+    expect(imgBefore).toContain(`${endpoint}/resource?path=figure.png&v=`);
+
+    await click(refreshButton()); await settle();
+    const imgAfter = host.querySelector<HTMLImageElement>(".shared-reader-image img")?.getAttribute("src");
+    expect(imgAfter).toContain(`${endpoint}/resource?path=figure.png&v=`);
+    expect(imgAfter).not.toBe(imgBefore);
+  });
 });

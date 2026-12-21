@@ -737,6 +737,45 @@ describe("compilation selection and request lifetimes", () => {
     expect(requests("/compile/cancel")).toHaveLength(2);
   });
 
+  it("clears cancelling state for another main file when its run ends, restarts, or cancel fails while away", async () => {
+    await prepare();
+    const runningMain = { ...sharedState("run-1"), status: "running" as const, mainFile: "main.tex" };
+    await render({ sharedState: runningMain });
+    await act(async () => { await current.cancelCompile(); });
+    expect(current.cancelling).toBe(true);
+
+    // Switch away to other.tex while main.tex finishes cancelling, then return to a fresh run on main.tex.
+    await render({ mainFile: "other.tex", sharedState: runningMain });
+    await render({ mainFile: "other.tex", sharedState: { ...sharedState("run-1", "failed"), mainFile: "main.tex" } });
+    await render({ mainFile: "main.tex", sharedState: { ...sharedState("run-2"), status: "running" as const, mainFile: "main.tex" } });
+    expect(current.cancelling).toBe(false);
+
+    // Even if the intermediate terminal state was skipped and only a newer runId appears, clear stale cancelling.
+    await act(async () => { await current.cancelCompile(); });
+    expect(current.cancelling).toBe(true);
+    await render({ mainFile: "other.tex", sharedState: { ...sharedState("run-2"), status: "running" as const, mainFile: "main.tex" } });
+    await render({ mainFile: "main.tex", sharedState: { ...sharedState("run-3"), status: "running" as const, mainFile: "main.tex" } });
+    expect(current.cancelling).toBe(false);
+
+    // If /compile/cancel settles with cancelled: false or fails after switching mainFile, clear its target silently.
+    for (const outcome of ["false", "reject"] as const) {
+      const cancel = deferred<{ cancelled: boolean }>();
+      vi.mocked(api).mockImplementationOnce(() => cancel.promise);
+      let cancelling!: Promise<void>;
+      await act(async () => { cancelling = current.cancelCompile(); });
+      expect(current.cancelling).toBe(true);
+      await render({ mainFile: "other.tex" });
+      await act(async () => {
+        if (outcome === "false") cancel.resolve({ cancelled: false });
+        else cancel.reject(new Error("cancel failed while away"));
+        await cancelling;
+      });
+      await render({ mainFile: "main.tex" });
+      expect(current.cancelling).toBe(false);
+    }
+    expect(options.onError).not.toHaveBeenCalled();
+  });
+
   it("consumes Ctrl/Cmd+S in forms and dialogs but still compiles from the source editor", async () => {
     await prepare();
     const controls: HTMLElement[] = [document.createElement("input"), document.createElement("textarea"), document.createElement("select")];

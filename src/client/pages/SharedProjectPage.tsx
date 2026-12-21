@@ -13,6 +13,7 @@ import "../shared/sharedProject.css";
 const ReadOnlySource = lazy(() => import("../shared/ReadOnlySource").then((module) => ({ default: module.ReadOnlySource })));
 const PdfPreview = lazy(() => import("../PdfPreview").then((module) => ({ default: module.PdfPreview })));
 const noopViewport = () => undefined;
+let nextResourceVersion = 0;
 
 export function SharedProjectPage({ linkId }: { linkId: string }) {
   const { t } = useTranslation();
@@ -26,6 +27,7 @@ export function SharedProjectPage({ linkId }: { linkId: string }) {
   const [loading, setLoading] = useState(true);
   const [fileLoading, setFileLoading] = useState(false);
   const [refresh, setRefresh] = useState(0);
+  const [resourceVersion, setResourceVersion] = useState(() => ++nextResourceVersion);
   const [sourceJump, setSourceJump] = useState<{ path: string; line: number; nonce: number } | null>(null);
   const jumpSequence = useRef(0);
   const sourceCursorStore = useMemo(() => createSourceCursorStore(), []);
@@ -45,6 +47,7 @@ export function SharedProjectPage({ linkId }: { linkId: string }) {
       lastFragment.current = fragment;
       generation.current++;
       setData(null); setContent(null); setPath(""); setInvalid(false); setError(""); setAccessError(""); setFileError("");
+      setResourceVersion(++nextResourceVersion);
       setRefresh((value) => value + 1);
     };
     window.addEventListener("hashchange", newSecret);
@@ -124,10 +127,13 @@ export function SharedProjectPage({ linkId }: { linkId: string }) {
     return () => { document.title = previous; };
   }, [data?.project.name]);
 
-  const resource = appPath(`${endpoint}/resource?path=${encodeURIComponent(path)}`);
+  const resource = appPath(`${endpoint}/resource?path=${encodeURIComponent(path)}&v=${resourceVersion}`);
   const kind = resourceFileKind(path);
   const waiting = <div className="shared-reader-empty" role="status"><LoaderCircle size={24} className="spin" />{t("common.loading")}</div>;
-  const refreshView = () => setRefresh((value) => value + 1);
+  const refreshView = () => {
+    setResourceVersion(++nextResourceVersion);
+    setRefresh((value) => value + 1);
+  };
   return <div className="workspace shared-reader" data-texlite-tooltips="off">
     {invalid || !data ? <>
       <SharedWorkspaceTopbar loading={loading || invalid} onRefresh={refreshView} />

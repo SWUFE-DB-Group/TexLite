@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import type { Config } from "./config.js";
-import { listProjectFiles, listProjectFilesAsync, resolveSourcePath, type FileEntry } from "./files.js";
+import { isMissingPathError, listProjectFiles, listProjectFilesAsync, resolveSourcePath, type FileEntry } from "./files.js";
 import { hasDocumentClass } from "./zip.js";
 
 interface RootDetectionCacheEntry {
@@ -36,7 +36,7 @@ async function fileHasDocumentClass(config: Config, projectId: string, filePath:
     cacheRootDetection(absolute, stat, result);
     return result;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    if (isMissingPathError(error)) return false;
     throw error;
   }
 }
@@ -86,7 +86,7 @@ export function isMainDocumentCandidateSync(config: Config, projectId: string, f
       if (result) return true;
     }
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    if (isMissingPathError(error)) return false;
     throw error;
   }
   const texFiles = texFilePaths(listProjectFiles(config, projectId));

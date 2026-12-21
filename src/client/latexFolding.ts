@@ -11,6 +11,7 @@ interface EnvironmentCommand {
 }
 
 const environmentCommand = /\\(begin|end)(?![A-Za-z@])/y;
+const inlineEnvironmentArgument = /[ \t]*\{[ \t]*([A-Za-z0-9@:_*.+\-]+)[ \t]*\}/y;
 const environmentName = /^[A-Za-z0-9@:_*.+\-]+$/;
 const incompleteBeginCommand = /\\begin\s*\{\s*[A-Za-z0-9@:_*.+\-]*\s*(?:\}[ \t]*)?$/;
 const environmentLookahead = 8_192;
@@ -47,12 +48,24 @@ function* environmentCommands(doc: Text, start = 0, literal: { name: string | nu
       const match = environmentCommand.exec(text);
       if (!match) { cursor = Math.min(cursor + 2, text.length); continue; }
       const from = line.from + cursor;
+      const localEnd = cursor + match[0].length;
       const tokenEnd = from + match[0].length;
-      const argumentSource = doc.sliceString(tokenEnd, Math.min(doc.length, tokenEnd + environmentLookahead));
-      const argument = readLatexBalancedArgument(argumentSource, skipLatexTrivia(argumentSource, 0), "{", "}");
-      const name = argument && maskLatexComments(argumentSource.slice(argument.contentFrom, argument.contentTo)).trim();
-      if (!argument || !name || !environmentName.test(name)) { cursor += match[0].length; continue; }
-      const to = tokenEnd + argument.to;
+      // Fast path for ordinary single-line \begin{name} / \end{name} without
+      // slicing 8 KB per environment across large documents.
+      inlineEnvironmentArgument.lastIndex = localEnd;
+      const inline = inlineEnvironmentArgument.exec(text);
+      let name: string | null;
+      let to: number;
+      if (inline) {
+        name = inline[1];
+        to = tokenEnd + inline[0].length;
+      } else {
+        const argumentSource = doc.sliceString(tokenEnd, Math.min(doc.length, tokenEnd + environmentLookahead));
+        const argument = readLatexBalancedArgument(argumentSource, skipLatexTrivia(argumentSource, 0), "{", "}");
+        name = argument && maskLatexComments(argumentSource.slice(argument.contentFrom, argument.contentTo)).trim();
+        if (!argument || !name || !environmentName.test(name)) { cursor = localEnd; continue; }
+        to = tokenEnd + argument.to;
+      }
       yield { kind: match[1] as "begin" | "end", name, from, to };
       if (match[1] === "begin" && isLatexLiteralEnvironment(name)) literal.name = name;
       cursor = to - line.from;

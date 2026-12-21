@@ -32,7 +32,7 @@ export async function readProjectText(config: Config, projectId: string, entryPa
       await handle.close();
     }
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    if (isMissingPathError(error)) return null;
     throw error;
   }
 }
@@ -185,10 +185,15 @@ function checkSourcePathComponents(
   return true;
 }
 
+export function isMissingPathError(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | null)?.code;
+  return code === "ENOENT" || code === "ENOTDIR";
+}
+
 function lstatIfPresent(target: string): fs.Stats | null {
   try { return fs.lstatSync(target); }
   catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    if (isMissingPathError(error)) return null;
     throw error;
   }
 }

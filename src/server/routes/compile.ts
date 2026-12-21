@@ -425,8 +425,7 @@ export function registerCompileRoutes(app: FastifyInstance, context: CompileRout
         return apiError(reply, 400, "SYNCTEX_EXTERNAL_PATH");
       }
       const file = safeRelativePath(relative.replaceAll(path.sep, "/"));
-      if (!fs.lstatSync(location.input, { throwIfNoEntry: false })?.isFile()
-        || !fs.lstatSync(resolveSourcePath(config, id, file), { throwIfNoEntry: false })?.isFile()) {
+      if (!regularFileLstat(location.input) || !regularFileLstat(resolveSourcePath(config, id, file))) {
         return apiError(reply, 404, "SOURCE_FILE_NOT_FOUND");
       }
       return { path: file, line: location.line, column: location.column };
@@ -962,6 +961,15 @@ function regularFileStat(filePath: string): fs.Stats | null {
     return stat.isFile() ? stat : null;
   } catch {
     return null;
+  }
+}
+
+function regularFileLstat(filePath: string): boolean {
+  try {
+    return fs.lstatSync(filePath).isFile();
+  } catch (error) {
+    if (isMissingFileError(error)) return false;
+    throw error;
   }
 }
 

@@ -158,7 +158,14 @@ export function registerProjectFileRoutes(app: FastifyInstance, context: Project
       const absolute = resolveSourcePath(config, id, folderPath);
       if (fs.existsSync(absolute)) return apiError(reply, 409, "PATH_EXISTS", { path: folderPath });
       projectMutations.drawioLocks.assertUnlocked(id, [folderPath]);
-      fs.mkdirSync(absolute, { recursive: true, mode: 0o700 });
+      try {
+        fs.mkdirSync(absolute, { recursive: true, mode: 0o700 });
+      } catch (error) {
+        if (["EEXIST", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) {
+          return apiError(reply, 409, "PATH_EXISTS", { path: folderPath });
+        }
+        throw error;
+      }
       touchProject(db, id, user.id);
       // Empty folders have no file entry to trigger a refresh on their own.
       // Publish a source-tree event so other open sessions see the folder
@@ -497,12 +504,25 @@ export function registerProjectFileRoutes(app: FastifyInstance, context: Project
     return await projectMutations.runWrite(id, () => {
       const absolute = resolveSourcePath(config, id, filePath);
       if (!isCollaborativeTextFile(filePath)) return apiError(reply, 400, "FILE_CONTENT_INVALID");
-      const previous = fs.statSync(absolute, { throwIfNoEntry: false });
+      let previous: fs.Stats | undefined;
+      try {
+        previous = fs.statSync(absolute, { throwIfNoEntry: false });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOTDIR") return apiError(reply, 409, "PATH_EXISTS", { path: filePath });
+        throw error;
+      }
       if (previous && !previous.isFile()) return apiError(reply, 409, "PATH_EXISTS", { path: filePath });
       if (previous && previous.size > maxCollaborativeFileBytes(config)) {
         return apiError(reply, 413, "FILE_TOO_LARGE", { path: filePath });
       }
-      fs.mkdirSync(path.dirname(absolute), { recursive: true, mode: 0o700 });
+      try {
+        fs.mkdirSync(path.dirname(absolute), { recursive: true, mode: 0o700 });
+      } catch (error) {
+        if (["EEXIST", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) {
+          return apiError(reply, 409, "PATH_EXISTS", { path: filePath });
+        }
+        throw error;
+      }
       const previousBytes = previous ? fs.readFileSync(absolute) : Buffer.alloc(0);
       if (!isTextContent(previousBytes)) return apiError(reply, 400, "FILE_CONTENT_INVALID");
       const previousContent = previousBytes.toString("utf8");
@@ -535,7 +555,9 @@ export function registerProjectFileRoutes(app: FastifyInstance, context: Project
       const absolute = resolveSourcePath(config, id, relative, { allowFinalSymlink: true });
       try { fs.lstatSync(absolute); }
       catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "ENOENT") return apiError(reply, 404, "PATH_NOT_FOUND", { path: relative });
+        if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) {
+          return apiError(reply, 404, "PATH_NOT_FOUND", { path: relative });
+        }
         throw error;
       }
       removeProjectSourcePath(config, absolute);
