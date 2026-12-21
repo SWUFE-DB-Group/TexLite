@@ -1,9 +1,66 @@
 import { RangeSet, RangeSetBuilder, RangeValue, StateField, type EditorState, type Text } from "@codemirror/state";
-import { createInlineLiteralReader, latexOpaqueContextAt, literalEnvironmentBegin, literalEnvironmentClosingMarker, literalEnvironmentEnd } from "../shared/latexLiterals";
+import { createInlineLiteralReader, latexOpaqueContextAt, literalEnvironmentBegin, literalEnvironmentClosingMarker } from "../shared/latexLiterals";
 import { MAX_LATEX_CONTEXT_LENGTH } from "./latex/context";
 
+interface Boundary { name: string; from: number; to: number }
+
+// Relative offsets survive edits that move a whole line. For an incoming
+// literal only the first raw close of its name can resume normal TeX parsing.
 class LiteralMarker extends RangeValue {
-  constructor(readonly name: string, readonly closing: boolean) { super(); }
+  constructor(
+    readonly normal: readonly Boundary[],
+    readonly resumed: ReadonlyMap<string, readonly Boundary[]>
+  ) { super(); }
+}
+
+function lineMarker(doc: Text, offset: number, value: string): LiteralMarker | null {
+  const closes: Boundary[] = [];
+  const firstByName = new Map<string, number>();
+  const first = value.search(/[^ \t]/);
+  for (const match of value.matchAll(/\\end(?![A-Za-z@])/g)) {
+    const from = match.index;
+    const local = literalEnvironmentClosingMarker(value, from, from === first);
+    const close = local ?? (/^\\end[ \t]*(?:\{[ \t]*[A-Za-z@0-9:_.\-*]*[ \t]*)?$/.test(value.slice(from))
+      ? literalEnvironmentClosingMarker(doc.sliceString(offset + from, offset + from + MAX_LATEX_CONTEXT_LENGTH), 0, from === first)
+      : null);
+    if (!close) continue;
+    if (!firstByName.has(close.name)) firstByName.set(close.name, closes.length);
+    closes.push({ name: close.name, from, to: local ? close.to : from + close.to });
+  }
+
+  const lastBegin = value.lastIndexOf("\\begin");
+  const readInline = createInlineLiteralReader(value);
+  // Each path advances both cursors monotonically. The number of paths is
+  // bounded by the fixed set of literal names, independent of marker count.
+  const scan = (incoming?: number): Boundary[] => {
+    const result = incoming === undefined ? [] : [closes[incoming]];
+    let cursor = result[0]?.to ?? 0;
+    let nextClose = incoming === undefined ? 0 : incoming + 1;
+    while (cursor <= lastBegin) {
+      if (value[cursor] === "%") break;
+      if (value[cursor] !== "\\") { cursor++; continue; }
+      const inline = readInline(cursor);
+      if (inline !== null) { cursor = inline; continue; }
+      const local = literalEnvironmentBegin(value, cursor);
+      const open = local === undefined
+        ? literalEnvironmentBegin(doc.sliceString(offset + cursor, offset + cursor + MAX_LATEX_CONTEXT_LENGTH), 0)
+        : local;
+      if (!open) { cursor += 2; continue; }
+      const to = local ? open.to : cursor + open.to;
+      result.push({ name: open.name, from: cursor, to });
+      while (nextClose < closes.length && (closes[nextClose].from < to || closes[nextClose].name !== open.name)) nextClose++;
+      if (nextClose === closes.length) break;
+      const close = closes[nextClose++];
+      result.push(close);
+      cursor = close.to;
+    }
+    return result;
+  };
+  const normal = scan();
+  if (!normal.length && !firstByName.size) return null;
+  const resumed = new Map<string, Boundary[]>();
+  for (const [name, index] of firstByName) resumed.set(name, scan(index));
+  return new LiteralMarker(normal, resumed);
 }
 
 function markersIn(doc: Text, fromLine: number, throughLine: number): RangeSet<LiteralMarker> {
@@ -12,46 +69,8 @@ function markersIn(doc: Text, fromLine: number, throughLine: number): RangeSet<L
   const lines = doc.iterLines(fromLine, throughLine + 1);
   for (let { done, value } = lines.next(); !done; ({ done, value } = lines.next())) {
     if (value.includes("\\begin") || value.includes("\\end")) {
-      const lineMarkers = [];
-      if (value.includes("\\end")) {
-        const first = value.search(/[^ \t]/);
-        for (const match of value.matchAll(/\\end(?![A-Za-z@])/g)) {
-          const from = offset + match.index;
-          const marker = literalEnvironmentClosingMarker(value, match.index, match.index === first);
-          const continuation = !marker && /^\\end[ \t]*(?:\{[ \t]*[A-Za-z@0-9:_.\-*]*[ \t]*)?$/.test(value.slice(match.index))
-            ? literalEnvironmentClosingMarker(doc.sliceString(from, from + MAX_LATEX_CONTEXT_LENGTH), 0, match.index === first) : null;
-          if (marker) lineMarkers.push(new LiteralMarker(marker.name, true).range(from, offset + marker.to));
-          else if (continuation) lineMarkers.push(new LiteralMarker(continuation.name, true).range(from, from + continuation.to));
-        }
-      }
-      const readInline = createInlineLiteralReader(value);
-      let cursor = 0;
-      while (cursor < value.length) {
-        if (value[cursor] === "%") break;
-        if (value[cursor] !== "\\") { cursor++; continue; }
-        const inline = readInline(cursor);
-        if (inline !== null) { cursor = inline; continue; }
-        if (value.startsWith("\\begin", cursor)) {
-          const from = offset + cursor;
-          const local = literalEnvironmentBegin(value, cursor);
-          const continued = !local && /^\\begin[ \t]*(?:\{[ \t]*[A-Za-z@0-9:_.\-*]*[ \t]*)?(?:%.*)?$/.test(value.slice(cursor))
-            ? literalEnvironmentBegin(doc.sliceString(from, from + MAX_LATEX_CONTEXT_LENGTH), 0) : null;
-          const open = local ?? continued;
-          if (open) {
-            const to = local ? offset + local.to : from + open.to;
-            lineMarkers.push(new LiteralMarker(open.name, false).range(from, to));
-            // Preserve the single-line form supported by the shared lexer.
-            const inlineClose = to <= offset + value.length ? literalEnvironmentEnd(value, to - offset, open.name) : null;
-            if (!inlineClose) break;
-            cursor = inlineClose.to;
-            continue;
-          }
-        }
-        // Skip escaped backslashes and percent signs together with their prefix.
-        cursor += 2;
-      }
-      lineMarkers.sort((a, b) => a.from - b.from);
-      for (const marker of lineMarkers) builder.add(marker.from, marker.to, marker.value);
+      const marker = lineMarker(doc, offset, value);
+      if (marker) builder.add(offset, offset + value.length, marker);
     }
     offset += value.length + 1;
   }
@@ -89,23 +108,27 @@ export const latexPairLiteralIndex = StateField.define<RangeSet<LiteralMarker>>(
   }
 });
 
-const scopesByMarkers = new WeakMap<RangeSet<LiteralMarker>, { from: number; to: number }[]>();
+const scopesByDoc = new WeakMap<Text, { markers: RangeSet<LiteralMarker>; scopes: { from: number; to: number }[] }>();
 
-function literalScopes(markers: RangeSet<LiteralMarker>) {
-  const cached = scopesByMarkers.get(markers);
-  if (cached) return cached;
+function literalScopes(doc: Text, markers: RangeSet<LiteralMarker>) {
+  const cached = scopesByDoc.get(doc);
+  if (cached && cached.markers === markers) return cached.scopes;
   const scopes: { from: number; to: number }[] = [];
-  let open: { from: number; name: string } | null = null;
+  let open: Boundary | null = null;
   for (let cursor = markers.iter(); cursor.value; cursor.next()) {
-    const { name, closing } = cursor.value;
-    if (open) {
-      if (!closing || name !== open.name) continue;
-      scopes.push({ from: open.from, to: cursor.to });
-      open = null;
-    } else if (!closing) open = { from: cursor.from, name };
+    const path: readonly Boundary[] | undefined = open ? cursor.value.resumed.get(open.name) : cursor.value.normal;
+    if (!path) continue;
+    for (const boundary of path) {
+      const from = cursor.from + boundary.from;
+      const to = cursor.from + boundary.to;
+      if (open) {
+        scopes.push({ from: open.from, to });
+        open = null;
+      } else open = { name: boundary.name, from, to };
+    }
   }
   if (open) scopes.push({ from: open.from, to: Infinity });
-  scopesByMarkers.set(markers, scopes);
+  scopesByDoc.set(doc, { markers, scopes });
   return scopes;
 }
 
@@ -113,7 +136,7 @@ export function indexedLatexOpaqueAt(state: EditorState, position: number): bool
   const markers = state.field(latexPairLiteralIndex, false);
   if (!markers) return null;
   const { doc } = state;
-  const scopes = literalScopes(markers);
+  const scopes = literalScopes(doc, markers);
   let low = 0, high = scopes.length;
   while (low < high) {
     const mid = (low + high) >>> 1;

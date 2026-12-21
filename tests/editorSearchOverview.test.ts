@@ -1,10 +1,10 @@
 // @vitest-environment happy-dom
 import { EditorState, type TransactionSpec } from "@codemirror/state";
-import { type EditorView, type ViewUpdate } from "@codemirror/view";
+import { EditorView, type ViewUpdate } from "@codemirror/view";
 import { SearchQuery, setSearchQuery } from "@codemirror/search";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SearchOverview } from "../src/client/editorSearchOverview";
-import { editorSearchState, setEditorSearchOpen } from "../src/client/editorSearch";
+import { editorSearchState, getEditorSearchMatches, setEditorSearchOpen } from "../src/client/editorSearch";
 
 const openSearchPanel = (view: EditorView) => view.dispatch({ effects: setEditorSearchOpen.of(true) });
 const closeSearchPanel = (view: EditorView) => view.dispatch({ effects: setEditorSearchOpen.of(false) });
@@ -99,5 +99,91 @@ describe("search match overview", () => {
     h.overview.destroy(); h.measure();
     expect(h.overview.dom.isConnected).toBe(false);
     expect(h.positions()).toEqual([]);
+  });
+
+  it("matches exact lineBlockAt bins under line wrapping without dropping bands or scanning linearly", () => {
+    for (const doc of [
+      "x\n".repeat(500) + ("x ".repeat(250) + "\n").repeat(60),
+      ("x ".repeat(250) + "\n").repeat(60) + "x\n".repeat(500)
+    ]) {
+      const parent = document.createElement("div");
+      document.body.append(parent);
+      const view = new EditorView({
+        parent,
+        state: EditorState.create({ doc, extensions: [EditorView.lineWrapping, editorSearchState] })
+      });
+      const requests = new Map<unknown, PendingMeasure>();
+      const height = 400;
+      const scrollHeight = view.contentHeight;
+      Object.defineProperties(view.scrollDOM, {
+        clientHeight: { configurable: true, get: () => height },
+        clientWidth: { configurable: true, get: () => 480 },
+        scrollHeight: { configurable: true, get: () => scrollHeight }
+      });
+      view.dom.getBoundingClientRect = () => ({ top: 0, right: 500 } as DOMRect);
+      view.scrollDOM.getBoundingClientRect = () => ({ top: 0, right: 500, width: 500 } as DOMRect);
+      const lineBlockAt = vi.spyOn(view, "lineBlockAt");
+      vi.spyOn(view, "requestMeasure").mockImplementation((request) => {
+        if (request) requests.set(request.key, request as PendingMeasure);
+      });
+      const overview = new SearchOverview(view);
+      view.dispatch({ effects: [setEditorSearchOpen.of(true), setSearchQuery.of(new SearchQuery({ search: "x", literal: true }))] });
+      overview.update({ state: view.state, startState: view.state, docChanged: false, selectionSet: false, geometryChanged: false, heightChanged: false } as unknown as ViewUpdate);
+      lineBlockAt.mockClear();
+      for (const req of requests.values()) req.write?.(req.read(view), view);
+      const rendered = [...overview.dom.children].map((marker) => Number.parseFloat((marker as HTMLElement).style.top));
+      const callCount = lineBlockAt.mock.calls.length;
+
+      lineBlockAt.mockRestore();
+      const matches = getEditorSearchMatches(view.state);
+      const expected = new Set<number>();
+      for (const start of matches.lineStarts) {
+        const y = view.lineBlockAt(start).top + view.documentPadding.top;
+        expected.add(Math.max(0, Math.min(height - 2, Math.floor(y / scrollHeight * height / 2) * 2)));
+      }
+      expect(rendered).toEqual([...expected].sort((a, b) => a - b));
+      expect(callCount).toBeLessThan(matches.lineStarts.length);
+      overview.destroy();
+      view.destroy();
+    }
+  });
+
+  it("realigns markers on heightChanged even when scrollHeight stays clamped to clientHeight", () => {
+    let lineHeight = 20;
+    let state = EditorState.create({ doc: "a\nb\nc\nd\nmodel", extensions: [editorSearchState] });
+    const dom = document.createElement("div"), scrollDOM = document.createElement("div");
+    dom.append(scrollDOM); document.body.append(dom);
+    const requests = new Map<unknown, PendingMeasure>();
+    Object.defineProperties(scrollDOM, {
+      clientHeight: { get: () => 200 }, clientWidth: { get: () => 480 },
+      scrollHeight: { get: () => 200 }
+    });
+    dom.getBoundingClientRect = () => ({ top: 0, right: 500 } as DOMRect);
+    scrollDOM.getBoundingClientRect = () => ({ top: 0, right: 500, width: 500 } as DOMRect);
+    let overview: SearchOverview;
+    const view = {
+      dom, scrollDOM, documentPadding: { top: 0 }, plugin: () => null,
+      get contentHeight() { return state.doc.lines * lineHeight; },
+      lineBlockAt: (from: number) => ({ top: (state.doc.lineAt(from).number - 1) * lineHeight }),
+      get state() { return state; },
+      requestMeasure(request: PendingMeasure) { requests.set(request.key, request); },
+      dispatch(spec: TransactionSpec) {
+        const startState = state, transaction = state.update(spec); state = transaction.state;
+        overview.update({ state, startState, docChanged: transaction.docChanged, selectionSet: false, geometryChanged: false, heightChanged: false } as ViewUpdate);
+      }
+    } as unknown as EditorView;
+    overview = new SearchOverview(view);
+    const measure = () => { const pending = [...requests.values()]; requests.clear(); pending.forEach((req) => req.write?.(req.read(view), view)); };
+    openSearchPanel(view);
+    view.dispatch({ effects: setSearchQuery.of(new SearchQuery({ search: "model", literal: true })) });
+    measure();
+    expect([...overview.dom.children].map((m) => Number.parseFloat((m as HTMLElement).style.top))).toEqual([80]);
+
+    // Changing line height / folding inside a short doc keeps scrollHeight=200.
+    lineHeight = 30;
+    overview.update({ state, startState: state, docChanged: false, selectionSet: false, geometryChanged: true, heightChanged: true } as ViewUpdate);
+    measure();
+    expect([...overview.dom.children].map((m) => Number.parseFloat((m as HTMLElement).style.top))).toEqual([120]);
+    overview.destroy();
   });
 });

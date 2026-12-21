@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { EditorState, Text, Transaction } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { history, undo } from "@codemirror/commands";
+import { closeBrackets } from "@codemirror/autocomplete";
 import { latexAutoPair, latexAutoPairAtCursor, latexAutoPairInput, latexSkippedBracePair } from "../src/client/latexAutoPairs";
 import { latexEnvironmentBeginStart } from "../src/client/latexFolding";
 import { latexLanguage } from "../src/client/latexLanguage";
@@ -173,6 +174,36 @@ describe("LaTeX auto pairs", () => {
     expect(latexEnvironmentBeginStart(spaced, "\\begin{tabular}   ".length)).toBe(0);
     expect(latexEnvironmentBeginStart(spaced, spaced.line(2).to)).toBeNull();
   });
+
+  it("auto-pairs literal environments at top level and under closeBrackets(), but not inside an enclosing literal block", () => {
+    expect(latexAutoPair("\\begin{verbatim", 15, 15, "}")).toEqual({
+      insert: "\n\t\n\\end{verbatim}", cursorOffset: 2, kind: "environment"
+    });
+    expect(latexAutoPairAtCursor("  \\begin{minted}", 16)).toEqual({
+      insert: "\n  \t\n  \\end{minted}", cursorOffset: 4, kind: "environment"
+    });
+    expect(latexAutoPair("\\begin{verbatim}\n\\begin{verbatim", 32, 32, "}")).toBeNull();
+
+    const state = EditorState.create({
+      doc: "\\begin{verbatim}",
+      selection: { anchor: 15 },
+      extensions: [latexLanguage, latexPairLiteralIndex, latexSkippedBracePair, closeBrackets()]
+    });
+    const stepped = state.update({ changes: { from: 15, to: 16, insert: "}" }, selection: { anchor: 16 }, userEvent: "input.type" });
+    expect(stepped.state.doc.toString()).toBe("\\begin{verbatim}\n  \n\\end{verbatim}");
+  });
+
+  it("reuses the inner end in balanced nested same-name environments without inserting a duplicate, while still closing new nested begins", () => {
+    const balancedNested = "\\begin{itemize}\n  \\item outer\n  \\begin{itemize\n    \\item inner\n  \\end{itemize}\n\\end{itemize}";
+    const innerPos = balancedNested.indexOf("\\begin{itemize\n") + "\\begin{itemize".length;
+    expect(latexAutoPair(balancedNested, innerPos, innerPos, "}")).toBeNull();
+
+    const needsInnerEnd = "\\begin{itemize}\n  \\item outer\n  \\begin{itemize\n\\end{itemize}";
+    const missingPos = needsInnerEnd.indexOf("\\begin{itemize\n") + "\\begin{itemize".length;
+    expect(latexAutoPair(needsInnerEnd, missingPos, missingPos, "}")).toEqual({
+      insert: "\n  \t\n  \\end{itemize}", cursorOffset: 4, kind: "environment"
+    });
+  });
 });
 describe("large-document literal fallback", () => {
   it("coalesces lookbehind for dense edits and skips commented-out markers on a single long line", () => {
@@ -219,5 +250,55 @@ describe("large-document literal fallback", () => {
     const from = state.doc.line(state.doc.lines).from;
     state = state.update({ changes: { from, insert: "\\end{verbatim}\n" } }).state;
     expect(indexedLatexOpaqueAt(state, state.doc.length)).toBe(false);
+  });
+
+  it("resumes real comment and inline parsing only after the raw close actually used", () => {
+    for (const line of [
+      "\\verb| \\end{verbatim} % | \\begin{verbatim}",
+      "\\verb| \\end{verbatim} \\verb| \\begin{verbatim}|"
+    ]) {
+      const header = "\\begin{verbatim}\n";
+      const state = EditorState.create({ doc: header + line + "\nnormal", extensions: [latexPairLiteralIndex] });
+      expect(indexedLatexOpaqueAt(state, state.doc.length)).toBe(false);
+      const withoutHeader = state.update({ changes: { from: 0, to: header.length } }).state;
+      expect(indexedLatexOpaqueAt(withoutHeader, withoutHeader.doc.length)).toBe(true);
+      const restored = withoutHeader.update({ changes: { from: 0, insert: header } }).state;
+      expect(indexedLatexOpaqueAt(restored, restored.doc.length)).toBe(false);
+    }
+  });
+
+  it("keeps a single indexed line for thousands of repeated raw closes across edits", () => {
+    const line = "% " + "\\end{verbatim} ".repeat(4_000);
+    const state = EditorState.create({ doc: line + "\nnormal", extensions: [latexPairLiteralIndex] });
+    expect(state.field(latexPairLiteralIndex).size).toBe(1);
+    const edited = state.update({ changes: { from: line.length, insert: " \\begin{verbatim}" } }).state;
+    expect(indexedLatexOpaqueAt(edited, edited.doc.length)).toBe(false);
+    const opened = edited.update({ changes: { from: 0, insert: "\\begin{verbatim}\n" } }).state;
+    expect(indexedLatexOpaqueAt(opened, opened.doc.length)).toBe(true);
+  });
+
+  it("tracks literal openers after an inline closer preceded by %, \\verb, or another literal \\begin without false positives outside literal blocks", () => {
+    for (const line of [
+      "% \\end{verbatim} \\begin{verbatim}",
+      "\\begin{lstlisting} \\end{verbatim} \\begin{verbatim}",
+      "\\verb| \\end{verbatim} \\begin{verbatim}",
+      "% \\end{lstlisting} \\end{verbatim} \\begin{verbatim}"
+    ]) {
+      const opened = `\\begin{verbatim}\n${line}\ninside second verbatim\n`;
+      const state = EditorState.create({ doc: opened, extensions: [latexPairLiteralIndex] });
+      expect(indexedLatexOpaqueAt(state, opened.indexOf("inside") + 2), line).toBe(true);
+    }
+
+    const commentedOnly = "% \\end{verbatim} \\begin{verbatim}\noutside normal prose\n";
+    const commentedState = EditorState.create({ doc: commentedOnly, extensions: [latexPairLiteralIndex] });
+    expect(indexedLatexOpaqueAt(commentedState, commentedOnly.indexOf("outside") + 2)).toBe(false);
+
+    const nextLineComment = "\\begin{verbatim}\n\\end{verbatim}\n% \\end{verbatim} \\begin{verbatim}\noutside normal prose\n";
+    const nextLineState = EditorState.create({ doc: nextLineComment, extensions: [latexPairLiteralIndex] });
+    expect(indexedLatexOpaqueAt(nextLineState, nextLineComment.indexOf("outside") + 2)).toBe(false);
+
+    const sameLineComment = "\\begin{verbatim}\nbody\n\\end{verbatim} % \\end{verbatim} \\begin{verbatim}\noutside normal prose\n";
+    const sameLineState = EditorState.create({ doc: sameLineComment, extensions: [latexPairLiteralIndex] });
+    expect(indexedLatexOpaqueAt(sameLineState, sameLineComment.indexOf("outside") + 2)).toBe(false);
   });
 });

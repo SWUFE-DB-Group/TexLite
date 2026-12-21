@@ -3,6 +3,7 @@ import { foldUsername } from "../../shared/usernames.js";
 import type { Config } from "../config.js";
 import type { DatabaseConnection, UserRow } from "../db.js";
 import { accountUser, currentUser, requireUser } from "../auth.js";
+import { isSecureRequest } from "../browserOrigin.js";
 import type { CollaborationService } from "../collaboration.js";
 import {
   createSessionToken,
@@ -60,7 +61,7 @@ export function registerAuthRoutes(app: FastifyInstance, context: AuthRouteConte
     const expires = new Date(Date.now() + config.sessionDays * 86_400_000);
     db.prepare("INSERT INTO sessions (id, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)")
       .run(session.digest, user.id, expires.toISOString(), createdAt);
-    const isSecure = request.protocol === "https" || request.headers["x-forwarded-proto"] === "https";
+    const isSecure = isSecureRequest(request);
     const cookiePath = basePathHref(config.basePath);
     reply.setCookie("texlite_session", session.token, {
       path: cookiePath,

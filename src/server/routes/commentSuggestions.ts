@@ -6,17 +6,16 @@ import type { FastifyInstance } from "fastify";
 import { requireUser } from "../auth.js";
 import { accessibleProject, canEdit } from "../projects.js";
 import { apiError, httpError } from "../http.js";
-import { resolveSourcePath } from "../files.js";
 import { isCollaborativeTextFile } from "../collaboration.js";
 import { attachSuggestion, clearSuggestionReview, requestSuggestionReview, suggestionReviewers, suggestionRow, validateSuggestionReplacement } from "../commentSuggestions.js";
-import { commentsForFile, commentsSummaryForProject, now } from "./projectShared.js";
+import { commentsForFile, commentsSummaryForProject, now, readCommentSource, resolveCommentSourcePath } from "./projectShared.js";
 import type { CommentRouteContext } from "./comments.js";
 import type { CommentMutationResult } from "../../shared/comments.js";
 
 export function registerSuggestionRoutes(app: FastifyInstance, context: CommentRouteContext): void {
   const { db, config, collaboration, projectMutations } = context;
-  const result = (projectId: string, commentId: string, filePath: string): CommentMutationResult => {
-    const comment = commentsForFile(db, config, projectId, filePath).find((item) => item.id === commentId)!;
+  const result = (projectId: string, commentId: string, filePath: string, knownRaw?: string): CommentMutationResult => {
+    const comment = commentsForFile(db, config, projectId, filePath, knownRaw).find((item) => item.id === commentId)!;
     collaboration.signalComments(projectId);
     return { change: { kind: "suggestion", commentId, filePath, suggestion: comment.suggestion! }, summary: commentsSummaryForProject(db, projectId) };
   };
@@ -46,15 +45,19 @@ export function registerSuggestionRoutes(app: FastifyInstance, context: CommentR
       } | undefined;
       if (!comment) throw httpError(404, "COMMENT_NOT_FOUND");
       if (comment.author_id !== user.id) throw httpError(403, "COMMENT_EDIT_FORBIDDEN");
-      const absolute = resolveSourcePath(config, id, comment.file_path);
-      if (comment.resolved || comment.orphaned || !isCollaborativeTextFile(comment.file_path) || !fs.existsSync(absolute)) throw httpError(409, "SUGGESTION_SOURCE_CHANGED");
-      const raw = fs.readFileSync(absolute, "utf8");
+      if (comment.resolved || comment.orphaned || !isCollaborativeTextFile(comment.file_path)) throw httpError(409, "SUGGESTION_SOURCE_CHANGED");
+      const snapshot = readCommentSource(config, id, comment.file_path);
+      if (snapshot.error) {
+        if (snapshot.status === 413 || snapshot.status === 400) throw httpError(snapshot.status, snapshot.error);
+        throw httpError(409, "SUGGESTION_SOURCE_CHANGED");
+      }
+      const raw = snapshot.raw;
       const source = editorText(raw);
       upgradeCommentAnchors(db, raw, source, [comment]);
       if (comment.orphaned || createHash("sha256").update(source, "utf8").digest("hex") !== body.sourceHash
         || source.slice(comment.start_offset, comment.end_offset) !== comment.selected_text) throw httpError(409, "SUGGESTION_SOURCE_CHANGED");
       db.transaction(() => attachSuggestion(db, id, commentId, user.id, comment.selected_text, body))();
-      return result(id, commentId, comment.file_path);
+      return result(id, commentId, comment.file_path, raw);
     }, { preflight: () => { if (!accessibleProject(db, id, user)) throw httpError(404, "PROJECT_NOT_FOUND"); } });
   });
 
@@ -84,7 +87,8 @@ export function registerSuggestionRoutes(app: FastifyInstance, context: CommentR
       if (row.status === expected) return result(id, commentId, row.file_path);
       if (row.status !== "pending") throw httpError(409, "SUGGESTION_DECIDED");
       if (action === "accept") {
-        if (!fs.existsSync(resolveSourcePath(config, id, row.file_path))) throw httpError(409, "SUGGESTION_SOURCE_CHANGED");
+        const absolute = resolveCommentSourcePath(config, id, row.file_path);
+        if (!absolute || !fs.existsSync(absolute)) throw httpError(409, "SUGGESTION_SOURCE_CHANGED");
         collaboration.applyCommentSuggestion(id, row.file_path, commentId, user.id);
         if (suggestionRow(db, id, commentId)?.status !== "accepted") throw httpError(409, "SUGGESTION_SOURCE_CHANGED");
       }

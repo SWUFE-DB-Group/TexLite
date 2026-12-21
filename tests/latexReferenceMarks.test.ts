@@ -216,4 +216,22 @@ describe("deferred LaTeX reference marks", () => {
     expect(current.marks().map((mark) => mark.attributes["data-latex-reference-key"])).toEqual(["current"]);
     current.plugin.destroy();
   });
+
+  it("resolves citationAt and resolve at the trailing edge (reference.to) via the syntax fallback during debounce", () => {
+    vi.useFakeTimers();
+    const prefix = "Ordinary prose line with words.\n".repeat(1_500);
+    const tail = "\\cite{knuth1984} and \\hyperref[sec:intro]{Intro}";
+    const source = prefix + tail;
+    const h = harness(source, vi.fn(findLatexReferences), { from: prefix.length, to: source.length }, true);
+    // Invalidate the prefix >32KB before the citation so cache.referenceAt returns null and syntax fallback runs.
+    h.edit({ changes: { from: 0, to: 0, insert: "x" } });
+    const updated = h.view.state.doc.toString();
+    const cite = findLatexReferences(updated).find((ref) => ref.key === "knuth1984")!;
+    const link = findLatexReferences(updated).find((ref) => ref.key === "sec:intro")!;
+    expect(h.plugin.citationAt(cite.from)).toEqual(cite);
+    expect(h.plugin.citationAt(cite.to)).toEqual(cite);
+    expect(h.plugin.resolve(cite)).toEqual(cite);
+    expect(h.plugin.resolve(link)).toEqual(link);
+    h.plugin.destroy();
+  });
 });

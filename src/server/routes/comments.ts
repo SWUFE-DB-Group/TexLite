@@ -6,7 +6,7 @@ import { createSourceAnchor, offsetToLine } from "../anchors.js";
 import type { CollaborationService } from "../collaboration.js";
 import type { Config } from "../config.js";
 import type { DatabaseConnection } from "../db.js";
-import { resolveSourcePath, safeRelativePath } from "../files.js";
+import { safeRelativePath } from "../files.js";
 import { apiError, httpError } from "../http.js";
 import type { ProjectMutationCoordinator } from "../projectMutations.js";
 import { accessibleProject, canEdit } from "../projects.js";
@@ -144,8 +144,7 @@ export function registerCommentRoutes(app: FastifyInstance, context: CommentRout
     const createdAt = now();
     const filePath = safeRelativePath(typeof body.path === "string" ? body.path : "");
     return await projectMutations.runWrite(id, () => {
-      const absolute = resolveSourcePath(config, id, filePath);
-      const snapshot = readCommentSource(config, filePath, absolute);
+      const snapshot = readCommentSource(config, id, filePath);
       if (snapshot.error) return apiError(reply, snapshot.status, snapshot.error);
       const source = editorText(snapshot.raw);
       if (!Number.isInteger(body.startOffset) || !Number.isInteger(body.endOffset)) {

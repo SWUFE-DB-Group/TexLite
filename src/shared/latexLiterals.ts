@@ -135,6 +135,33 @@ export function inlineLatexLiteralEnd(source: string, start: number, end = sourc
   return inlineLatexLiteralSpan(source, start, end)?.end ?? null;
 }
 
+/** Return true only when `start` begins an inline literal whose header was cut off by EOF. */
+export function isIncompleteInlineLatexLiteral(source: string, start: number): boolean {
+  if (source.charCodeAt(start) !== 92 /* \ */) return false;
+  const first = source.charCodeAt(start + 1);
+  if (first !== 118 /* v */ && first !== 86 /* V */ && first !== 108 /* l */ && first !== 109 /* m */) return false;
+  INLINE_LITERAL_COMMAND.lastIndex = start;
+  const command = INLINE_LITERAL_COMMAND.exec(source);
+  if (!command) return false;
+  const name = command[1].replace(/\*$/, "");
+  let position = start + command[0].length;
+  if (position >= source.length) return true;
+  if (name !== "verb" && source[position] === "[") {
+    const options = readInlineGroup(source, position, source.length);
+    if (!options.closed) return options.end === source.length;
+    position = options.end;
+    if (position >= source.length) return true;
+  }
+  if (name === "mintinline") {
+    if (source[position] !== "{") return false;
+    const language = readInlineGroup(source, position, source.length);
+    if (!language.closed) return language.end === source.length;
+    position = language.end;
+    if (position >= source.length) return true;
+  }
+  return false;
+}
+
 /** One reader per scan keeps long-line matches local to this source. */
 export function createInlineLiteralReader(source: string): (start: number) => number | null {
   const cache: LiteralCache = {};
@@ -154,8 +181,9 @@ export function literalEnvironmentClosingMarker(source: string, from: number, at
   if (!match || !isLatexLiteralEnvironment(match[1])) return null;
   const to = from + match[0].length;
   if (literalEndRequiresOwnLine(match[1])) {
+    if (!atLineStart) return null;
     const lineEnd = source.indexOf("\n", to);
-    if (!atLineStart || !/^[ \t\r]*$/.test(source.slice(to, lineEnd < 0 ? source.length : lineEnd))) return null;
+    if (!/^[ \t\r]*$/.test(source.slice(to, lineEnd < 0 ? source.length : lineEnd))) return null;
   }
   return { name: match[1], to };
 }
@@ -304,7 +332,10 @@ export function maskLatexComments(source: string): string {
 }
 
 /** Visit opaque spans in source order, distinguishing environments from inline commands. */
-export function forEachLatexLiteralSpan(source: string, visit: (from: number, to: number, environment: string | null) => void): void {
+export function forEachLatexLiteralSpan(
+  source: string,
+  visit: (from: number, to: number, environment: string | null, closed: boolean) => void
+): void {
   const readLiteral = createInlineLiteralReader(source);
   for (let cursor = 0; cursor < source.length;) {
     const code = source.charCodeAt(cursor);
@@ -319,7 +350,7 @@ export function forEachLatexLiteralSpan(source: string, visit: (from: number, to
     }
     const inlineEnd = readLiteral(cursor);
     if (inlineEnd !== null) {
-      visit(cursor, inlineEnd, null);
+      visit(cursor, inlineEnd, null, true);
       cursor = inlineEnd;
       continue;
     }
@@ -327,7 +358,7 @@ export function forEachLatexLiteralSpan(source: string, visit: (from: number, to
     if (environment) {
       const close = literalEnvironmentEnd(source, environment.to, environment.name);
       const end = close?.to ?? source.length;
-      visit(cursor, end, environment.name);
+      visit(cursor, end, environment.name, close !== null);
       cursor = end;
       continue;
     }

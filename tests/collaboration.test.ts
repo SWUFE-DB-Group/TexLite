@@ -703,8 +703,17 @@ describe("project collaboration", () => {
     const projectId = created.json().project.id as string;
     const connect = vi.spyOn(CollaborationService.prototype, "connect");
     try {
-      for (const origin of [undefined, "null", "invalid", "http://editor.test:5173", "http://other.editor.test:3000", "https://editor.test:3000"]) {
-        const headers = { cookie: adminCookie, host: "editor.test:3000", ...(origin ? { origin } : {}) };
+      for (const headers of [
+        { cookie: adminCookie, host: "editor.test:3000" },
+        { cookie: adminCookie, host: "editor.test:3000", origin: "null" },
+        { cookie: adminCookie, host: "editor.test:3000", origin: "invalid" },
+        { cookie: adminCookie, host: "editor.test:3000", origin: "http://editor.test:5173" },
+        { cookie: adminCookie, host: "editor.test:3000", origin: "http://other.editor.test:3000" },
+        { cookie: adminCookie, host: "editor.test:3000", origin: "https://editor.test:3000" },
+        { cookie: adminCookie, host: "editor.test:8443", origin: "https://editor.test", "x-forwarded-proto": "https" },
+        { cookie: adminCookie, host: "evil.test@editor.test", origin: "https://editor.test", "x-forwarded-proto": "https" },
+        { cookie: adminCookie, host: "editor.test", origin: "https://editor.test/", "x-forwarded-proto": "https" }
+      ]) {
         const closed = new Promise<number>((resolve, reject) => {
           void app.injectWS(`/api/collaboration/${projectId}`, { headers, socket: new Socket() }, {
             onInit: (socket) => {
@@ -714,11 +723,76 @@ describe("project collaboration", () => {
             }
           }).catch(reject);
         });
-        expect(await closed, String(origin)).toBe(1008);
+        expect(await closed, JSON.stringify(headers)).toBe(1008);
       }
       expect(connect).not.toHaveBeenCalled();
+
+      for (const headers of [
+        { cookie: adminCookie, host: "editor.test:443", origin: "https://editor.test", "x-forwarded-proto": "https" },
+        { cookie: adminCookie, host: "editor.test:80", origin: "http://editor.test" },
+        { cookie: adminCookie, host: "Editor.TEST", origin: "https://editor.test", "x-forwarded-proto": "HTTPS" },
+        { cookie: adminCookie, host: "editor.test", origin: "https://editor.test", "x-forwarded-proto": "https, http" },
+        { cookie: adminCookie, host: "[2001:DB8::1]:3000", origin: "http://[2001:db8::1]:3000" }
+      ]) {
+        const opened = await new Promise<WebSocket>((resolve, reject) => {
+          void app.injectWS(`/api/collaboration/${projectId}`, { headers, socket: new Socket() }, {
+            onInit: (socket) => {
+              socket.once("message", () => resolve(socket));
+              socket.once("close", (code) => reject(new Error(`Rejected valid origin ${JSON.stringify(headers)}: ${code}`)));
+              socket.once("error", reject);
+            }
+          }).catch(reject);
+        });
+        await new Promise<void>((resolve) => {
+          opened.once("close", () => resolve());
+          opened.close();
+        });
+      }
     } finally {
       connect.mockRestore();
+    }
+  });
+
+  it("re-syncs a live peer upgraded from read to edit after dropped updates so later edits persist", async () => {
+    const member = await createUser(app, adminCookie, "resync-editor", "Resync Editor");
+    const memberCookie = await login(app, "resync-editor", "reader-password");
+    const created = await app.inject({
+      method: "POST", url: "/api/projects", headers: { cookie: adminCookie }, payload: { name: "Permission resync" }
+    });
+    const projectId = created.json().project.id as string;
+    const membership = `/api/projects/${projectId}/members/${member.id}`;
+    expect((await app.inject({ method: "PUT", url: membership, headers: { cookie: adminCookie }, payload: { permission: "edit" } })).statusCode).toBe(200);
+
+    const [owner, editor] = await Promise.all([
+      TestPeer.connect(app, projectId, adminCookie, { id: "admin", username: "admin", name: "Admin" }),
+      TestPeer.connect(app, projectId, memberCookie, { id: member.id, username: "resync-editor", name: "Resync Editor" })
+    ]);
+    try {
+      const ownerText = owner.doc.getText("source:main.tex");
+      const editorText = editor.doc.getText("source:main.tex");
+      const baseline = ownerText.toString();
+
+      expect((await app.inject({ method: "PUT", url: membership, headers: { cookie: adminCookie }, payload: { permission: "read" } })).statusCode).toBe(200);
+      await waitFor(() => editor.permissionChanges.includes("read"));
+
+      // Simulate an in-flight/kept edit dropped by the server while read-only.
+      editorText.insert(0, "% dropped-while-read\n");
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(ownerText.toString()).toBe(baseline);
+
+      // Re-granting edit must re-sync missing clocks so later edits do not stall in pendingStructs.
+      expect((await app.inject({ method: "PUT", url: membership, headers: { cookie: adminCookie }, payload: { permission: "edit" } })).statusCode).toBe(200);
+      await waitFor(() => editor.permissionChanges.includes("edit"));
+
+      editorText.insert(editorText.length, "\n% post-upgrade-edit\n");
+      expect((await editor.flush()).ok).toBe(true);
+      await waitFor(() => ownerText.toString().includes("% post-upgrade-edit"));
+      const onDisk = fs.readFileSync(path.join(config.projectsDir, projectId, "source", "main.tex"), "utf8");
+      expect(onDisk).toContain("% dropped-while-read");
+      expect(onDisk).toContain("% post-upgrade-edit");
+    } finally {
+      owner.destroy();
+      editor.destroy();
     }
   });
 

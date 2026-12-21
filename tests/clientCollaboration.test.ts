@@ -539,4 +539,38 @@ describe("collaboration in the browser", () => {
     expect(session.getUndoManager("chapters/intro.tex")).not.toBe(intro);
     expect(session.getUndoManager("chapters/sub/body.tex")).not.toBe(body);
   });
+
+  it("clears socket permission authority on disconnect and reconnect, but retains read-only after revocation", () => {
+    const session = openProject();
+    const receivePermission = (permission: string) => {
+      const packet = encoding.createEncoder();
+      encoding.writeVarString(packet, user.id);
+      encoding.writeVarString(packet, permission);
+      receive(session, CollaborationMessageType.Permission, packet);
+    };
+
+    receivePermission("edit");
+    expect(session.serverPermission).toBe("edit");
+    session.provider.emit("status", [{ status: "disconnected" }]);
+    expect(session.serverPermission).toBeNull();
+
+    receivePermission("edit");
+    session.provider.emit("connection-close", [null, session.provider]);
+    expect(session.serverPermission).toBeNull();
+
+    receivePermission("edit");
+    session.provider.emit("connection-error", [new Event("error"), session.provider]);
+    expect(session.serverPermission).toBeNull();
+
+    receivePermission("edit");
+    session.reconnect();
+    expect(session.serverPermission).toBeNull();
+
+    receivePermission("revoked");
+    expect(session.serverPermission).toBe("read");
+    session.provider.emit("status", [{ status: "disconnected" }]);
+    expect(session.serverPermission).toBe("read");
+    session.reconnect();
+    expect(session.serverPermission).toBeNull();
+  });
 });

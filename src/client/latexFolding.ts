@@ -99,17 +99,26 @@ export function latexEnvironmentBeginStart(doc: Text, position: number): number 
   return match && !isEscaped(prefix, match.index) ? start + match.index : null;
 }
 
-function existingEnvironmentOwnsEnd(doc: Text, beginStart: number, name: string): boolean {
+function existingEnvironmentOwnsEnd(doc: Text, beginStart: number, endTo: number, name: string): boolean {
   // Match the same-name depth used by findMatchingLatexEnvironmentEnd.
-  // An unfinished unrelated environment cannot hide an outer owner.
-  let depth = 0;
+  // An unfinished unrelated environment cannot hide an outer owner, and
+  // outer environments own `end` only when too few unmatched closes follow it.
+  let outerDepth = 0;
   for (const command of environmentCommands(doc)) {
     if (command.from >= beginStart) break;
     if (command.name !== name) continue;
-    if (command.kind === "begin") depth++;
-    else if (depth > 0) depth--;
+    if (command.kind === "begin") outerDepth++;
+    else if (outerDepth > 0) outerDepth--;
   }
-  return depth > 0;
+  if (outerDepth === 0) return false;
+  let innerDepth = 0;
+  for (const command of environmentCommands(doc, endTo)) {
+    if (command.name !== name) continue;
+    if (command.kind === "begin") innerDepth++;
+    else if (innerDepth > 0) innerDepth--;
+    else if (--outerDepth === 0) return false;
+  }
+  return true;
 }
 
 /**
@@ -118,6 +127,6 @@ function existingEnvironmentOwnsEnd(doc: Text, beginStart: number, name: string)
  */
 export function findReusableLatexEnvironmentEnd(doc: Text, beginStart: number, afterBegin: number, name: string): { from: number; to: number } | null {
   const end = findMatchingLatexEnvironmentEnd(doc, afterBegin, name);
-  if (!end || existingEnvironmentOwnsEnd(doc, beginStart, name)) return null;
+  if (!end || existingEnvironmentOwnsEnd(doc, beginStart, end.to, name)) return null;
   return end;
 }

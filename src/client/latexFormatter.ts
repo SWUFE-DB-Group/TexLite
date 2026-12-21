@@ -215,13 +215,16 @@ function bodyEnd(text: string): number {
 }
 
 /** Restore selection indentation without changing whitespace in literal code. */
-export function reindentLatexSelection(source: string, formatted: string, prefix = ""): string {
-  if (prefix && latexOpaqueContextAt(prefix, prefix.length) === "literal") return source;
+export function reindentLatexSelection(source: string, formatted: string, prefix = "", protectLiterals = true): string {
+  if (protectLiterals && prefix && latexOpaqueContextAt(prefix, prefix.length) === "literal") return source;
   const end = bodyEnd(source);
   const original = source.slice(0, end);
   const output = formatted.slice(0, bodyEnd(formatted));
   const indent = original.match(/^[\t ]*(?=\S)/m)?.[0] ?? "";
   const newline = source.match(/\r?\n/)?.[0] ?? "\n";
+  if (!protectLiterals) {
+    return output.replace(/\r?\n/g, newline).replace(/^[\t ]*(?=\S)/gm, (spaces) => indent + spaces) + source.slice(end);
+  }
   const reindented = restoreLatexLiteralBlocks(original, output, (prose, cursor) =>
     prose.replace(/\r?\n/g, newline).replace(/^[\t ]*(?=\S)/gm, (spaces, offset) =>
       offset === 0 && cursor > 0 && output[cursor - 1] !== "\n" ? spaces : indent + spaces));

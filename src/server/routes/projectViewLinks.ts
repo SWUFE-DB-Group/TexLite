@@ -6,6 +6,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Config } from "../config.js";
 import type { DatabaseConnection } from "../db.js";
 import type { ProjectMutationCoordinator } from "../projectMutations.js";
+import { isSecureRequest } from "../browserOrigin.js";
 import { requireUser } from "../auth.js";
 import { createSessionToken } from "../security.js";
 import { requireActualProjectOwner } from "./projectShared.js";
@@ -98,7 +99,7 @@ export function registerProjectViewLinkRoutes(app: FastifyInstance, { db, config
       const token = (request.body as { token?: unknown } | null)?.token;
       if (typeof token !== "string") throw httpError(410, "VIEW_LINK_INVALID");
       const row = requireViewLink(db, request, token);
-      const isSecure = request.protocol === "https" || request.headers["x-forwarded-proto"] === "https";
+      const isSecure = isSecureRequest(request);
       reply.setCookie(viewCookieName(row.id), token, { httpOnly: true, sameSite: "strict", secure: isSecure,
         path: withBasePath(config.basePath, `/api/shared/${row.id}`), ...(row.expires_at ? { expires: new Date(row.expires_at) } : {}) });
       return { ok: true };

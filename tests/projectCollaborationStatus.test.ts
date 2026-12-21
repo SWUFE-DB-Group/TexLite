@@ -182,6 +182,39 @@ describe("workspace collaboration connection status", () => {
     }
   );
 
+  it.each([["edit", "read"], ["read", "edit"]] as const)(
+    "accepts refreshed HTTP %s to %s permission after a disconnect clears socket authority",
+    async (initial, next) => {
+      collaboration.hasWritableDraft = true;
+      let replaceWithHttpSnapshot!: (permission: Project["permission"]) => void;
+      function Workspace() {
+        const [permission, setPermission] = useState<Project["permission"]>(initial);
+        replaceWithHttpSnapshot = setPermission;
+        current = useProjectCollaboration(collaboration.client, "main.tex", permission, true, setPermission);
+        return createElement("output", null, current.permission);
+      }
+      await act(async () => root.render(createElement(Workspace)));
+      await connect();
+      await act(async () => {
+        collaboration.serverPermission = initial;
+        collaboration.setPermission(initial);
+      });
+      await act(async () => {
+        collaboration.serverPermission = null;
+        collaboration.transport("disconnected");
+      });
+      await act(async () => replaceWithHttpSnapshot(next));
+      expect(current.permission).toBe(next);
+      expect(container.textContent).toBe(next);
+      expect(collaboration.currentPermission).toBe(next);
+      if (next === "read") {
+        expect(current.permissionDowngrade).toMatchObject({ previous: "edit", localDraftReady: true });
+      } else {
+        expect(current.permissionDowngrade).toBeNull();
+      }
+    }
+  );
+
   it("does not re-open a dismissed downgrade notice when syncing finishes and retains the downgrade across disconnect", async () => {
     collaboration.hasWritableDraft = true;
     function Workspace() {

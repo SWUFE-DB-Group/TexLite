@@ -1,5 +1,5 @@
 import { joinLatexParagraphs } from "./latexParagraphs";
-import { restoreLatexLiteralBlocks } from "./latexFormatterLiterals";
+import { restoreShieldedLatexLiteralBlocks, shieldLatexLiteralBlocks } from "./latexFormatterLiterals";
 import { main } from "tex-fmt";
 import type { TexFmtFailureKind, TexFmtResult } from "./latexFormatterProtocol";
 
@@ -11,9 +11,10 @@ export class LatexFormatterWorkerError extends Error {
 }
 
 export function formatTexSource(source: string, config: string, paragraphPrefix?: string): TexFmtResult {
+  const shielded = shieldLatexLiteralBlocks(source);
   let result: unknown;
   try {
-    result = main(source, config);
+    result = main(shielded.text, config);
   } catch {
     throw new LatexFormatterWorkerError("format", "tex-fmt could not format this source. Check the TOML formatter options.");
   }
@@ -22,7 +23,7 @@ export function formatTexSource(source: string, config: string, paragraphPrefix?
   }
   const logs = "logs" in result && typeof result.logs === "string" ? result.logs : "";
   const output = paragraphPrefix === undefined ? result.output : joinLatexParagraphs(result.output, paragraphPrefix);
-  // tex-fmt can expand tabs and trim trailing spaces even inside code blocks.
-  // All callers (selection, whole file, and compile) use this protected output.
-  return { output: restoreLatexLiteralBlocks(source, output) ?? source, logs };
+  // Shielding prevents tex-fmt from wrapping or mis-closing non-verbatim code
+  // blocks such as minted*, and restores every literal block byte-for-byte.
+  return { output: restoreShieldedLatexLiteralBlocks(source, output, shielded) ?? source, logs };
 }

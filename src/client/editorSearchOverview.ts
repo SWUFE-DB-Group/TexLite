@@ -21,7 +21,8 @@ export class SearchOverview {
 
   update(update: ViewUpdate): void {
     const changed = this.refresh();
-    if (!changed && this.matches && update.geometryChanged) this.measure();
+    if (update.heightChanged) this.geometry = "";
+    if (!changed && this.matches && (update.geometryChanged || update.heightChanged)) this.measure();
   }
 
   destroy(): void { this.destroyed = true; this.dom.remove(); }
@@ -51,27 +52,37 @@ export class SearchOverview {
         const editor = this.view.dom.getBoundingClientRect();
         const rect = scroller.getBoundingClientRect();
         const padding = this.view.documentPadding.top;
-        const geometry = [height, scrollHeight, scroller.clientWidth, padding, editor.top - rect.top, editor.right - rect.right, rect.width].join("/");
+        const contentHeight = this.view.contentHeight ?? "";
+        const geometry = [height, scrollHeight, contentHeight, scroller.clientWidth, padding, editor.top - rect.top, editor.right - rect.right, rect.width].join("/");
         if (geometry === this.geometry) return;
-        const positions = new Set<number>();
+        const positions: number[] = [];
         const starts = this.matches.lineStarts;
-        for (let i = 0; i < starts.length;) {
-          const y = this.view.lineBlockAt(starts[i++]).top + padding;
-          const top = Math.max(0, Math.min(height - 2, Math.floor(y / scrollHeight * height / 2) * 2));
-          positions.add(top);
-          if (top >= height - 2) break;
-          // Jump past every line in this two-pixel bin, including folded
-          // blocks. Sparse queries only need the forward geometry lookup.
-          if (starts.length > height / 2) {
-            const boundary = (top + 2) * scrollHeight / height - padding;
-            const last = this.view.lineBlockAtHeight(boundary - 0.0001).to;
-            let hi = starts.length;
-            while (i < hi) {
-              const mid = (i + hi) >>> 1;
-              if (starts[mid] <= last) i = mid + 1;
-              else hi = mid;
-            }
-          }
+        const maxBin = Math.max(0, height - 2);
+        const binAt = (index: number) => {
+          const y = this.view.lineBlockAt(starts[index]).top + padding;
+          return Math.max(0, Math.min(maxBin, Math.floor(y / scrollHeight * height / 2) * 2));
+        };
+        const pushBin = (bin: number) => {
+          if (positions.length === 0 || positions[positions.length - 1] !== bin) positions.push(bin);
+        };
+        // Line tops are monotonically non-decreasing; divide-and-conquer finds
+        // every occupied two-pixel bin using only lineBlockAt (safe under wrapping).
+        const visit = (lo: number, loBin: number, hi: number, hiBin: number) => {
+          if (hi - lo <= 1 || hiBin - loBin <= 2) return;
+          const mid = (lo + hi) >>> 1;
+          const midBin = binAt(mid);
+          visit(lo, loBin, mid, midBin);
+          pushBin(midBin);
+          visit(mid, midBin, hi, hiBin);
+        };
+        if (starts.length === 1) {
+          pushBin(binAt(0));
+        } else if (starts.length > 1) {
+          const firstBin = binAt(0);
+          const lastBin = binAt(starts.length - 1);
+          pushBin(firstBin);
+          visit(0, firstBin, starts.length - 1, lastBin);
+          pushBin(lastBin);
         }
         // Overlay scrollbars (Safari/touch devices) do not reduce clientWidth.
         const scrollbar = Math.max(6, rect.width - scroller.clientWidth);

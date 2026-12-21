@@ -22,6 +22,7 @@ import {
   type LatexArgumentSpan
 } from "./latexScanner.js";
 import {
+  isIncompleteInlineLatexLiteral,
   literalEnvironmentBegin,
   literalEnvironmentEnd,
   literalEndRequiresOwnLine
@@ -172,7 +173,24 @@ export interface LatexReferenceChunkResult {
 }
 
 const MAX_INCOMPLETE_ROLLBACK = 4_096;
-const INLINE_LITERAL_PREFIX = /\\(?:verb\*?|Verb\*?|lstinline\*?|mintinline\*?)(?![A-Za-z@])/y;
+
+function hasIncompleteReferenceArguments(
+  chunk: string,
+  lastEnd: number,
+  spec: LatexReferenceCommandSpec,
+  cache: LatexArgumentCache
+): boolean {
+  let cursor = skipLatexTrivia(chunk, lastEnd);
+  if (spec.argumentKind === "optional") {
+    return cursor >= chunk.length || chunk[cursor] === "[";
+  }
+  while (chunk[cursor] === "[") {
+    const optional = readLatexBalancedArgument(chunk, cursor, "[", "]", cache);
+    if (!optional) return true;
+    cursor = skipLatexTrivia(chunk, optional.to);
+  }
+  return cursor >= chunk.length || chunk[cursor] === "{";
+}
 
 /**
  * Scan one chunk of a LaTeX document while preserving literal-environment and
@@ -221,6 +239,8 @@ export function scanLatexReferencesChunk(
   }
 
   const cache = createLatexArgumentCache(chunk);
+  // Only a header on the final line can be cut off by the chunk boundary.
+  const lastLineStart = isEndOfDocument ? chunk.length : chunk.lastIndexOf("\n") + 1;
   let exceededRollbackLimit = false;
   const rollbackIfNearEnd = (position: number) => {
     if (isEndOfDocument) return;
@@ -252,9 +272,8 @@ export function scanLatexReferencesChunk(
         index = literalEnd;
         continue;
       }
-      if (!isEndOfDocument) {
-        INLINE_LITERAL_PREFIX.lastIndex = index;
-        if (INLINE_LITERAL_PREFIX.test(chunk)) rollbackIfNearEnd(index);
+      if (index >= lastLineStart && index < safeEnd && isIncompleteInlineLatexLiteral(chunk, index)) {
+        rollbackIfNearEnd(index);
       }
     }
     const command = readLatexCommandAt(chunk, index);
@@ -304,12 +323,9 @@ export function scanLatexReferencesChunk(
       }
       if (!isEndOfDocument) {
         const lastEnd = argumentsFound.at(-1)?.to ?? command.to;
-        if (argumentsFound.length < spec.maximumArguments) {
-          const nextToken = skipLatexTrivia(chunk, lastEnd);
-          if (nextToken >= chunk.length || chunk[nextToken] === "{" || chunk[nextToken] === "[") {
-            rollbackIfNearEnd(command.from);
-            pendingReferenceCommands.push(chunkOffset + command.from);
-          }
+        if (argumentsFound.length < spec.maximumArguments && hasIncompleteReferenceArguments(chunk, lastEnd, spec, cache)) {
+          rollbackIfNearEnd(command.from);
+          pendingReferenceCommands.push(chunkOffset + command.from);
         }
       }
     }

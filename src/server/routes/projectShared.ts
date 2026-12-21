@@ -257,15 +257,37 @@ export function repliesForComment(db: DatabaseConnection, commentId: string) {
   }));
 }
 
+/** A formerly valid parent directory may have been replaced by a file.
+ * Preserve all explicit path validation errors, including symlink rejection. */
+export function resolveCommentSourcePath(config: Config, projectId: string, filePath: string, recorded = false): string | null {
+  try {
+    return recorded ? resolveRecordedSourcePath(config, projectId, filePath) : resolveSourcePath(config, projectId, filePath);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOTDIR") return null;
+    throw error;
+  }
+}
+
 /** Synchronous so anchor validation and the database write cannot be
  * separated by an incoming edit. Never follow a growing file past its size. */
-export function readCommentSource(config: Config, filePath: string, absolute: string) {
-  const stat = fs.statSync(absolute, { throwIfNoEntry: false });
-  if (!stat?.isFile()) return { error: "COMMENT_FILE_NOT_FOUND", status: 404 } as const;
-  if (stat.size > maxCollaborativeFileBytes(config)) return { error: "FILE_TOO_LARGE", status: 413 } as const;
-  if (!isCollaborativeTextFile(filePath)) return { error: "FILE_CONTENT_INVALID", status: 400 } as const;
-  const fd = fs.openSync(absolute, "r");
+export function readCommentSource(config: Config, projectId: string, filePath: string, recorded = false) {
+  const absolute = resolveCommentSourcePath(config, projectId, filePath, recorded);
+  if (absolute === null) return { error: "COMMENT_FILE_NOT_FOUND", status: 404 } as const;
+  let fd: number;
   try {
+    fd = fs.openSync(absolute, "r");
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR" || code === "EISDIR") {
+      return { error: "COMMENT_FILE_NOT_FOUND", status: 404 } as const;
+    }
+    throw error;
+  }
+  try {
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile()) return { error: "COMMENT_FILE_NOT_FOUND", status: 404 } as const;
+    if (stat.size > maxCollaborativeFileBytes(config)) return { error: "FILE_TOO_LARGE", status: 413 } as const;
+    if (!isCollaborativeTextFile(filePath)) return { error: "FILE_CONTENT_INVALID", status: 400 } as const;
     const buffer = Buffer.allocUnsafe(stat.size + 1);
     let length = 0;
     while (length < buffer.length) {
@@ -307,8 +329,7 @@ function commentsForScope(db: DatabaseConnection, config: Config, projectId: str
     byFile.set(row.file_path, comments);
   }
   for (const [name, comments] of byFile) {
-    const absolute = resolveRecordedSourcePath(config, projectId, name);
-    const raw = knownRaw ?? (absolute ? readCommentSource(config, name, absolute).raw : undefined);
+    const raw = knownRaw ?? readCommentSource(config, projectId, name, true).raw;
     // An externally replaced file may now be binary or oversized. Do not
     // migrate its saved anchors against a fabricated empty document.
     if (raw === undefined) continue;

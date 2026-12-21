@@ -660,6 +660,11 @@ export class CollaborationService {
 
     for (const connection of connections) {
       if (permission === "read") this.releaseFormatLeasesForConnection(room, connection);
+      else if (connection.protocolVerified) {
+        // Re-sync before unlocking edits so updates dropped while read-only
+        // cannot leave later edits stranded behind a missing Yjs clock.
+        this.sendSyncStep1(room, connection.socket);
+      }
       send(connection.socket, message);
     }
   }

@@ -118,10 +118,14 @@ export class LatexReferenceMarkPlugin {
   private referenceAt(position: number, matches: (reference: LatexReference) => boolean): LatexReference | null {
     const { state } = this.view;
     const found = this.cache.referenceAt(state.doc, position, matches);
-    if (found || position < 0 || position >= state.doc.length) return found;
+    if (found || position < 0 || position > state.doc.length) return found;
     // After an earlier structural edit there may be no safe prefix near the
     // click. Trust a cursor-local syntax owner, never a raw guess from a tail.
-    const context = latexContextAt(state, position + 1);
+    let context = latexContextAt(state, position);
+    if (context.available && context.region !== "comment" && context.region !== "literal"
+      && context.argument?.commandFrom === undefined && position < state.doc.length) {
+      context = latexContextAt(state, position + 1);
+    }
     if (!context.available || context.region === "comment" || context.region === "literal") return null;
     const from = context.argument?.commandFrom;
     if (from === undefined) return null;

@@ -12,7 +12,7 @@ import { createSessionToken } from "../src/server/security.js";
 import { resolveSourcePath } from "../src/server/files.js";
 import type { Comment } from "../src/shared/comments.js";
 import { createSourceAnchor } from "../src/server/anchors.js";
-import { CollaborationService, collaborationStatePath } from "../src/server/collaboration.js";
+import { CollaborationService, collaborationStatePath, maxCollaborativeFileBytes } from "../src/server/collaboration.js";
 
 let root: string, config: Config, db: DatabaseConnection, app: FastifyInstance, projectId: string;
 const cookies = new Map<string, string>();
@@ -570,5 +570,61 @@ describe("comment suggestion workflow", () => {
     expect(result.json().code).toBe("SUGGESTION_RECOVERY_FAILED");
     expect(source()).toBe(initial.replace("prove", "suggest"));
     expect(db.prepare("SELECT status FROM comment_suggestions WHERE comment_id = ?").get(comment.id)).toEqual({ status: "pending" });
+  });
+
+  it("reports a changed suggestion source if a parent directory became a regular file", async () => {
+    const directory = resolveSourcePath(config, projectId, "chapter");
+    fs.mkdirSync(directory);
+    fs.writeFileSync(path.join(directory, "intro.tex"), initial);
+    const start = initial.indexOf("prove");
+    const created = await request("reader", "POST", "/api/projects/:project/comments", {
+      path: "chapter/intro.tex", content: "Review", startOffset: start, endOffset: start + 5, sourceHash: hash(initial)
+    });
+    expect(created.statusCode, created.body).toBe(201);
+    const commentId = created.json().comment.id;
+    fs.renameSync(directory, directory + "-old");
+    fs.writeFileSync(directory, "replacement");
+    const result = await request("reader", "POST", "/api/projects/:project/comments/" + commentId + "/suggestion", {
+      sourceHash: hash(initial), replacementText: "suggest", reviewerId: "owner"
+    });
+    expect(result.statusCode).toBe(409);
+    expect(result.json().code).toBe("SUGGESTION_SOURCE_CHANGED");
+    expect(db.prepare("SELECT 1 FROM comment_suggestions WHERE comment_id = ?").get(commentId)).toBeUndefined();
+  });
+
+  it("rejects attaching a suggestion cleanly if the target file became a directory, binary, or oversized", async () => {
+    const start = initial.indexOf("prove");
+    const created = await request("reader", "POST", "/api/projects/:project/comments", {
+      path: "main.tex", content: "Plain comment first", startOffset: start, endOffset: start + 5, sourceHash: hash(initial)
+    });
+    expect(created.statusCode, created.body).toBe(201);
+    const commentId = created.json().comment.id as string;
+    const absolute = resolveSourcePath(config, projectId, "main.tex");
+
+    // Replaced by a directory -> 409 SUGGESTION_SOURCE_CHANGED (not 500 EISDIR).
+    fs.unlinkSync(absolute);
+    fs.mkdirSync(absolute);
+    const dirResult = await request("reader", "POST", `/api/projects/:project/comments/${commentId}/suggestion`, {
+      sourceHash: hash(initial), replacementText: "suggest", reviewerId: "owner"
+    });
+    expect(dirResult.statusCode).toBe(409);
+    expect(dirResult.json().code).toBe("SUGGESTION_SOURCE_CHANGED");
+
+    // Replaced by binary bytes -> 400 FILE_CONTENT_INVALID.
+    fs.rmdirSync(absolute);
+    fs.writeFileSync(absolute, Buffer.from([0x00, 0x01, 0x02, 0x03]));
+    const binaryResult = await request("reader", "POST", `/api/projects/:project/comments/${commentId}/suggestion`, {
+      sourceHash: hash(initial), replacementText: "suggest", reviewerId: "owner"
+    });
+    expect(binaryResult.statusCode).toBe(400);
+    expect(binaryResult.json().code).toBe("FILE_CONTENT_INVALID");
+
+    // Replaced by an oversized file -> 413 FILE_TOO_LARGE.
+    fs.writeFileSync(absolute, "a".repeat(maxCollaborativeFileBytes(config) + 16));
+    const largeResult = await request("reader", "POST", `/api/projects/:project/comments/${commentId}/suggestion`, {
+      sourceHash: hash(initial), replacementText: "suggest", reviewerId: "owner"
+    });
+    expect(largeResult.statusCode).toBe(413);
+    expect(largeResult.json().code).toBe("FILE_TOO_LARGE");
   });
 });

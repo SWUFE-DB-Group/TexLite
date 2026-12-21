@@ -16,6 +16,7 @@ export interface LatexAutoPair {
 function lineContext(source: string, from: number, text: string): {
   nextSource: string;
   cursor: number;
+  lineStart: number;
   prefix: string;
   suffix: string;
 } {
@@ -26,6 +27,7 @@ function lineContext(source: string, from: number, text: string): {
   return {
     nextSource,
     cursor,
+    lineStart,
     prefix: nextSource.slice(lineStart, cursor),
     suffix: nextSource.slice(cursor, lineEnd < 0 ? nextSource.length : lineEnd)
   };
@@ -83,7 +85,7 @@ export function latexAutoPair(
   const environment = environmentMatch(context);
   const delimiter = environment ? null : delimiterMatch(context);
   if (!environment && !delimiter) return null;
-  if (latexOpaqueContextAt(context.nextSource, context.cursor)) return null;
+  if (latexOpaqueContextAt(context.nextSource, environment ? context.lineStart + environment[1].length : context.cursor)) return null;
   if (environment) return environmentPair(Text.of(context.nextSource.split("\n")), context.cursor, environment, unit);
   if (delimiter) return delimiterPair(delimiter);
   return null;
@@ -95,7 +97,7 @@ export function latexAutoPairAtCursor(source: string, cursor: number, unit = "\t
   const environment = environmentMatch(context);
   const delimiter = environment ? null : delimiterMatch(context);
   if (!environment && !delimiter) return null;
-  if (latexOpaqueContextAt(context.nextSource, context.cursor)) return null;
+  if (latexOpaqueContextAt(context.nextSource, environment ? context.lineStart + environment[1].length : context.cursor)) return null;
   if (environment) return environmentPair(Text.of(context.nextSource.split("\n")), context.cursor, environment, unit);
   if (delimiter) return delimiterPair(delimiter);
   return null;
@@ -115,7 +117,9 @@ function editorPair(state: EditorState, cursor: number, text: string): LatexAuto
   const environment = environmentMatch(context);
   const delimiter = environment ? null : delimiterMatch(context);
   if (!environment) return delimiter && !opaqueAt(state, cursor) ? delimiterPair(delimiter) : null;
-  if (opaqueAt(state, cursor)) return null;
+  // Check whether \begin itself starts inside an enclosing comment or literal
+  // environment; checking after \begin{verbatim} sees the newly opened literal.
+  if (opaqueAt(state, Math.min(cursor, line.from + environment[1].length))) return null;
   const doc = text ? state.doc.replace(cursor, cursor, Text.of(text.split("\n"))) : state.doc;
   return environmentPair(doc, cursor + text.length, environment, state.facet(indentUnit));
 }

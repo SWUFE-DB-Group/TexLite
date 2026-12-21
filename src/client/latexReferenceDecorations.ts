@@ -80,6 +80,8 @@ export class LatexReferenceViewportCache {
         if (completeViewport && to <= end && result.pendingReferenceCommands?.length) {
           // These ranges are provisional: only publish visible keys, without
           // advancing the safe checkpoint past the command's opening token.
+          const seen = new Set(tail.map((reference) =>
+            `${reference.kind}:${reference.from}:${reference.to}:${reference.command}:${reference.key}`));
           let budget = viewportCommandBudget;
           const starts = result.pendingReferenceCommands;
           for (let index = starts.length - 1, count = 0; index >= 0 && budget > 0 && count < 4; index--, count++) {
@@ -88,7 +90,11 @@ export class LatexReferenceViewportCache {
             if (from + length <= end) continue;
             budget -= length;
             for (const reference of findLatexReferencesForCommand(document.sliceString(from, from + length), from)) {
-              if (reference.from >= this.safeOffset && reference.to <= end) tail.push(reference);
+              if (reference.from < this.safeOffset || reference.to > end) continue;
+              const signature = `${reference.kind}:${reference.from}:${reference.to}:${reference.command}:${reference.key}`;
+              if (seen.has(signature)) continue;
+              seen.add(signature);
+              tail.push(reference);
             }
           }
           tail.sort((a, b) => a.from - b.from || a.to - b.to);

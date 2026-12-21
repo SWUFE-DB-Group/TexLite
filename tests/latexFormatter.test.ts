@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { isFormattableLatexFile, reindentLatexSelection, reloadTexFmt, preloadTexFmt } from "../src/client/latexFormatter";
 import { formatTexSource, LatexFormatterWorkerError } from "../src/client/latexFormatterWorkerCore";
+import { shieldLatexLiteralBlocks, restoreShieldedLatexLiteralBlocks } from "../src/client/latexFormatterLiterals";
 import { calculateLatexTextEdits } from "../src/client/formatterTextEdits";
 
 describe("LaTeX formatting", () => {
@@ -106,6 +107,30 @@ describe("LaTeX formatting", () => {
     expect(output).toContain("\nAfter.\n");
   });
 
+  it.each([undefined, ""])("does not wrap or duplicate minted/minted* code containing embedded end markers or placeholder text (%j)", (prefix) => {
+    const mintedStar = `\\begin{minted*}{python}\ns = "${"word ".repeat(17)}\\end{minted*}\n"\nprint(s)\n# TEXLITE_LITERAL_BLOCK_0__\n\\end{minted*}`;
+    const mintedWrapped = `\\begin{minted}{python}\nx = "\\end{minted}"\ny = "${"word ".repeat(17)}\\end{minted}\n"\n\\end{minted}`;
+    const mintedComment = `\\begin % comment\n{minted}{python}\nz = "${"word ".repeat(17)}\\end{minted}\n"\n\\end{minted}`;
+    const source = `\\begin{document}\n  Before.\n${mintedStar}\n${mintedWrapped}\n${mintedComment}\n  After.\n\\end{document}\n`;
+    const { output } = formatTexSource(source, "", prefix);
+    expect(output).toBe(`\\begin{document}\nBefore.\n${mintedStar}\n${mintedWrapped}\n${mintedComment}\nAfter.\n\\end{document}\n`);
+  });
+
+  it("chooses a fresh placeholder even with long runs of underscores in prose and code", () => {
+    const prefix = "TEXLITE_LITERAL_BLOCK_";
+    const source = prefix + "___\n\\begin{verbatim}\n" + prefix + "_".repeat(32_000) + "\n\\end{verbatim}\n";
+    const shielded = shieldLatexLiteralBlocks(source);
+    expect(source.includes(shielded.marker)).toBe(false);
+    expect(restoreShieldedLatexLiteralBlocks(source, shielded.text, shielded)).toBe(source);
+  });
+
+  it("preserves an unclosed literal environment at EOF without duplicating or losing lines", () => {
+    const unclosed = `\\begin{minted*}{python}\ns = "${"word ".repeat(17)}"\nprint(s)`;
+    const source = `\\begin{document}\n  Before.\n${unclosed}`;
+    const { output } = formatTexSource(source, "");
+    expect(output).toBe(`\\begin{document}\nBefore.\n${unclosed}`);
+  });
+
   it("passes editor TOML options to tex-fmt", () => {
     expect(() => formatTexSource("\\section{Title}\n", "not valid =")).toThrow(LatexFormatterWorkerError);
     try {
@@ -168,5 +193,16 @@ describe("LaTeX formatting", () => {
 
   it("reindents formatted selection output", () => {
     expect(reindentLatexSelection("    \\section{Title}\n", "\\section{Title}\n")).toBe("    \\section{Title}\n");
+  });
+
+  it("does not apply LaTeX literal protection when reindenting BibTeX selections", () => {
+    const bibPrefix = "@article{a,\n  title = {About \\begin{verbatim} in LaTeX},\n  year = {2024}\n}\n";
+    const bibSelection = "  @article{b,title={About \\begin{verbatim} in BibTeX},year={2025}}\r\n";
+    const bibFormatted = "@article{b,\n  title = {About \\begin{verbatim} in BibTeX},\n  year = {2025}\n}\n";
+    expect(reindentLatexSelection(bibSelection, bibFormatted, "", false)).toBe(
+      "  @article{b,\r\n    title = {About \\begin{verbatim} in BibTeX},\r\n    year = {2025}\r\n  }\r\n"
+    );
+    // LaTeX selections with an unclosed literal in the prefix still stay untouched.
+    expect(reindentLatexSelection("  x\n", "x\n", bibPrefix)).toBe("  x\n");
   });
 });

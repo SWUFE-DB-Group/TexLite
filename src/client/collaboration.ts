@@ -189,6 +189,7 @@ export class ProjectCollaboration {
   get persistence(): IndexeddbPersistence { return this.draftPersistence; }
   private permission: Project["permission"] = "read";
   private authority: Project["permission"] | null = null;
+  private accessRevoked = false;
   private activeFile = "";
   private epoch: string | null = null;
   private destroyed = false;
@@ -402,6 +403,7 @@ export class ProjectCollaboration {
       if (userId !== this.user.id) return;
       if (permission === "revoked") {
         const previous = this.permission;
+        this.accessRevoked = true;
         this.authority = "read";
         this.rejectFlushes(new Error("Project access revoked"));
         this.setPermission("read");
@@ -411,6 +413,7 @@ export class ProjectCollaboration {
       }
       if (permission !== "read" && permission !== "edit" && permission !== "owner") return;
       const previous = this.permission;
+      this.accessRevoked = false;
       this.authority = permission;
       this.setPermission(permission);
       if (previous !== permission) {
@@ -514,8 +517,12 @@ export class ProjectCollaboration {
       if (status === "denied") pending.reject(new Error(reason || "Format lease request was denied"));
       else pending.resolve({ status, filePath, token, expiresAt: Number(expiresAtText) });
     };
+    const clearDisconnectedAuthority = () => {
+      if (!this.accessRevoked) this.authority = null;
+    };
     this.provider.on("status", ({ status }) => {
       if (status === "disconnected") {
+        clearDisconnectedAuthority();
         this.directMetadata = false;
         this.providerCompileValue = undefined;
         this.liveCompileStates = {};
@@ -525,6 +532,8 @@ export class ProjectCollaboration {
         this.clearFormatLeaseStates();
       }
     });
+    this.provider.on("connection-close", clearDisconnectedAuthority);
+    this.provider.on("connection-error", clearDisconnectedAuthority);
     this.updateLocalAwareness();
   }
 
@@ -912,6 +921,8 @@ export class ProjectCollaboration {
       return;
     }
     if (this.draftCleanup) return;
+    this.accessRevoked = false;
+    this.authority = null;
     this.rejectFlushes(new Error("Collaboration connection reset"));
     this.provider.disconnect();
     this.provider.connect();

@@ -76,6 +76,15 @@ describe("LaTeX reference viewport cache", () => {
     expect(cache.referencesFor(doc).map((ref) => ref.key)).toEqual(["real"]);
   });
 
+  it("handles dense non-literal commands before a split inline literal on the final line", () => {
+    const prefix = "\\label{x}\\left(".repeat(4_000) + "\\mintinline{tex";
+    const source = prefix + "}|\\cite{hidden}| \\cite{shown}";
+    const { doc } = EditorState.create({ doc: source });
+    const cache = new LatexReferenceViewportCache();
+    cache.referencesThrough(doc, prefix.length, true, true);
+    expect(cache.referencesFor(doc).map((ref) => ref.key)).toEqual(["shown"]);
+  });
+
   it("avoids full fallback on a synchronous lookup across a long comment", () => {
     const source = "\\cite{first}\n%" + "x".repeat(60_000) + "\n\\cite{last}";
     const { doc } = EditorState.create({ doc: source });
@@ -218,5 +227,45 @@ describe("LaTeX reference viewport cache", () => {
       cache.referencesThrough(state.doc, stop);
     }
     expect(cache.referencesFor(state.doc)).toEqual(expected);
+  });
+
+  it("does not pin safeOffset or duplicate keys after macro literal names, 4-arg hyperref, or bracketed prose after multicites", () => {
+    const source = [
+      "\\renewcommand{\\mintinline}{foo}",
+      "\\let\\myverb\\verb",
+      "\\hyperref{https://example.com}{cat}{name}{text}",
+      "\\cites{a}{b} [1]",
+      "\\cite[note] plain text",
+      ...Array.from({ length: 1_200 }, (_, i) => `Ordinary prose line ${i} with \\cite{ref_${i}}.`)
+    ].join("\n");
+    const expected = findLatexReferences(source);
+    const { doc } = EditorState.create({ doc: source });
+    const sliceSpy = vi.spyOn(doc, "sliceString");
+    const cache = new LatexReferenceViewportCache();
+
+    let last: readonly ReturnType<typeof findLatexReferences>[number][] = [];
+    for (let step = 1; step <= 12; step += 1) {
+      const to = Math.floor((source.length * step) / 12);
+      last = cache.referencesThrough(doc, to, true, true);
+      const keys = last.map((ref) => `${ref.from}:${ref.to}:${ref.key}`);
+      expect(new Set(keys).size).toBe(keys.length);
+    }
+    expect(last).toEqual(expected);
+
+    const totalSliced = sliceSpy.mock.calls.reduce(
+      (sum, [from = 0, to = doc.length]) => sum + Math.max(0, to - from),
+      0
+    );
+    expect(totalSliced).toBeLessThan(source.length * 2);
+    sliceSpy.mockRestore();
+  });
+
+  it("deduplicates visible keys when a pending multicite crosses a viewport chunk boundary", () => {
+    const source = `\\cites{first}{second}[see % ${"x".repeat(17_000)}\n]{third}\n\\ref{after}`;
+    const { doc } = EditorState.create({ doc: source });
+    const cache = new LatexReferenceViewportCache();
+    const partial = cache.referencesThrough(doc, 16_384, true, true);
+    expect(partial.map((ref) => ref.key)).toEqual(["first", "second"]);
+    expect(cache.referencesFor(doc)).toEqual(findLatexReferences(source));
   });
 });

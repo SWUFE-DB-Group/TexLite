@@ -728,6 +728,23 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
   };
   const scheduleAutosaveRef = useRef<() => void>(() => undefined);
 
+  const canEditProject = project?.permission !== "read" && collaborationPermission !== "read";
+  const canEditProjectRef = useRef(canEditProject);
+  canEditProjectRef.current = canEditProject;
+
+  useEffect(() => {
+    if (!activeFile) return;
+    if (!canEditProject) {
+      setDirty(false);
+      setSaveState((current) => current === "editor.loading"
+        ? current
+        : (lastSavedAtRef.current ? "editor.savedAt" : "editor.saved"));
+    } else if (saveProgress.current.pending) {
+      setDirty(true);
+      setSaveState((current) => current === "editor.loading" ? current : "editor.pending");
+    }
+  }, [activeFile, canEditProject]);
+
   useEffect(() => {
     collaboration.setActiveFile(activeFile);
     liveDocumentRevisionRef.current += 1;
@@ -767,13 +784,19 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
         if (contentSyncTimer !== null) window.clearTimeout(contentSyncTimer);
         contentSyncTimer = window.setTimeout(flushContentSync, delay);
       }
-      if (transaction?.local && project?.permission !== "read") {
+      if (transaction?.local && canEditProjectRef.current) {
         saveProgress.current.edited();
         setDirty(true);
         setSaveState("editor.pending");
         scheduleAutosaveRef.current();
+      } else if (!canEditProjectRef.current) {
+        setDirty(false);
+        setSaveState(lastSavedAtRef.current ? "editor.savedAt" : "editor.saved");
       } else if (!saveProgress.current.pending) {
         setSaveState(lastSavedAtRef.current ? "editor.savedAt" : "editor.saved");
+      } else if (!transaction) {
+        setDirty(true);
+        setSaveState("editor.pending");
       }
     };
     sharedText.observe(updateContent);
@@ -783,7 +806,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
       if (contentSyncTimer !== null) window.clearTimeout(contentSyncTimer);
       sharedText.unobserve(updateContent);
     };
-  }, [activeFile, collaboration, collaborationSynced, localDraftReady, project?.permission]);
+  }, [activeFile, collaboration, collaborationSynced, localDraftReady]);
 
   const persistPendingEdits = async (onFailure?: (error: unknown) => void): Promise<CollaborationSaveReceipt> => {
     const attempt = saveProgress.current.begin();
@@ -818,7 +841,9 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
     autosaveTimerRef.current = window.setTimeout(() => {
       autosaveTimerRef.current = null;
       setSaveState("editor.saving");
-      void persistPendingEdits(() => setSaveState("editor.saveFailed")).catch(() => undefined);
+      void persistPendingEdits(() => {
+        if (canEditProjectRef.current) setSaveState("editor.saveFailed");
+      }).catch(() => undefined);
     }, 750);
   };
 
@@ -836,13 +861,15 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
     if (!project || project.permission === "read" || collaborationPermission === "read" || !collaborationSynced || !activeFile) return false;
     setSaveState("editor.saving");
     try {
-      await persistPendingEdits((saveError) => {
-        setSaveState("editor.saveFailed");
-        setError(errorMessage(saveError) || t("errors.collaborationUnavailable"));
+      await persistPendingEdits(() => {
+        if (canEditProjectRef.current) setSaveState("editor.saveFailed");
       });
       void loadCompletionIndex();
       return true;
-    } catch {
+    } catch (saveError) {
+      // Explicit actions (compile, copy, delete, manual save) abort when save()
+      // returns false; always surface the error even if topbar status moved on.
+      setError(errorMessage(saveError) || t("errors.collaborationUnavailable"));
       return false;
     }
   };
@@ -1059,9 +1086,10 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
         setError(t("editor.formatSelectionChanged"));
         return;
       }
+      const isBibtex = /\.bib$/i.test(filePath);
       const prefix = sharedText.toString().slice(0, range.startOffset);
       const result = await formatSource(filePath, selectedText, texFmtConfig, joinParagraphLines(filePath) ? prefix : undefined);
-      const formatted = reindentLatexSelection(selectedText, result.formatted, prefix);
+      const formatted = reindentLatexSelection(selectedText, result.formatted, isBibtex ? "" : prefix, !isBibtex);
       await lease.confirm();
       const edits = await createSourceTextEdits(filePath, selectedText, formatted);
       await lease.confirm();
