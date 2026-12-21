@@ -27,9 +27,10 @@ const onDrawioOpen = vi.fn();
 const beforeOpenFile = vi.fn(async () => true);
 const getDrawioLockToken = vi.fn<() => string | undefined>();
 
-function Harness() {
-  const [activeFile, setActiveFile] = useState("main.tex");
-  files = useProjectFiles({ projectId: "project", site, activeFile, dirty: false, save: async () => true,
+const save = vi.fn(async () => true);
+function Harness({ initial = "main.tex", openTabs, dirty = false }: { initial?: string; openTabs?: string[]; dirty?: boolean }) {
+  const [activeFile, setActiveFile] = useState(initial);
+  files = useProjectFiles({ projectId: "project", site, activeFile, openTabs, dirty, save,
     onPathMoved: cursorMemory.move, onPathDeleted: cursorMemory.remove,
     onError, onProject: vi.fn(), beforeOpenFile, getDrawioLockToken, onDrawioOpen, onActiveFile: (value) => { onActiveFile(value); setActiveFile(value); }, onActiveMainFile: vi.fn() });
   return files.newFileKind ? createElement(NewFileDialog, {
@@ -42,6 +43,7 @@ beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   cursorMemory = createSourceCursorMemory("file-tests", "project");
   vi.mocked(api).mockReset(); onError.mockReset(); onActiveFile.mockReset(); onDrawioOpen.mockReset();
+  save.mockReset().mockResolvedValue(true);
   beforeOpenFile.mockReset().mockResolvedValue(true);
   getDrawioLockToken.mockReset();
   vi.mocked(prepareDrawioEditor).mockClear();
@@ -229,6 +231,39 @@ describe("opening suffix-classified project files", () => {
     expect(files.drawioPath).toBeNull(); expect(files.resourcePreview?.kind).toBe("unsupported");
     expect(onDrawioOpen).toHaveBeenCalledOnce();
     expect(prepareDrawioEditor).toHaveBeenCalledOnce();
+  });
+
+  it("switches open tabs offline, aborts obsolete validation and retains resource checks", async () => {
+    await act(async () => root.render(createElement(Harness, { openTabs: ["main.tex", text.path] })));
+    let finish!: () => void;
+    vi.mocked(api).mockImplementationOnce(() => new Promise((resolve) => { finish = () => resolve({}); }));
+    let opening!: Promise<void>;
+    await act(async () => { opening = files.openFile({ ...text, path: "new.tex" }); });
+    await act(async () => files.openFile(text));
+    expect(vi.mocked(api).mock.calls[0][1]?.signal?.aborted).toBe(true);
+    await act(async () => { finish(); await opening; });
+    expect(onActiveFile).toHaveBeenCalledExactlyOnceWith(text.path);
+    await act(async () => files.openFile({ ...text, textContent: false }));
+    expect(files.resourcePreview?.kind).toBe("unsupported");
+    await act(async () => files.openFile({ ...text, size: 6 * 1024 * 1024 }));
+    expect(files.resourcePreview?.kind).toBe("large");
+    expect(api).toHaveBeenCalledOnce();
+  });
+
+  it("renames without an active editor but refuses to move unsaved edits if saving fails", async () => {
+    await act(async () => root.render(createElement(Harness, { key: "empty", initial: "" })));
+    save.mockResolvedValue(false);
+    vi.mocked(api).mockResolvedValueOnce({ path: "other.txt" }).mockResolvedValueOnce({ files: [] }).mockResolvedValueOnce({ project: {} });
+    await act(async () => { files.setMoveEntry(text); files.setMoveName("other.txt"); });
+    await act(async () => files.movePath());
+    expect(save).not.toHaveBeenCalled();
+    expect(api).toHaveBeenCalledWith("/api/projects/project/path", expect.objectContaining({ method: "PATCH" }));
+    vi.mocked(api).mockClear();
+    await act(async () => root.render(createElement(Harness, { key: "dirty", dirty: true })));
+    await act(async () => files.movePathToFolder(text, "chapters"));
+    expect(save).toHaveBeenCalledOnce();
+    expect(api).not.toHaveBeenCalled();
+    expect(onError).toHaveBeenCalled();
   });
 
   it("validates only the selected text file before activating its shared editor", async () => {

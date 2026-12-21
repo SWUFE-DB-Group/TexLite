@@ -78,7 +78,6 @@ export function registerSuggestionRoutes(app: FastifyInstance, context: CommentR
       return row;
     };
     validate();
-    if (action === "accept") await collaboration.prepareSourceEditRoom(id);
     return projectMutations.runWrite(id, () => {
       const row = validate();
       const expected = action === "accept" ? "accepted" : "rejected";
@@ -98,7 +97,7 @@ export function registerSuggestionRoutes(app: FastifyInstance, context: CommentR
         })();
       }
       return result(id, commentId, row.file_path);
-    }, { preflight: () => { validate(); } });
+    }, { prepareSourceEditRoom: action === "accept", preflight: () => { validate(); } });
   });
 
   app.patch("/api/projects/:id/comments/:commentId/suggestion", async (request, reply) => {

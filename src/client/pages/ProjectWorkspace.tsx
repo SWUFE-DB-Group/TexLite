@@ -1103,6 +1103,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
     createFile, addFile, createFolder, uploadFiles, upload, openFile, movePath, movePathToFolder, copyPath, removePath
   } = useProjectFiles({
     projectId,
+    openTabs,
     site,
     activeFile,
     dirty,

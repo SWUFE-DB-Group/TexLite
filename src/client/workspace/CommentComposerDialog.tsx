@@ -2,11 +2,11 @@ import { useEffect, useId, useRef, useState } from "react";
 import { FilePenLine, LoaderCircle } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Modal } from "../Dialog";
-import { MAX_SUGGESTION_LENGTH, type SuggestionDraft } from "../../shared/comments";
+import type { SuggestionDraft } from "../../shared/comments";
 import type { SourceSelection } from "./commentDrafts";
 import { MentionTextarea } from "./MentionTextarea";
 import { SuggestionReviewerPicker, SuggestionTextEditor } from "./SuggestionEditor";
-import { commentSubmission } from "./commentSubmission";
+import { canSuggestEdit, commentSubmission } from "./commentSubmission";
 
 export interface CommentComposerDialogProps {
   open: boolean; projectId: string; ownerId: string; authorId: string;
@@ -25,8 +25,14 @@ export function CommentComposerDialog({ open, projectId, ownerId, authorId, sele
   const [focusEdit, setFocusEdit] = useState(false);
   const editDraft = useRef<SuggestionDraft | null>(null);
   useEffect(() => { if (!open) { setAttempted(false); setFocusEdit(false); editDraft.current = null; } }, [open]);
+  const retarget = () => {
+    editDraft.current = null;
+    setFocusEdit(false);
+    setAttempted(false);
+    onRetarget();
+  };
   const submission = commentSubmission(text, selection.selectedText, suggestion, authorId);
-  const canSuggest = Boolean(selection.selectedText && selection.selectedText.length <= MAX_SUGGESTION_LENGTH);
+  const canSuggest = canSuggestEdit(selection.selectedText);
   const issueKey = submission.issue === "selfReview" ? "errors.codes.SUGGESTION_SELF_REVIEW"
     : submission.issue === "reviewer" ? "commentComposer.chooseReviewer" : canSuggest ? "commentComposer.empty" : "commentComposer.emptyComment";
   const failed = Boolean(error || attempted && submission.issue);
@@ -47,7 +53,7 @@ export function CommentComposerDialog({ open, projectId, ownerId, authorId, sele
         </button></div>
     </>}>
     {draftRestored && <p className="comment-draft-restored"><span>{t("editor.commentDraftRestored")}</span>
-      {canRetarget && <button type="button" disabled={submitting} onClick={onRetarget}>{t("editor.commentDraftUseSelection")}</button>}
+      {canRetarget && <button type="button" disabled={submitting} onClick={retarget}>{t("editor.commentDraftUseSelection")}</button>}
     </p>}
     {selection.selectedText && <section className="comment-compose-original" aria-label={t("commentComposer.original")}>
       <span>{t("commentComposer.original")}</span><blockquote>{selection.selectedText}</blockquote>
@@ -74,7 +80,7 @@ export function CommentComposerDialog({ open, projectId, ownerId, authorId, sele
       {suggestion && <div className="comment-compose-edit-fields" id={`${id}-edit`}><SuggestionTextEditor original={selection.selectedText} replacement={suggestion.replacementText}
         onChange={(replacementText) => onSuggestion({ ...suggestion, replacementText })} disabled={submitting} autoFocus={focusEdit} /></div>}
     </div>}
-    {suggestion && <div className="comment-compose-reviewer"><SuggestionReviewerPicker projectId={projectId} authorId={authorId}
+    {canSuggest && suggestion && <div className="comment-compose-reviewer"><SuggestionReviewerPicker projectId={projectId} authorId={authorId}
       value={suggestion.reviewerId} onChange={(reviewerId) => onSuggestion({ ...suggestion, reviewerId })} disabled={submitting} /></div>}
   </Modal>;
 }

@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FastifyInstance } from "fastify";
+import { ProjectMutationCoordinator } from "../src/server/projectMutations.js";
 import { buildApp } from "../src/server/app.js";
 import { loadConfig, type Config } from "../src/server/config.js";
 import { openDatabase, type DatabaseConnection } from "../src/server/db.js";
@@ -45,6 +46,27 @@ beforeEach(async () => {
 afterEach(async () => { vi.restoreAllMocks(); await app?.close(); db?.close(); fs.rmSync(root, { recursive: true, force: true }); });
 
 describe("project-wide text search", () => {
+  it("prepares the replacement room only after an earlier exclusive operation releases the queue", async () => {
+    const reads = vi.spyOn(ProjectMutationCoordinator.prototype, "runConsistentRead");
+    const body = await replacement("Zou2025", "Smith");
+    const coordinator = reads.mock.contexts[0] as ProjectMutationCoordinator;
+    const prepare = vi.spyOn(CollaborationService.prototype, "prepareSourceEditRoom");
+    const writes = vi.spyOn(ProjectMutationCoordinator.prototype, "runWrite");
+    let entered!: () => void, release!: () => void;
+    const started = new Promise<void>((resolve) => { entered = resolve; });
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const exclusive = coordinator.runExclusive(projectId, "restore", async () => { entered(); await gate; });
+    await started;
+    const response = replace("owner", body).then((result) => result);
+    try {
+      await vi.waitFor(() => expect(writes).toHaveBeenCalledOnce());
+      expect(prepare).not.toHaveBeenCalled();
+    } finally { release(); await exclusive; }
+    expect((await response).statusCode).toBe(200);
+    expect(prepare).toHaveBeenCalledOnce();
+    expect(fs.readFileSync(resolveSourcePath(config, projectId, "main.tex"), "utf8")).toBe("Smith Smitha Smith\r\n");
+  });
+
   it("defaults to case-sensitive whole-word matching", async () => {
     const response = await app.inject({ method: "POST", url: `/api/projects/${projectId}/search`, headers: { cookie: cookies.get("owner")! }, payload: { query: "zou2025" } });
     expect(response.json().matches).toMatchObject([{ column: 18 }]);

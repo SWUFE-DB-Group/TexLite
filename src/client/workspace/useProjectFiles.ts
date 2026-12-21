@@ -71,6 +71,7 @@ interface UseProjectFilesOptions {
   projectId: string;
   site: SiteConfig;
   activeFile: string;
+  openTabs?: readonly string[];
   dirty: boolean;
   save: () => Promise<boolean>;
   onError: (message: string) => void;
@@ -82,7 +83,7 @@ interface UseProjectFilesOptions {
 export type NewFileKind = "text" | "drawio";
 
 export function useProjectFiles({
-  projectId, site, activeFile, dirty, save, onError, onProject, onActiveFile, onActiveMainFile, beforeOpenFile, getDrawioLockToken, onDrawioOpen,
+  projectId, site, activeFile, openTabs, dirty, save, onError, onProject, onActiveFile, onActiveMainFile, beforeOpenFile, getDrawioLockToken, onDrawioOpen,
   onPathMoved, onPathDeleted
 }: UseProjectFilesOptions) {
   const { t } = useTranslation();
@@ -373,6 +374,14 @@ export function useProjectFiles({
       onDrawioOpen?.();
       return;
     }
+    // Open tabs already have a collaborative document. Keep the same
+    // resource checks, diagram close guard and request cancellation above.
+    if (openTabs?.includes(entry.path)) {
+      setResourcePreview(null);
+      setDrawioPath(null);
+      onActiveFile(entry.path);
+      return;
+    }
     const controller = new AbortController();
     resourceRequest.current = controller;
     try {
@@ -398,7 +407,7 @@ export function useProjectFiles({
   };
 
   const relocatePath = async (entry: FileEntry, destinationDirectory: string, destinationName: string) => {
-    if (!(await save())) return null;
+    if (dirty && !(await save())) throw new Error(t("editor.saveFailed"));
     const result = await api<{ path: string }>(`/api/projects/${projectId}/path`, {
       method: "PATCH", body: JSON.stringify({ source: entry.path, destinationDirectory, destinationName })
     });

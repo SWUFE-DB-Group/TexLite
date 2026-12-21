@@ -149,7 +149,10 @@ export function useProjectComments({
   const useCurrentCommentSelection = () => {
     if (submittingComment.current || !commentCandidate || commentCandidate.filePath !== activeFileRef.current) return;
     setCommentDraft(commentCandidate);
-    if (commentText || commentSuggestion) commentDraftStore.setNew({ ...commentCandidate, content: commentText, suggestion: commentSuggestion });
+    // A replacement (including a deletion) belongs to the original range.
+    setCommentSuggestionState(null);
+    if (commentText) commentDraftStore.setNew({ ...commentCandidate, content: commentText, suggestion: null });
+    else commentDraftStore.discardNew(commentCandidate.filePath);
     setCommentDraftRestored(false);
     setCommentError("");
   };

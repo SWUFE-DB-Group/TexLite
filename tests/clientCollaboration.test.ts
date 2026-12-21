@@ -140,6 +140,27 @@ describe("collaboration in the browser", () => {
     expect(duplicate.getText("main.tex").toString()).toBe("Unsaved in the second tab");
   });
 
+  it.each([false, true])("recovers a crashed tab after five minutes and protects a renewed marker (renewed: %s)", async (renewed) => {
+    const first = openProject();
+    first.getText("main.tex").insert(0, "Local draft");
+    const [key] = markerKeys();
+    const marker = JSON.parse(localStorage.getItem(key)!);
+    first.destroy();
+    localStorage.setItem(key, JSON.stringify({ ...marker, activeAt: Date.now() - 301_000 }));
+    const session = openProject();
+    expect(session.hasRecoveredWritableDraft).toBe(false);
+    (session.persistence as unknown as { hydrate(): void }).hydrate();
+    expect(session.hasRecoveredWritableDraft).toBe(true);
+    expect(session.getText("main.tex").toString()).toBe("Local draft");
+    const flush = prepareFlush(session);
+    if (renewed) localStorage.setItem(key, JSON.stringify({ ...marker, activeAt: Date.now() }));
+    flush.acknowledge();
+    await flush.pending;
+    expect(session.hasWritableDraft).toBe(false);
+    expect(session.hasOtherWritableDraft).toBe(renewed);
+    expect(markerKeys()).toHaveLength(renewed ? 1 : 0);
+  });
+
   it("only clears recovered markers after a flush sent after IndexedDB hydration", async () => {
     const first = openProject();
     first.getText("main.tex").insert(0, "Offline edit");

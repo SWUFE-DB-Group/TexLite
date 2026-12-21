@@ -4,6 +4,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FastifyInstance } from "fastify";
+import { ProjectMutationCoordinator } from "../src/server/projectMutations.js";
 import { buildApp } from "../src/server/app.js";
 import { loadConfig, type Config } from "../src/server/config.js";
 import { openDatabase, type DatabaseConnection } from "../src/server/db.js";
@@ -397,7 +398,20 @@ describe("comment suggestion workflow", () => {
     expect(source()).toBe(final);
   });
 
-  it("rechecks the reviewer snapshot after an author edits while the acceptance room is initializing", async () => {
+  it("rechecks the reviewer snapshot after asynchronous room preparation", async () => {
+    const comment = await suggest();
+    const prepare = CollaborationService.prototype.prepareSourceEditRoom;
+    vi.spyOn(CollaborationService.prototype, "prepareSourceEditRoom").mockImplementationOnce(async function (this: CollaborationService, id) {
+      await prepare.call(this, id);
+      db.prepare("UPDATE comment_suggestions SET replacement_text = ? WHERE comment_id = ?").run("indicate", comment.id);
+    });
+    const result = await review(comment);
+    expect(result.statusCode).toBe(409); expect(result.json().code).toBe("SUGGESTION_UPDATED");
+    expect(source()).toBe(initial);
+    expect((await comments())[0].suggestion).toMatchObject({ status: "pending", replacementText: "indicate" });
+  });
+
+  it("queues an author's revision behind an acceptance already preparing its room", async () => {
     const comment = await suggest();
     const prepare = CollaborationService.prototype.prepareSourceEditRoom;
     let entered!: () => void, release!: () => void;
@@ -406,15 +420,18 @@ describe("comment suggestion workflow", () => {
     vi.spyOn(CollaborationService.prototype, "prepareSourceEditRoom").mockImplementationOnce(async function (this: CollaborationService, id) {
       entered(); await gate; await prepare.call(this, id);
     });
+    const writes = vi.spyOn(ProjectMutationCoordinator.prototype, "runWrite");
     const accepting = review(comment).then((response) => response);
+    await preparing;
+    const revision = revise(comment, "indicate").then((response) => response);
     try {
-      await preparing;
-      expect((await revise(comment, "indicate")).statusCode).toBe(200);
+      await vi.waitFor(() => expect(writes).toHaveBeenCalledTimes(2));
+      expect(source()).toBe(initial);
     } finally { release(); }
-    const result = await accepting;
-    expect(result.statusCode).toBe(409); expect(result.json().code).toBe("SUGGESTION_UPDATED");
-    expect(source()).toBe(initial);
-    expect((await comments())[0].suggestion).toMatchObject({ status: "pending", replacementText: "indicate" });
+    expect((await accepting).statusCode).toBe(200);
+    const result = await revision;
+    expect(result.statusCode).toBe(409); expect(result.json().code).toBe("SUGGESTION_DECIDED");
+    expect(source()).toBe(initial.replace("prove", "suggest"));
   });
 
   it("can apply again after exact source and anchor recovery, but not after complete deletion", async () => {

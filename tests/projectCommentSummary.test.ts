@@ -39,6 +39,45 @@ beforeEach(() => {
 });
 afterEach(async () => { await act(async () => root.unmount()); client.clear(); host.remove(); vi.unstubAllGlobals(); });
 
+describe("retargeting a restored comment", () => {
+  it.each([0, 8, 50_001])("keeps the note but drops the previous edit when selecting %i characters", async (length) => {
+    await render();
+    const original = { startOffset: 0, endOffset: 3, selectedText: "old" };
+    const selectedText = "x".repeat(length);
+    const next = { startOffset: 4, endOffset: 4 + length, selectedText };
+    const source = "old " + selectedText;
+    await act(async () => resource.openComment(original, source));
+    await act(async () => resource.setCommentText("Keep note"));
+    await act(async () => resource.setCommentSuggestion({ reviewerId: "owner", replacementText: "replacement" }));
+    await act(async () => resource.closeComment());
+    await act(async () => resource.openComment(next, source));
+    expect(resource.commentDraftCanRetarget).toBe(true);
+    expect(resource.commentSuggestion?.replacementText).toBe("replacement");
+    await act(async () => resource.useCurrentCommentSelection());
+    expect(resource.commentSuggestion).toBeNull();
+    expect(resource.commentDraftStore.getNew(activeFile)).toMatchObject({ selection: next, content: "Keep note", suggestion: null });
+    await act(async () => resource.closeComment());
+    await act(async () => resource.openComment(next, source));
+    expect(resource.commentSuggestion).toBeNull();
+    await act(async () => resource.addComment());
+    const post = apiMock.mock.calls.find(([, options]) => options?.method === "POST");
+    const body = JSON.parse(post![1].body);
+    expect(body).toMatchObject({ ...next, content: "Keep note" });
+    expect(body).not.toHaveProperty("suggestion");
+  });
+
+  it("discards a suggestion-only draft after switching to a different selection", async () => {
+    await render();
+    await act(async () => resource.openComment({ startOffset: 0, endOffset: 3, selectedText: "old" }, "old new"));
+    await act(async () => resource.setCommentSuggestion({ reviewerId: "owner", replacementText: "" }));
+    await act(async () => resource.closeComment());
+    await act(async () => resource.openComment({ startOffset: 4, endOffset: 7, selectedText: "new" }, "old new"));
+    await act(async () => resource.useCurrentCommentSelection());
+    expect(resource.commentDraftStore.getNew(activeFile)).toBeUndefined();
+    expect(resource.commentSuggestion).toBeNull();
+  });
+});
+
 describe("project-wide comment totals", () => {
   it("loads project counts with file comments without eagerly downloading other discussions", async () => {
     await render();

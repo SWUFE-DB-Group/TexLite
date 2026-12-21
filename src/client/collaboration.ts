@@ -129,17 +129,20 @@ export function writableDraftCoveredByFlush(
   return markerGeneration <= flushedGeneration && currentGeneration <= flushedGeneration;
 }
 
+function draftMarkerActive(activeAt: number, now: number): boolean {
+  return activeAt > 0 && now - activeAt <= WRITABLE_DRAFT_ACTIVE_MAX_AGE_MS;
+}
+
 export function writableDraftAvailability(
   markers: ReadonlyArray<{ tabId: string; activeAt: number }>,
   currentTabId: string,
   now: number
 ): { recoverable: boolean; otherActive: boolean } {
-  const active = (activeAt: number) => activeAt > 0 && now - activeAt <= WRITABLE_DRAFT_ACTIVE_MAX_AGE_MS;
   return {
     // An inactive marker still identifies a draft in the shared IndexedDB,
     // but no live tab owns it, so the current tab may explicitly discard it.
-    recoverable: markers.some((marker) => marker.tabId === currentTabId || !active(marker.activeAt)),
-    otherActive: markers.some((marker) => marker.tabId !== currentTabId && active(marker.activeAt))
+    recoverable: markers.some((marker) => marker.tabId === currentTabId || !draftMarkerActive(marker.activeAt, now)),
+    otherActive: markers.some((marker) => marker.tabId !== currentTabId && draftMarkerActive(marker.activeAt, now))
   };
 }
 
@@ -230,8 +233,9 @@ export class ProjectCollaboration {
     // Capture abandoned markers before opening the shared IndexedDB. Once it
     // hydrates, a flush can acknowledge those drafts too, but never an active
     // tab's draft or a draft that has changed since this snapshot.
+    const now = Date.now();
     for (const { key, marker, raw } of this.readWritableDraftMarkers()) {
-      if (marker.activeAt === 0) this.recoveredDraftMarkers.set(key, raw);
+      if (!draftMarkerActive(marker.activeAt, now)) this.recoveredDraftMarkers.set(key, raw);
     }
     this.markDraftTabInactive = (event) => {
       this.setOwnDraftActivity(false);

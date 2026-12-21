@@ -226,9 +226,17 @@ export class ProjectMutationCoordinator {
   async runWrite<T>(
     projectId: string,
     operation: () => Promise<T> | T,
-    options: Pick<ProjectMutationOptions, "preflight"> = {}
+    options: ProjectReadOptions & { prepareSourceEditRoom?: boolean } = {}
   ): Promise<T> {
-    return this.runSerialized(projectId, operation, options);
+    if (!options.prepareSourceEditRoom) return this.runSerialized(projectId, operation, options);
+    return this.runQueued(projectId, async () => {
+      // Hydrate only after acquiring the queue. A preceding restore or idle
+      // eviction can otherwise destroy the room while this write waits.
+      await this.collaboration.prepareSourceEditRoom(projectId);
+      options.preflight?.();
+      this.flushProject(projectId);
+      return operation();
+    }, options);
   }
 
   private async runQueued<T>(

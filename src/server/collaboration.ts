@@ -2517,14 +2517,16 @@ export class CollaborationService {
     this.externalSources.get(room.projectId)?.beforeFlush([...room.dirtyPaths]);
     const startedAt = performance.now();
     const prepared = new Map<string, PreparedDirtyFile>();
-    const rejectedDuringFlush = this.rejectOversizedTexts(room, prepared);
+    this.rejectOversizedTexts(room, prepared);
     this.persistRoomState(room, undefined, true);
     this.clearSaveTimers(room);
     let changed = false;
     const changedPaths: string[] = [];
     const sourceFileSizes: PersistedSourceSize[] = [];
     const failedPaths: string[] = [...room.rejectedPaths];
-    const finalizedPaths = new Set<string>(rejectedDuringFlush);
+    // State-only saves can reject edits before this flush. A subsequent edit
+    // on the same path still needs its history until the write succeeds.
+    const finalizedPaths = new Set(failedPaths.filter((path) => !room.dirtyPaths.has(path)));
     const dirtyPaths = [...room.dirtyPaths];
     for (const filePath of dirtyPaths) {
       if (!room.allowedPaths.has(filePath)) {

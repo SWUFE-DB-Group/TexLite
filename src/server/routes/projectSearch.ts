@@ -62,11 +62,10 @@ export function registerProjectSearchRoutes(app: FastifyInstance, { config, db, 
       return { path: target.path, sourceHash: target.sourceHash, ranges };
     });
     if (totalRanges > PROJECT_SEARCH_MAX_MATCHES) throw httpError(400, "REQUEST_INVALID");
-    await collaboration.prepareSourceEditRoom(id);
     return projectMutations.runWrite(id, () => {
       const plan = prepareProjectReplacement(config, id, options, replacement, targets);
       if (plan.files.length) collaboration.applySourceEdits(id, plan.files, user.id);
       return { replaced: plan.replaced, files: plan.files.length };
-    }, { preflight: () => { requireEditableProject(db, id, user); } });
+    }, { prepareSourceEditRoom: true, preflight: () => { requireEditableProject(db, id, user); } });
   });
 }

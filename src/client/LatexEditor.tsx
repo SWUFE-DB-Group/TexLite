@@ -580,7 +580,7 @@ export function LatexEditor({
     const open = canOpenAgentChange ? { label: t("agents.openReview"), onOpen: (id: string) => onOpenAgentChangeRef.current?.(id) } : undefined;
     editor.dispatch({ effects: setAgentChangeMarks.of(changes.length ? { changes, activeId: activeAgentChangeId, open, restyleOnly: !matches } : null) });
     if (changes.length && !matches) onAgentChangesStaleRef.current?.();
-  }, [agentChanges, activeAgentChangeId, canOpenAgentChange, i18n.resolvedLanguage]);
+  }, [agentChanges, activeAgentChangeId, canOpenAgentChange, filePath, i18n.resolvedLanguage, collaboration?.text, undoManager, cursorMemory]);
 
   useEffect(() => {
     const editor = view.current;

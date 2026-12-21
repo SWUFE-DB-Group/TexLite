@@ -78,6 +78,24 @@ describe("comment composer presentation", () => {
     expect(dialog().querySelector<HTMLSelectElement>("select")!.value).toBe("owner");
   });
 
+  it("clears the collapsed replacement cache when retargeting a note", async () => {
+    function Retarget() {
+      const [selectedText, setSelected] = useState(original);
+      const [suggestion, setSuggestion] = useState<SuggestionDraft | null>(null);
+      return createElement(CommentComposerDialog, { open: true, projectId: "project", ownerId: "owner", authorId: "author",
+        selection: { selectedText, startOffset: 0, endOffset: selectedText.length }, text: "Note", onText: vi.fn(),
+        suggestion, onSuggestion: setSuggestion, submitting: false, error: "", onSubmit, onCancel, onClose,
+        draftRestored: true, canRetarget: true, onRetarget: () => setSelected("New text") });
+    }
+    await act(async () => root.render(withDiscussionQueries(createElement(Retarget), client)));
+    await click('[role="switch"]');
+    await act(async () => change(dialog().querySelector(".comment-compose-edit-fields textarea")!, "Old edit"));
+    await click('[role="switch"]');
+    await click(".comment-draft-restored button");
+    await click('[role="switch"]');
+    expect(dialog().querySelector<HTMLTextAreaElement>(".comment-compose-edit-fields textarea")!.value).toBe("New text");
+  });
+
   it("supports an edit without a handwritten note and keeps all controls locked during submission", async () => {
     await render(); await click('[role="switch"]');
     await act(async () => change(dialog().querySelector(".comment-compose-edit-fields textarea")!, ""));
@@ -91,6 +109,12 @@ describe("comment composer presentation", () => {
 });
 
 describe("comment payload classification", () => {
+  it("never submits a hidden suggestion for an oversized selection", () => {
+    const suggestion = { replacementText: "Old edit", reviewerId: "owner" };
+    expect(commentSubmission("Note", "x".repeat(50_001), suggestion)).toMatchObject({ kind: "commentOnly", edit: null });
+    expect(commentSubmission("Note", "x".repeat(50_000), suggestion).edit).toEqual(suggestion);
+  });
+
   it("drops an unchanged replacement and only requires a reviewer for actual edits", () => {
     expect(commentSubmission("Note", original, null, "author")).toMatchObject({ edit: null, issue: null, kind: "commentOnly" });
     expect(commentSubmission("Note", original, { replacementText: original, reviewerId: "author" }, "author")).toMatchObject({ edit: null, issue: null, kind: "commentOnly" });

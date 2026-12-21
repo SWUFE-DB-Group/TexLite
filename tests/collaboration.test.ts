@@ -2410,6 +2410,12 @@ describe("project collaboration", () => {
       vi.advanceTimersByTime(1_000);
       expect(peer.doc.getText("source:main.tex").toString()).toBe(source);
 
+      const room = (service as unknown as { rooms: Map<string, {
+        pendingEditSegments: { filePath: string }[]; rejectedPaths: Set<string>;
+      }> }).rooms.get(projectId)!;
+      expect(room.rejectedPaths.has("main.tex")).toBe(true);
+      expect(room.pendingEditSegments).toHaveLength(0);
+
       // Releasing the barrier must report ok: false for the rejected path both to caller and browser.
       const barrierReceipt = service.endSnapshotBarrier(projectId);
       expect(barrierReceipt).toMatchObject({ ok: false, failedPaths: ["main.tex"] });

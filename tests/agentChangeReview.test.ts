@@ -2,6 +2,8 @@
 import { act, createElement, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as Y from "yjs";
+import { Awareness } from "y-protocols/awareness";
 import { EditorView } from "@codemirror/view";
 import { api } from "../src/client/api";
 import i18n from "../src/client/i18n";
@@ -62,6 +64,32 @@ describe("agent change marks in the editor", () => {
       onCommentClick: vi.fn(), onSpellCheckReplace: vi.fn(), onReferenceNavigate: vi.fn(), onCursor: vi.fn(),
       onAgentChangesStale: vi.fn()
     };
+  });
+
+  it("reapplies unchanged review data when file, collaboration, undo or language rebuilds the editor", async () => {
+    const doc = new Y.Doc();
+    const text = doc.getText("source:other.tex");
+    text.insert(0, source);
+    const awareness = new Awareness(doc);
+    const undoManager = new Y.UndoManager(text);
+    const expected = [["A stronger", "cm-agent-change cm-agent-change-active"]];
+    try {
+      await render({ agentChanges: { sourceHash: sourceHash(source), changes: [change("a", "A stronger")] }, activeAgentChangeId: "a" });
+      for (const update of [{ filePath: "other.tex" }, { collaboration: { text, awareness } }, { collaboration: { text, awareness, undoManager } }]) {
+        const previous = editor();
+        await render(update);
+        expect(editor()).not.toBe(previous);
+        expect(marked()).toEqual(expected);
+      }
+      const previous = editor();
+      await act(async () => { await i18n.changeLanguage("zh"); });
+      expect(editor()).not.toBe(previous);
+      expect(marked()).toEqual(expected);
+    } finally {
+      await act(async () => root.render(null));
+      undoManager.destroy();
+      doc.destroy();
+    }
   });
 
   it("marks agent text on the revision it was computed for and emphasizes the change shown in the panel", async () => {
