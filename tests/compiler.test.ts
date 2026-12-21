@@ -529,6 +529,50 @@ console.log(JSON.stringify({ count, cwd: process.cwd() }));
     });
     db.close();
   });
+
+  it("prefixes leading-dash mainFile with ./ and sets paranoid Kpathsea open policies", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "texlite-compiler-hardening-"));
+    temporaryRoots.push(root);
+    const config = testConfig(root);
+    const fakeLatexmk = path.join(root, "fake-latexmk.mjs");
+    fs.writeFileSync(fakeLatexmk, [
+      "#!/usr/bin/env node",
+      "import fs from \"node:fs\";",
+      "import path from \"node:path\";",
+      "const output = process.argv.find((argument) => argument.startsWith(\"-outdir=\")).slice(\"-outdir=\".length);",
+      "const main = process.argv.at(-1);",
+      "const basename = path.basename(main, \".tex\");",
+      "fs.mkdirSync(output, { recursive: true });",
+      "fs.writeFileSync(path.join(output, \".meta.json\"), JSON.stringify({",
+      "  args: process.argv.slice(2),",
+      "  openin_any: process.env.openin_any,",
+      "  openout_any: process.env.openout_any",
+      "}));",
+      "fs.writeFileSync(path.join(output, basename + \".pdf\"), \"%PDF-1.4\\n\");"
+    ].join("\n"));
+    fs.chmodSync(fakeLatexmk, 0o700);
+    config.latexmk = fakeLatexmk;
+
+    const projectId = randomUUID();
+    const liveSource = path.join(config.projectsDir, projectId, "source");
+    fs.mkdirSync(liveSource, { recursive: true });
+    const dangerousMain = "-pdflatex=touch_pwned.tex";
+    fs.writeFileSync(path.join(liveSource, dangerousMain), "\\documentclass{article}\\begin{document}x\\end{document}\n");
+
+    const snapshot = await captureCompileSnapshot(config, projectId, randomUUID(), {
+      mainFile: dangerousMain, engine: "pdflatex", latexmkrc: null, extraArgs: []
+    });
+    const result = await compileProject(config, snapshot, dangerousMain, "pdflatex", null);
+    expect(result.ok, result.log).toBe(true);
+    const meta = JSON.parse(fs.readFileSync(path.join(snapshot.outputDir, ".meta.json"), "utf8")) as {
+      args: string[];
+      openin_any: string;
+      openout_any: string;
+    };
+    expect(meta.args.at(-1)).toBe(`./${dangerousMain}`);
+    expect(meta.openin_any).toBe("p");
+    expect(meta.openout_any).toBe("p");
+  });
 });
 
 function testConfig(root: string): Config {

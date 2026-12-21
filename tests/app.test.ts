@@ -921,7 +921,23 @@ It works.
     const rawSource = await app.inject({ method: "GET", url: `/api/projects/${project.id}/file/raw?path=main.tex`, headers: { cookie } });
     expect(rawSource.statusCode).toBe(200);
     expect(rawSource.headers["content-disposition"]).toContain("inline");
+    expect(rawSource.headers["x-content-type-options"]).toBe("nosniff");
+    expect(rawSource.headers["content-security-policy"]).toContain("sandbox");
     expect(rawSource.rawPayload.toString()).toContain("\\documentclass");
+
+    // Inline SVG must be sandboxed to prevent same-origin XSS; raw PDF stays unsandboxed for iframe preview.
+    fs.writeFileSync(path.join(sourceRoot(config, project.id), "evil.svg"), "<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(1)</script></svg>");
+    fs.writeFileSync(path.join(sourceRoot(config, project.id), "figure.pdf"), "%PDF-1.4\n");
+    const rawSvg = await app.inject({ method: "GET", url: `/api/projects/${project.id}/file/raw?path=evil.svg`, headers: { cookie } });
+    expect(rawSvg.statusCode).toBe(200);
+    expect(rawSvg.headers["content-type"]).toBe("image/svg+xml");
+    expect(rawSvg.headers["x-content-type-options"]).toBe("nosniff");
+    expect(rawSvg.headers["content-security-policy"]).toBe("sandbox; default-src 'none'; style-src 'unsafe-inline'");
+    const rawPdf = await app.inject({ method: "GET", url: `/api/projects/${project.id}/file/raw?path=figure.pdf`, headers: { cookie } });
+    expect(rawPdf.statusCode).toBe(200);
+    expect(rawPdf.headers["content-type"]).toBe("application/pdf");
+    expect(rawPdf.headers["x-content-type-options"]).toBe("nosniff");
+    expect(rawPdf.headers["content-security-policy"]).toBeUndefined();
     const cachedPdf = await app.inject({
       method: "GET", url: `/api/projects/${project.id}/pdf`, headers: { cookie, "if-none-match": pdf.headers.etag! }
     });

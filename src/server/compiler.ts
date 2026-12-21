@@ -856,13 +856,16 @@ export async function compileProject(
     `-outdir=${outDir}`
   ];
   if (latexmkrc) args.push("-r", latexmkrc);
-  args.push(...config.extraArgs, mainFile);
+  // Prefix with ./ so a leading-dash mainFile cannot be parsed as a latexmk option.
+  args.push(...config.extraArgs, `./${mainFile}`);
 
   const latexmkStartedAt = performance.now();
   const processResult = await new Promise<{ code: number | null; log: string; cancelled: boolean }>((resolve, reject) => {
     const child = spawnOwnedCommand(config.latexmk, args, {
       cwd,
-      env: { ...process.env, max_print_line: "1000" }
+      // Enforce paranoid Kpathsea open policies (effective for openout_any on
+      // all TeX Live versions and for openin_any on TeX Live <= 2025).
+      env: { ...process.env, max_print_line: "1000", openin_any: "p", openout_any: "p" }
     });
     let log = "";
     let cancelled = false;

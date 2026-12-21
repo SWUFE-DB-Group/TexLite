@@ -357,6 +357,12 @@ export function registerProjectFileRoutes(app: FastifyInstance, context: Project
     const contentType = contentTypes[extension] ?? "application/octet-stream";
     const downloading = query.download === "1";
     reply.header("Content-Type", contentType);
+    reply.header("X-Content-Type-Options", "nosniff");
+    // Uploaded SVGs and raw files must never execute as active same-origin
+    // documents when opened directly; keep PDFs unsandboxed for iframe viewing.
+    if (contentType !== "application/pdf") {
+      reply.header("Content-Security-Policy", "sandbox; default-src 'none'; style-src 'unsafe-inline'");
+    }
     reply.header("Content-Disposition", contentDisposition(path.basename(filePath), downloading ? "attachment" : "inline"));
     reply.header("Cache-Control", "private, no-cache");
     reply.header("Content-Length", fs.statSync(temporaryFile).size);

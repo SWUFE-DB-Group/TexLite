@@ -33,19 +33,121 @@ export function isDifferencePdfFigure(filePath: string): boolean {
   return kind === "image" || kind === "pdf" || /\.eps$/i.test(filePath);
 }
 
+const INCLUDE_COMMAND = /\\(input|include|subfile|(?:sub)?(?:import|inputfrom|includefrom)|verbatiminput\*?|lstinputlisting)(?![A-Za-z])/g;
+
+function skipWhitespace(text: string, index: number): number {
+  while (index < text.length && /\s/.test(text[index])) index += 1;
+  return index;
+}
+
+function readLineBracedArg(text: string, start: number): { value: string; end: number } | null {
+  if (text.charCodeAt(start) !== 123 /* { */) return null;
+  const close = text.indexOf("}", start + 1);
+  if (close < 0) return null;
+  const newline = text.indexOf("\n", start + 1);
+  if (newline >= 0 && newline < close) return null;
+  return { value: text.slice(start + 1, close), end: close + 1 };
+}
+
+function isExternalIncludePath(value: string): boolean {
+  const trimmed = value.trim();
+  if (!trimmed) return false;
+  if (/[\0:]/.test(value) || /^[/\\~]/.test(trimmed)) return true;
+  return value.split(/[/\\]/).some((segment) => segment.trim() === "..");
+}
+
+function assertSafeIncludeArg(text: string, cursor: number, filePath: string): void {
+  const arg = readLineBracedArg(text, skipWhitespace(text, cursor));
+  if (arg && isExternalIncludePath(arg.value)) {
+    throw httpError(422, "HISTORY_DIFF_EXTERNAL_INCLUDE", { path: filePath });
+  }
+}
+
+/**
+ * Check every `{...}` argument that latexdiff's `$brat_n` optional-argument
+ * regex can reach from `[` at `start`. Because `$brat_n` matches `[^\[\]]`
+ * alongside `\[` / `\]`, `\[` can be escaped (0) or literal (+1) and `\]` can
+ * be escaped (0) or close a bracket (-1); tracking the reachable depth interval
+ * [minDepth, maxDepth] covers every possible closing `]` without backtracking.
+ */
+function checkVerbatimOptionalAndArg(
+  text: string,
+  start: number,
+  filePath: string,
+  budget: { remaining: number; lastCloseBracket: number; checkedAllBracketedArgs: boolean }
+): void {
+  if (text.charCodeAt(start) !== 91 /* [ */) {
+    assertSafeIncludeArg(text, start, filePath);
+    return;
+  }
+  if (budget.lastCloseBracket <= start) return;
+  let minDepth = 1;
+  let maxDepth = 1;
+  for (let i = start + 1; i <= budget.lastCloseBracket; i += 1) {
+    if (--budget.remaining < 0) {
+      if (!budget.checkedAllBracketedArgs) {
+        budget.checkedAllBracketedArgs = true;
+        for (let pos = text.indexOf("]", start + 1); pos >= 0; pos = text.indexOf("]", pos + 1)) {
+          assertSafeIncludeArg(text, pos + 1, filePath);
+        }
+      }
+      return;
+    }
+    const ch = text.charCodeAt(i);
+    if (ch === 92 /* \ */ && i + 1 <= budget.lastCloseBracket) {
+      const next = text.charCodeAt(i + 1);
+      if (next === 91 /* [ */) {
+        maxDepth += 1;
+        i += 1;
+        continue;
+      }
+      if (next === 93 /* ] */) {
+        if (minDepth === 1) assertSafeIncludeArg(text, i + 2, filePath);
+        minDepth = Math.max(1, minDepth - 1);
+        i += 1;
+        continue;
+      }
+      continue;
+    }
+    if (ch === 91 /* [ */) {
+      minDepth += 1;
+      maxDepth += 1;
+    } else if (ch === 93 /* ] */) {
+      if (minDepth === 1) assertSafeIncludeArg(text, i + 1, filePath);
+      maxDepth -= 1;
+      if (maxDepth === 0) return;
+      minDepth = Math.max(1, minDepth - 1);
+    }
+  }
+}
+
 /**
  * Unlike TeX, latexdiff's Perl flatten pass does not honour openin_any.
  * Reject path escapes in its literal file-reading commands before invoking it.
  * Commands resolved by TeX itself still use the restrictive Kpathsea policy.
  */
-function checkIncludePaths(text: string, filePath: string): void {
-  const commands = [
-    /\\(?:input|include|subfile)\{([^{}\r\n]*)\}/g,
-    /\\(?:sub)?(?:import|inputfrom|includefrom)\{([^{}\r\n]*)\}\s*\{([^{}\r\n]*)\}/g,
-    /\\(?:verbatiminput\*?|lstinputlisting)\s*(?:\[[^\r\n]*?\]\s*)?\{([^{}\r\n]*)\}/g
-  ];
-  for (const pattern of commands) for (const [, first, second] of text.matchAll(pattern)) {
-    if ([first, second].some((value) => value && /(?:^\s*[/\\]|:|(?:^|[/\\])\.\.(?:[/\\]|$))/.test(value))) {
+export function checkSnapshotDiffIncludePaths(text: string, filePath: string): void {
+  const budget = {
+    remaining: Math.max(4_096, text.length * 4),
+    lastCloseBracket: text.lastIndexOf("]"),
+    checkedAllBracketedArgs: false
+  };
+  for (const match of text.matchAll(INCLUDE_COMMAND)) {
+    const command = match[1];
+    const cursor = skipWhitespace(text, match.index + match[0].length);
+    if (command === "verbatiminput" || command === "verbatiminput*" || command === "lstinputlisting") {
+      checkVerbatimOptionalAndArg(text, cursor, filePath, budget);
+      continue;
+    }
+    if (command === "input" || command === "include" || command === "subfile") {
+      assertSafeIncludeArg(text, cursor, filePath);
+      continue;
+    }
+    const first = readLineBracedArg(text, cursor);
+    if (!first) continue;
+    const second = readLineBracedArg(text, skipWhitespace(text, first.end));
+    if (!second) continue;
+    if (isExternalIncludePath(first.value) || isExternalIncludePath(second.value)) {
       throw httpError(422, "HISTORY_DIFF_EXTERNAL_INCLUDE", { path: filePath });
     }
   }
@@ -107,14 +209,28 @@ export async function renderSnapshotDiff(
   const jobSignal = AbortSignal.any([signal, timeout]);
   const env = { ...process.env, openin_any: "p", openout_any: "p" };
   try {
+    const stashed: Array<{ original: string; stash: string }> = [];
+    const stashRoot = path.join(root, "stash");
+    let stashIndex = 0;
     for (const [dir, manifest] of [[olderDir, before], [newerDir, after]] as const) {
       for (const [filePath, file] of Object.entries(manifest.files)) {
         jobSignal.throwIfAborted();
-        if (!file.textContent && !historyTextCandidate(filePath)) continue;
+        const absolute = path.join(dir, filePath);
+        if (!file.textContent && !historyTextCandidate(filePath)) {
+          // Non-text-candidate assets (images/PDFs/binaries) are not scanned
+          // for include directives; move them aside while latexdiff --flatten
+          // runs so \input{payload.png} cannot smuggle unchecked directives,
+          // then restore them before latexmk compiles the diff.
+          await fs.mkdir(stashRoot, { recursive: true, mode: 0o700 });
+          const stash = path.join(stashRoot, String(stashIndex++));
+          await fs.rename(absolute, stash);
+          stashed.push({ original: absolute, stash });
+          continue;
+        }
         // Limit source bytes read into memory. The latexdiff output has a
         // separate cap and may grow much larger than its input.
         if (file.size > MAX_DIFF_TEX) throw httpError(422, "HISTORY_DIFF_TOO_LARGE");
-        checkIncludePaths(await fs.readFile(path.join(dir, filePath), "utf8"), filePath);
+        checkSnapshotDiffIncludePaths(await fs.readFile(absolute, "utf8"), filePath);
       }
     }
     const diff = await runCommand("latexdiff",
@@ -128,9 +244,13 @@ export async function renderSnapshotDiff(
       throw httpError(422, "HISTORY_DIFF_MARKUP_FAILED", { log: diff.log });
     }
     // Preserve the new main path (including subdirectories and job name) in
-    // the disposable copy. Only supplement images after both snapshot sources
-    // have been compared, so latexdiff cannot read from the live project.
+    // the disposable copy. Restore stashed snapshot assets and supplement live
+    // images only after latexdiff finishes so it cannot read unchecked files.
     await fs.writeFile(path.join(newerDir, newMain), diff.stdout, { signal: jobSignal, mode: 0o600 });
+    for (const entry of stashed) {
+      jobSignal.throwIfAborted();
+      await fs.rename(entry.stash, entry.original);
+    }
     await supplyImages?.(newerDir, jobSignal);
     await fs.mkdir(output, { mode: 0o700 });
     const engine = after.settings.engine;
