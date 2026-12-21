@@ -3,11 +3,15 @@ import type { EditorView, ViewUpdate } from "@codemirror/view";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { findLatexReferences } from "../src/shared/latexReferences";
 import { LatexReferenceMarkPlugin, REFERENCE_SCAN_DELAY_MS, referenceNavigationSettings } from "../src/client/latexReferenceMarks";
+import { latexLanguage } from "../src/client/latexLanguage";
 
 afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); });
 
-function harness(source: string, scan = vi.fn(findLatexReferences), initialWindow = { from: 0, to: source.length }) {
-  let state = EditorState.create({ doc: source, extensions: [referenceNavigationSettings.of({ enabled: true, title: (reference) => reference.key })] });
+function harness(source: string, scan = vi.fn(findLatexReferences), initialWindow = { from: 0, to: source.length }, production = false) {
+  let state = EditorState.create({ doc: source, extensions: [
+    ...(production ? [latexLanguage] : []),
+    referenceNavigationSettings.of({ enabled: true, title: (reference) => reference.key })
+  ] });
   let windows = [initialWindow];
   let plugin: LatexReferenceMarkPlugin;
   const view = {
@@ -21,7 +25,7 @@ function harness(source: string, scan = vi.fn(findLatexReferences), initialWindo
       plugin.update({ state, startState, docChanged: transaction.docChanged, viewportChanged: false, changes: transaction.changes, transactions: [transaction], view } as unknown as ViewUpdate);
     }
   } as unknown as EditorView;
-  plugin = new LatexReferenceMarkPlugin(view, scan);
+  plugin = new LatexReferenceMarkPlugin(view, production ? findLatexReferences : scan);
   return {
     view, plugin, scan,
     edit: (spec: TransactionSpec) => view.dispatch(spec),
@@ -39,6 +43,14 @@ function harness(source: string, scan = vi.fn(findLatexReferences), initialWindo
 }
 
 describe("deferred LaTeX reference marks", () => {
+  it("decorates visible keys whose citation closes well beyond the viewport", () => {
+    const source = "\\cite{first,\n" + Array.from({ length: 600 }, (_, i) => `  other_${i},\n`).join("") + "last}";
+    const h = harness(source, vi.fn(findLatexReferences), { from: 0, to: 20 }, true);
+    const first = findLatexReferences(source)[0]!;
+    expect(h.marks().some((mark) => mark.attributes["data-latex-reference-key"] === "first")).toBe(true);
+    expect(h.plugin.resolve(first)).toEqual(first);
+    h.plugin.destroy();
+  });
   it("coalesces typing and reflow without scanning in the input update", () => {
     vi.useFakeTimers();
     const source = "\\cite{first}\n" + "Research prose.\n".repeat(10_000) + "\\ref{last}\nText";

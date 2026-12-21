@@ -4,6 +4,7 @@ import { indentUnit } from "@codemirror/language";
 import type { EditorView } from "@codemirror/view";
 import { latexOpaqueContextAt } from "../shared/latexLiterals";
 import { isEmptyInlineDollarPairAt, latexContextAt, MAX_LATEX_CONTEXT_LENGTH } from "./latex/context";
+import { indexedLatexOpaqueAt } from "./latexPairLiteralIndex";
 import { findReusableLatexEnvironmentEnd, latexEnvironmentBeginStart, latexEnvironmentTakesArguments } from "./latexFolding";
 
 export interface LatexAutoPair {
@@ -104,7 +105,8 @@ function opaqueAt(state: EditorState, position: number): boolean {
   const context = latexContextAt(state, position);
   if (context.available) return context.region === "literal" || context.region === "comment";
   // With an incomplete syntax tree, never infer literal state from a tail.
-  return position > MAX_LATEX_CONTEXT_LENGTH || !!latexOpaqueContextAt(state.sliceDoc(0, position), position);
+  return indexedLatexOpaqueAt(state, position)
+    ?? (position > MAX_LATEX_CONTEXT_LENGTH || !!latexOpaqueContextAt(state.sliceDoc(0, position), position));
 }
 
 function editorPair(state: EditorState, cursor: number, text: string): LatexAutoPair | null {

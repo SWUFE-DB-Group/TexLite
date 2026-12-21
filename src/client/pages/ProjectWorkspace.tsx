@@ -9,7 +9,7 @@ import { loadEditorPreferences, preferredSpellCheckProvider, saveEditorPreferenc
 import { createLatexTextEdits, formatWithTexFmt, isFormattableLatexFile, isTexFmtError, reindentLatexSelection, type TexFmtFailureKind } from "../latexFormatter";
 import { BibtexFormatterError, createBibtexTextEdits, formatBibtexInWorker } from "../bibtexFormatter";
 import { formatDateTime } from "../dateTime";
-import type { CollaborationSaveReceipt, FormatLease, ProjectCollaboration } from "../collaboration";
+import { CollaborativeEditBudgetError, type CollaborationSaveReceipt, type FormatLease, type ProjectCollaboration } from "../collaboration";
 import { errorMessage } from "../errors";
 import { countPlainText, usesPlainTextCount, type PlainTextCount } from "../workspace/plainTextCount";
 import type { WordCountMode, WorkspaceLayout } from "../workspace/types";
@@ -125,7 +125,10 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
   /** Select a change in the agent panel's review, opening the panel if needed. */
   const [agentReviewFocus, setAgentReviewFocus] = useState<{ id: string; nonce: number } | null>(null);
   currentProjectId.current = projectId;
-  const [project, setProject] = useState<Project | null>(null);
+  const [projectSnapshot, setProject] = useState<Project | null>(null);
+  const serverPermission = collaboration.serverPermission;
+  const project = useMemo(() => projectSnapshot && serverPermission && projectSnapshot.permission !== serverPermission
+    ? { ...projectSnapshot, permission: serverPermission } : projectSnapshot, [projectSnapshot, serverPermission]);
   const compileEngineRequest = useRef<AbortController | null>(null);
   const [changingCompileEngineFor, setChangingCompileEngineFor] = useState<string | null>(null);
   useEffect(() => () => { compileEngineRequest.current?.abort(); }, [projectId]);
@@ -381,7 +384,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
     permissionDowngrade,
     dismissPermissionDowngrade: dismissLocalDraftNotice,
     discardLocalDraft
-  } = useProjectCollaboration(collaboration, activeMainFile, project?.permission ?? "read", project?.id === projectId, updateProjectPermission);
+  } = useProjectCollaboration(collaboration, activeMainFile, projectSnapshot?.permission ?? "read", project?.id === projectId, updateProjectPermission);
 
   const refreshWorkspace = useWorkspaceRefresh(projectId, collaborationStatus);
   const { unreadMentions, mentionsError, markMentionRead, markAllMentionsRead } = useProjectMentions(projectId, commentsRevision, setError,
@@ -929,6 +932,8 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
     }
   };
   const sameFormattingFile = (filePath: string) => !formattingContext.current.drawioPath && activeFileRef.current === filePath;
+  const formattingErrorMessage = (error: unknown) => error instanceof CollaborativeEditBudgetError
+    ? t("editor.formatEditBudget") : errorMessage(error);
   const formatCurrentFile = async (filePath: string, texFmtConfig?: string, retryTarget?: FormattingTarget): Promise<void> => {
     if (!project || project.permission === "read" || !collaborationSynced || formattingRef.current
       || !isFormattableLatexFile(filePath) || !sameFormattingFile(filePath)) return;
@@ -972,7 +977,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
       if (isTexFmtError(formatError)) {
         setFormatterRecovery({ target: { path: filePath, text: sharedText }, kind: formatError.kind, detail: formatError.message });
         setError("");
-      } else setError(t("editor.formatFileFailed", { message: errorMessage(formatError) }));
+      } else setError(t("editor.formatFileFailed", { message: formattingErrorMessage(formatError) }));
     } finally {
       if (lease) await lease.release();
       formattingRef.current = false;
@@ -1012,7 +1017,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
       if (isTexFmtError(formatError)) {
         setFormatterRecovery({ target: { path: filePath, text: sharedText }, kind: formatError.kind, detail: formatError.message });
         setError("");
-      } else setError(t("editor.formatFailedContinue", { message: errorMessage(formatError) }));
+      } else setError(t("editor.formatFailedContinue", { message: formattingErrorMessage(formatError) }));
     } finally {
       if (lease) await lease.release();
       formattingRef.current = false;
@@ -1074,7 +1079,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
       if (isTexFmtError(formatError)) {
         setFormatterRecovery({ target: { path: filePath, text: sharedText, selection: trackedSelection }, kind: formatError.kind, detail: formatError.message });
         setError("");
-      } else setError(t("editor.formatFailed", { message: errorMessage(formatError) }));
+      } else setError(t("editor.formatFailed", { message: formattingErrorMessage(formatError) }));
     } finally {
       if (lease) await lease.release();
       formattingRef.current = false;

@@ -84,6 +84,28 @@ describe("LaTeX formatting", () => {
     });
   });
 
+  it.each([undefined, ""])("preserves complete literal blocks in worker output (paragraph prefix %j)", (prefix) => {
+    const verbatim = "\\begin{verbatim}\n\ta  \n\\end{verbatim}";
+    const minted = "\\begin{minted}{python}\n\tdef foo():  \n\t\treturn True  \n\\end{minted}";
+    const source = "\\begin{document}\n  Before.\n" + verbatim + "\n" + minted + "\n  After.\n\\end{document}\n";
+    const { output } = formatTexSource(source, "", prefix);
+    expect(output).toContain(verbatim);
+    expect(output).toContain(minted);
+    expect(output).toContain("\nBefore.\n");
+    expect(output).toContain("\nAfter.\n");
+  });
+
+  it.each([undefined, ""])("preserves comment-separated headers and minted lines after a false terminator (%j)", (prefix) => {
+    const verbatim = "\\begin% note\n{verbatim}\n\tunaltered  \n\\end{verbatim}";
+    const minted = '\\begin{minted}{python}\nx = "\\end{minted}"\n\t y = 1  \n\\end{minted}';
+    const source = "\\begin{document}\n  Before.\n" + verbatim + "\n" + minted + "\n  After.\n\\end{document}\n";
+    const { output } = formatTexSource(source, "", prefix);
+    expect(output).toContain(verbatim);
+    expect(output).toContain(minted);
+    expect(output).toContain("\nBefore.\n");
+    expect(output).toContain("\nAfter.\n");
+  });
+
   it("passes editor TOML options to tex-fmt", () => {
     expect(() => formatTexSource("\\section{Title}\n", "not valid =")).toThrow(LatexFormatterWorkerError);
     try {

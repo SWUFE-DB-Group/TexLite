@@ -169,6 +169,18 @@ function disposeFileUndoManager(manager: Y.UndoManager): void {
   if (doc.gc && deletions.length) Y.tryGc(Y.mergeDeleteSets(deletions), doc.store, doc.gcFilter);
 }
 
+export class CollaborativeEditBudgetError extends Error {
+  constructor() {
+    super("Too many changes to apply at once without blocking the editor.");
+    this.name = "CollaborativeEditBudgetError";
+  }
+}
+
+// Splitting CRDT items can shift the tail of a client's struct array on
+// every edit. Bound dense edits on fragmented docs before changing any data.
+const MAX_ATOMIC_TEXT_EDIT_GROUPS = 64_000;
+const MAX_ESTIMATED_STRUCT_SHIFTS = 250_000_000;
+
 export class ProjectCollaboration {
   readonly doc = new Y.Doc();
   readonly provider: WebsocketProvider;
@@ -176,6 +188,7 @@ export class ProjectCollaboration {
   private draftPersistence: IndexeddbPersistence;
   get persistence(): IndexeddbPersistence { return this.draftPersistence; }
   private permission: Project["permission"] = "read";
+  private authority: Project["permission"] | null = null;
   private activeFile = "";
   private epoch: string | null = null;
   private destroyed = false;
@@ -388,13 +401,17 @@ export class ProjectCollaboration {
       const permission = decoding.readVarString(decoder);
       if (userId !== this.user.id) return;
       if (permission === "revoked") {
+        const previous = this.permission;
+        this.authority = "read";
         this.rejectFlushes(new Error("Project access revoked"));
+        this.setPermission("read");
         this.provider.disconnect();
-        for (const listener of this.permissionListeners) listener("revoked", this.permission);
+        for (const listener of this.permissionListeners) listener("revoked", previous);
         return;
       }
       if (permission !== "read" && permission !== "edit" && permission !== "owner") return;
       const previous = this.permission;
+      this.authority = permission;
       this.setPermission(permission);
       if (previous !== permission) {
         if (permission === "read") this.rejectFlushes(new Error("Project permission changed to read-only"));
@@ -543,19 +560,53 @@ export class ProjectCollaboration {
   applyTextEdits(filePath: string, edits: ReadonlyArray<{ from: number; to: number; replacement: string }>): void {
     if (this.permission === "read") throw new Error("Read-only collaborators cannot edit source files");
     const text = this.getText(filePath);
-    let previousTo = 0;
-    for (const edit of edits) {
-      if (!Number.isInteger(edit.from) || !Number.isInteger(edit.to) || edit.from < previousTo
-        || edit.to < edit.from || edit.to > text.length) throw new RangeError("Invalid collaborative text edits");
-      previousTo = edit.to;
-    }
-    this.doc.transact(() => {
-      for (let index = edits.length - 1; index >= 0; index -= 1) {
-        const edit = edits[index];
-        if (edit.to > edit.from) text.delete(edit.from, edit.to - edit.from);
-        if (edit.replacement) text.insert(edit.from, edit.replacement.replace(/\r\n?/g, "\n"));
+    let checkedTo = 0;
+    let cursor = 0;
+    let group: { from: number; to: number; inserts: string[] } | undefined;
+    let groups = 0;
+    let insertGroups = 0;
+    const delta: Array<{ retain: number } | { delete: number } | { insert: string }> = [];
+    const flushGroup = () => {
+      if (!group) return;
+      groups++;
+      if (group.from > cursor) delta.push({ retain: group.from - cursor });
+      if (group.to > group.from) delta.push({ delete: group.to - group.from });
+      if (group.inserts.length) {
+        insertGroups++;
+        delta.push({ insert: group.inserts.join("") });
       }
-    });
+      cursor = group.to;
+    };
+    for (const edit of edits) {
+      if (!Number.isInteger(edit.from) || !Number.isInteger(edit.to) || edit.from < checkedTo
+        || edit.to < edit.from || edit.to > text.length) throw new RangeError("Invalid collaborative text edits");
+      checkedTo = edit.to;
+      const replacement = edit.replacement.replace(/\r\n?/g, "\n");
+      if (edit.to === edit.from && !replacement) continue;
+      // Only merge touching edits. Even a retained space can carry a CRDT
+      // anchor; never turn gaps into deletes to reduce the operation count.
+      if (!group || edit.from !== group.to) {
+        flushGroup();
+        group = { from: edit.from, to: edit.to, inserts: [] };
+      } else group.to = edit.to;
+      if (replacement) group.inserts.push(replacement);
+    }
+    flushGroup();
+    if (!delta.length) return;
+    if (groups > MAX_ATOMIC_TEXT_EDIT_GROUPS) throw new CollaborativeEditBudgetError();
+    // Splitting locally authored text can also shift every insert already
+    // appended by this delta, even if the original text was a single item.
+    // Splits in other clients' stores never shift those new local inserts.
+    for (const [client, structs] of this.doc.store.clients) {
+      const tail = structs.length + (client === this.doc.clientID ? insertGroups : 0);
+      if (groups * tail > MAX_ESTIMATED_STRUCT_SHIFTS) throw new CollaborativeEditBudgetError();
+    }
+    // applyDelta walks the Y.Text once, retains unchanged anchor items,
+    // and runs with the same local origin as a direct doc transaction.
+    const undo = this.undoManagers.get(filePath);
+    undo?.stopCapturing();
+    text.applyDelta(delta);
+    undo?.stopCapturing();
   }
 
   get meta(): Y.Map<unknown> {
@@ -594,6 +645,11 @@ export class ProjectCollaboration {
 
   get currentPermission(): Project["permission"] {
     return this.permission;
+  }
+
+  /** Once received, socket permissions take precedence over HTTP snapshots. */
+  get serverPermission(): Project["permission"] | null {
+    return this.authority;
   }
 
   onDraftReady(listener: () => void): () => void {

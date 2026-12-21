@@ -253,17 +253,23 @@ export const verbatimTokenizer = new ExternalTokenizer(
   (input, stack) => {
     const name = stack.context?.name
     if (!name) return
+    // minted's terminator is a line marker, not a substring of a code line.
+    // Keep this in sync with literalEndRequiresOwnLine in latexLiterals.ts.
+    const ownLine = name === 'minted' || name === 'minted*'
+    let leading = false
     for (let offset = 0; ; offset++) {
       const next = input.peek(offset)
-      if (next === -1 || matchesEnvironmentEnd(input, offset, name)) {
+      if (next === -1 || ((!ownLine || leading) && matchesEnvironmentEnd(input, offset, name, ownLine))) {
         return input.acceptToken(VerbatimContent, offset)
       }
+      if (next === CHAR_NEWLINE) leading = true
+      else if (next !== 32 && next !== 9 && next !== 13) leading = false
     }
   },
   { contextual: false }
 )
 
-function matchesEnvironmentEnd(input, offset, name) {
+function matchesEnvironmentEnd(input, offset, name, ownLine = false) {
   if (!matchForward(input, '\\end', offset)) return false
   offset += 4
   while (input.peek(offset) === 32 || input.peek(offset) === 9 || input.peek(offset) === 10) offset++
@@ -272,7 +278,10 @@ function matchesEnvironmentEnd(input, offset, name) {
   if (!matchForward(input, name, offset)) return false
   offset += name.length
   while (input.peek(offset) === 32 || input.peek(offset) === 9 || input.peek(offset) === 10) offset++
-  return input.peek(offset) === CHAR_CLOSE_BRACE
+  if (input.peek(offset++) !== CHAR_CLOSE_BRACE) return false
+  if (!ownLine) return true
+  while (input.peek(offset) === 32 || input.peek(offset) === 9 || input.peek(offset) === 13) offset++
+  return input.peek(offset) === CHAR_NEWLINE || input.peek(offset) === -1
 }
 
 // tokenizer for \href{...} and similar commands

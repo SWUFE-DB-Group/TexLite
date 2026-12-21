@@ -382,6 +382,7 @@
   },
   "chktex": { "recoveryTitle": "ChkTeX is unavailable.", "recoveryHint": " Install ChkTeX on the server and retry, or disable this setting.", "unavailable": "ChkTeX cannot run. Check the server's TeX Live chktex installation and retry.", "enabled": "Run ChkTeX writing checks", "description": "Checks 2 seconds after you stop typing. Suggestions use blue-gray underlines.", "noIssues": "No writing issues found." },
   "editor": {
+    "formatEditBudget": "Too many changes to apply at once without slowing down the editor. Format a smaller selection instead.",
     "resizeComments": "Resize comments panel",
     "resizeFileOutline": "Resize files and outline",
     "vimLoading": "Loading Vim…",

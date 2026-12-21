@@ -81,14 +81,17 @@ cache ownership, source attribution and bibliography scope stay with each caller
 snippet insertion and end-pair reuse stay in the editor. Reference decorations and navigation still use the
 shared scanner; they have not yet been migrated to tree queries.
 The reference-mark view plugin owns a prefix cache and a cancellable 120 ms
-debounce for edits and new viewport coverage. Unaffected visible marks are
+debounce for edits and new viewport coverage. Prefix checkpoints before an
+edit are retained, including the incoming literal-environment state. Unaffected visible marks are
 retained during typing; potentially invalid suffix marks disappear immediately,
 while syntax colors remain tree-driven. Deferred results are document-identity
-checked. Clicks during the debounce revalidate the selected reference, and
+checked. Clicks during the debounce revalidate the selected reference with a
+bounded suffix scan or a syntax-owned command lookup, and
 destroying or disabling a view cancels its pending work.
 Auto-pair input handlers first reuse their line-local environment/delimiter
-predicates. Ordinary input does not flatten the document; real candidates still
-perform the full literal-context and existing-end checks.
+predicates. Ordinary input does not flatten the document. When Lezer has not
+reached the cursor, a sparse literal-marker index is kept current on changed
+lines so environment and escaped/sized delimiter pairing can still work.
 When recovery moves an unfinished known-environment end name outside its
 argument node, an adjacent recovered marker permits the same bounded fallback.
 Completed environments and ordinary prose do not enable this recovery path.

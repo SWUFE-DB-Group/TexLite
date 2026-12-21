@@ -4,6 +4,9 @@ import type { EditorView } from "@codemirror/view";
 import { history, undo } from "@codemirror/commands";
 import { latexAutoPair, latexAutoPairAtCursor, latexAutoPairInput, latexSkippedBracePair } from "../src/client/latexAutoPairs";
 import { latexEnvironmentBeginStart } from "../src/client/latexFolding";
+import { latexLanguage } from "../src/client/latexLanguage";
+import { indexedLatexOpaqueAt, latexPairLiteralIndex } from "../src/client/latexPairLiteralIndex";
+import { latexContextAt } from "../src/client/latex/context";
 
 describe("LaTeX auto pairs", () => {
   it("does not flatten the document for ordinary input or skipped non-candidate braces", () => {
@@ -169,5 +172,52 @@ describe("LaTeX auto pairs", () => {
     const spaced = Text.of(["\\begin{tabular}   ", "\t", "\\end{tabular}"]);
     expect(latexEnvironmentBeginStart(spaced, "\\begin{tabular}   ".length)).toBe(0);
     expect(latexEnvironmentBeginStart(spaced, spaced.line(2).to)).toBeNull();
+  });
+});
+describe("large-document literal fallback", () => {
+  it("coalesces lookbehind for dense edits and skips commented-out markers on a single long line", () => {
+    const line = "  Irregular text.\n";
+    const state = EditorState.create({ doc: line.repeat(12_000), extensions: [latexPairLiteralIndex] });
+    const edit = state.update({ changes: Array.from({ length: 12_000 }, (_, index) => ({
+      from: index * line.length, to: index * line.length + 2
+    })) });
+    const slices = vi.spyOn(edit.newDoc, "sliceString");
+    expect(indexedLatexOpaqueAt(edit.state, edit.newDoc.length)).toBe(false);
+    expect(slices.mock.calls.length).toBeLessThan(8);
+
+    const commented = EditorState.create({ doc: "% " + "\\begin{minted}".repeat(10_000) + "\nAvailable",
+      extensions: [latexPairLiteralIndex] });
+    expect(commented.field(latexPairLiteralIndex).size).toBe(0);
+    expect(indexedLatexOpaqueAt(commented, commented.doc.length)).toBe(false);
+  });
+
+  it("keeps quoted minted end markers opaque in the index and the real language", () => {
+    const source = '\\begin{minted}{python}\nx = "\\end{minted}"\n    inside\n\\end{minted}\noutside';
+    const state = EditorState.create({ doc: source, extensions: [latexLanguage, latexPairLiteralIndex] });
+    const inside = source.indexOf("inside") + 2;
+    expect(indexedLatexOpaqueAt(state, inside)).toBe(true);
+    expect(latexContextAt(state, inside).region).toBe("literal");
+    expect(indexedLatexOpaqueAt(state, source.length)).toBe(false);
+  });
+  it("pairs immediately near the end of an unparsed document using the marker index", () => {
+    const source = "Ordinary prose.\n".repeat(50_000) + "\\left";
+    let state = EditorState.create({ doc: source, selection: { anchor: source.length }, extensions: [latexLanguage, latexPairLiteralIndex] });
+    const view = { get state() { return state; }, composing: false, dispatch(tr: Transaction) { state = tr.state; } } as unknown as EditorView;
+    expect(latexAutoPairInput(view, source.length, source.length, "(", () => state.update({
+      changes: { from: source.length, insert: "(" }, selection: { anchor: source.length + 1 }, userEvent: "input.type"
+    }))).toBe(true);
+    expect(state.sliceDoc(state.doc.line(state.doc.lines).from)).toBe(String.raw`\left(\right)`);
+  });
+
+  it("tracks literal boundaries after insertions, including a marker split over multiple lines", () => {
+    const prefix = "% \\begin{minted}\n\\verb|\\begin{verbatim}|\n";
+    const source = prefix + "Ordinary prose.\n".repeat(50_000) + "\\left";
+    let state = EditorState.create({ doc: source, extensions: [latexPairLiteralIndex] });
+    expect(indexedLatexOpaqueAt(state, state.doc.length)).toBe(false);
+    state = state.update({ changes: { from: prefix.length, insert: "\\begin% comment }\n{verbatim}\n" } }).state;
+    expect(indexedLatexOpaqueAt(state, state.doc.length)).toBe(true);
+    const from = state.doc.line(state.doc.lines).from;
+    state = state.update({ changes: { from, insert: "\\end{verbatim}\n" } }).state;
+    expect(indexedLatexOpaqueAt(state, state.doc.length)).toBe(false);
   });
 });

@@ -377,6 +377,7 @@
   },
   "chktex": { "recoveryTitle": "ChkTeX 不可用。", "recoveryHint": " 请在服务器安装 ChkTeX 后重试，或关闭此设置。", "unavailable": "ChkTeX 无法运行，请检查服务器的 TeX Live chktex 安装后重试。", "enabled": "启用 ChkTeX 写作检查", "description": "停止输入 2 秒后检查，以蓝灰色下划线标记建议。", "noIssues": "未发现写作问题。" },
   "editor": {
+    "formatEditBudget": "一次应用这些修改可能会让编辑器卡顿。请选取较小的范围分段格式化。",
     "resizeComments": "调整批注面板宽度",
     "resizeFileOutline": "调整文件树与大纲高度",
     "vimLoading": "正在加载 Vim…",

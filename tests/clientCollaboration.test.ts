@@ -5,7 +5,7 @@ import * as encoding from "lib0/encoding";
 import * as decoding from "lib0/decoding";
 import * as Y from "yjs";
 import { clearDocument } from "y-indexeddb";
-import { ProjectCollaboration, writableDraftAvailability, writableDraftCoveredByFlush } from "../src/client/collaboration";
+import { CollaborativeEditBudgetError, ProjectCollaboration, writableDraftAvailability, writableDraftCoveredByFlush } from "../src/client/collaboration";
 import { clearCollaborationDraftCache } from "../src/client/collaborationDraftCache";
 import type { User } from "../src/client/types";
 import { COLLABORATION_PROTOCOL_VERSION, CollaborationMessageType } from "../src/shared/collaborationProtocol";
@@ -119,6 +119,93 @@ describe("client collaboration draft generations", () => {
 });
 
 describe("collaboration in the browser", () => {
+  it("coalesces touching edits without replacing retained whitespace or text", () => {
+    const session = openProject();
+    const text = session.getText("main.tex");
+    text.insert(0, "abcd   WXYZ");
+    const anchor = Y.createRelativePositionFromTypeIndex(text, 5);
+    const apply = vi.spyOn(text, "applyDelta");
+    session.applyTextEdits("main.tex", [
+      { from: 0, to: 2, replacement: "a" }, { from: 2, to: 4, replacement: "b" },
+      { from: 7, to: 9, replacement: "Y" }, { from: 9, to: 11, replacement: "Z" }
+    ]);
+    expect(apply).toHaveBeenCalledExactlyOnceWith([{ delete: 4 }, { insert: "ab" },
+      { retain: 3 }, { delete: 4 }, { insert: "YZ" }]);
+    expect(text.toString()).toBe("ab   YZ");
+    expect(Y.createAbsolutePositionFromRelativePosition(anchor, session.doc)?.index).toBe(3);
+  });
+
+  it("budgets inserts created during a dense rewrite of a single local item", () => {
+    const session = openProject();
+    const text = session.getText("main.tex");
+    const source = "ab".repeat(24_000);
+    text.insert(0, source);
+    const undo = session.getUndoManager("main.tex");
+    const edits = Array.from({ length: 24_000 }, (_, index) => ({
+      from: index * 2, to: index * 2 + 1, replacement: "x"
+    }));
+    const apply = vi.spyOn(text, "applyDelta");
+    expect(() => session.applyTextEdits("main.tex", edits)).toThrow(CollaborativeEditBudgetError);
+    expect(apply).not.toHaveBeenCalled();
+    expect(text.toString()).toBe(source);
+    expect(undo.undoStack).toHaveLength(0);
+  });
+
+  it("rejects overly dense edits on fragmented documents before mutating the source or undo history", () => {
+    const session = openProject();
+    const text = session.getText("main.tex");
+    const line = "  anchored  text..\n";
+    const count = 12_000;
+    text.insert(0, line.repeat(count));
+    // Simulate previous edits making the original client's struct array
+    // expensive to split, but without changing the source length.
+    text.applyDelta(Array.from({ length: count }, () => [{ retain: 4 }, { delete: 1 }, { insert: "X" }, { retain: 14 }]).flat());
+    const before = text.toString();
+    const undo = session.getUndoManager("main.tex");
+    const edits = Array.from({ length: count }, (_, index) => {
+      const from = index * line.length;
+      return [{ from, to: from + 2, replacement: "" }, { from: from + 11, to: from + 12, replacement: "" }];
+    }).flat();
+    expect(() => session.applyTextEdits("main.tex", edits)).toThrow(CollaborativeEditBudgetError);
+    expect(text.toString() === before).toBe(true);
+    expect(undo.undoStack).toHaveLength(0);
+  });
+
+  it("records authoritative access even when the server reports the initial permission", () => {
+    const session = openProject();
+    expect(session.serverPermission).toBeNull();
+    const packet = encoding.createEncoder();
+    encoding.writeVarString(packet, user.id);
+    encoding.writeVarString(packet, "edit");
+    receive(session, CollaborationMessageType.Permission, packet);
+    expect(session.serverPermission).toBe("edit");
+  });
+
+  it("applies many ordered edits in one Yjs update while keeping the original anchor and undo boundary", () => {
+    const session = openProject();
+    const text = session.getText("main.tex");
+    const body = "  anchored  text\n".repeat(3_000);
+    text.insert(0, body);
+    const undo = session.getUndoManager("main.tex");
+    text.insert(text.length, "earlier typing");
+    const anchor = Y.createRelativePositionFromTypeIndex(text, "  anchored  text\n".length * 2_000 + 2);
+    const edits = Array.from({ length: 3_000 }, (_, index) => {
+      const from = index * "  anchored  text\n".length;
+      return [{ from, to: from + 2, replacement: "" }, { from: from + 11, to: from + 12, replacement: "" }];
+    }).flat();
+    edits.push({ from: text.length, to: text.length, replacement: "\r\n" });
+    const changed = vi.fn();
+    text.observe(changed);
+    session.applyTextEdits("main.tex", edits);
+    expect(changed).toHaveBeenCalledOnce();
+    expect(text.toString()).toBe("anchored text\n".repeat(3_000) + "earlier typing\n");
+    expect(Y.createAbsolutePositionFromRelativePosition(anchor, session.doc)?.index).toBe("anchored text\n".length * 2_000);
+    undo.undo();
+    expect(text.toString()).toBe(body + "earlier typing");
+    undo.undo();
+    expect(text.toString()).toBe(body);
+  });
+
   it("does not let a flush in the original tab clear the duplicated tab's offline draft", async () => {
     sessionStorage.setItem("texlite:collaboration-tab:writer:project", "copied-session-storage");
     const original = openProject();

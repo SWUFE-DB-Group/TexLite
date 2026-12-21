@@ -722,6 +722,22 @@ describe("project collaboration", () => {
     }
   });
 
+  it.each([["edit", "read"], ["read", "edit"]] as const)("sends %s → %s access changes made before a peer connects", async (before, after) => {
+    const username = `handshake-${after}`;
+    const member = await createUser(app, adminCookie, username, "Handshake Member");
+    const cookie = await login(app, username, "reader-password");
+    const created = await app.inject({ method: "POST", url: "/api/projects", headers: { cookie: adminCookie }, payload: { name: "Handshake access" } });
+    const id = created.json().project.id as string;
+    const changePermission = (permission: string) => app.inject({ method: "PUT", url: `/api/projects/${id}/members/${member.id}`,
+      headers: { cookie: adminCookie }, payload: { permission } });
+    expect((await changePermission(before)).statusCode).toBe(200);
+    expect((await app.inject({ method: "GET", url: `/api/projects/${id}`, headers: { cookie } })).json().project.permission).toBe(before);
+    expect((await changePermission(after)).statusCode).toBe(200);
+    const peer = await TestPeer.connect(app, id, cookie, { id: member.id, username, name: "Handshake Member" });
+    try { expect(peer.permissionChanges).toEqual([after]); }
+    finally { peer.destroy(); }
+  });
+
   it("forces a legacy collaboration handshake to reload instead of accepting an incompatible client", async () => {
     const created = await app.inject({
       method: "POST", url: "/api/projects", headers: { cookie: adminCookie }, payload: { name: "Protocol migration" }

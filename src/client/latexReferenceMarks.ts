@@ -1,6 +1,7 @@
 import { Facet, StateEffect, type Text } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate } from "@codemirror/view";
-import { findLatexReferences, type LatexReference } from "../shared/latexReferences";
+import { findLatexReferences, findLatexReferencesForCommand, type LatexReference } from "../shared/latexReferences";
+import { latexContextAt } from "./latex/context";
 import { LatexReferenceViewportCache, referenceScanWindows, visibleLatexReferences, type LatexReferenceScanner } from "./latexReferenceDecorations";
 
 export interface ReferenceNavigationSettings {
@@ -29,7 +30,7 @@ export class LatexReferenceMarkPlugin {
   constructor(private readonly view: EditorView, scan: LatexReferenceScanner = findLatexReferences) {
     this.cache = new LatexReferenceViewportCache(scan);
     if (view.state.facet(referenceNavigationSettings).enabled) {
-      this.references = this.cache.referencesThrough(view.state.doc, this.scanEnd());
+      this.references = this.cache.referencesThrough(view.state.doc, this.scanEnd(), true, true);
       this.scannedDocument = view.state.doc;
       this.rebuild();
     }
@@ -61,7 +62,7 @@ export class LatexReferenceMarkPlugin {
         from: update.changes.mapPos(reference.from, 1),
         to: update.changes.mapPos(reference.to, -1)
       }));
-      this.cache.clear();
+      this.cache.retainPrefix(update.startState.doc, update.state.doc, invalidFrom);
       this.scannedDocument = null;
       this.cancel();
       this.schedule();
@@ -94,17 +95,15 @@ export class LatexReferenceMarkPlugin {
   /** Revalidate rare clicks while an edit has invalidated the scan snapshot. */
   resolve(reference: LatexReference): LatexReference | null {
     if (this.destroyed || !this.view.state.facet(referenceNavigationSettings).enabled) return null;
-    const references = this.lookupReferences(reference.to);
-    return references.find((candidate) => candidate.kind === reference.kind && candidate.key === reference.key
-      && candidate.from === reference.from && candidate.to === reference.to && candidate.command === reference.command) ?? null;
+    return this.referenceAt(reference.from, (candidate) =>
+      candidate.kind === reference.kind && candidate.key === reference.key
+      && candidate.from === reference.from && candidate.to === reference.to && candidate.command === reference.command);
   }
 
   /** Return the visible citation containing a document position, if any. */
   citationAt(position: number): LatexReference | null {
     if (this.destroyed || !this.view.state.facet(referenceNavigationSettings).enabled) return null;
-    const references = this.lookupReferences(position);
-    return references.find((reference) => reference.kind === "citation"
-      && position >= reference.from && position <= reference.to) ?? null;
+    return this.referenceAt(position, (reference) => reference.kind === "citation");
   }
 
   destroy(): void {
@@ -116,13 +115,18 @@ export class LatexReferenceMarkPlugin {
     this.decorations = Decoration.none;
   }
 
-  private lookupReferences(position: number): readonly LatexReference[] {
-    const doc = this.view.state.doc;
-    if (position < 0 || position > doc.length) return [];
-    // Include nearby closing braces, even across lines, without expanding
-    // a click to the end of a long unwrapped line.
-    return this.cache.cachedThrough(doc, Math.min(doc.length, position + 1_024))
-      ?? this.cache.referencesThrough(doc, position + 4_096, false);
+  private referenceAt(position: number, matches: (reference: LatexReference) => boolean): LatexReference | null {
+    const { state } = this.view;
+    const found = this.cache.referenceAt(state.doc, position, matches);
+    if (found || position < 0 || position >= state.doc.length) return found;
+    // After an earlier structural edit there may be no safe prefix near the
+    // click. Trust a cursor-local syntax owner, never a raw guess from a tail.
+    const context = latexContextAt(state, position + 1);
+    if (!context.available || context.region === "comment" || context.region === "literal") return null;
+    const from = context.argument?.commandFrom;
+    if (from === undefined) return null;
+    return findLatexReferencesForCommand(state.sliceDoc(from, from + 65_536), from)
+      .find((reference) => reference.from <= position && reference.to >= position && matches(reference)) ?? null;
   }
 
   private scanEnd(): number {
@@ -136,7 +140,7 @@ export class LatexReferenceMarkPlugin {
       this.timer = null;
       if (this.destroyed || !this.view.state.facet(referenceNavigationSettings).enabled) return;
       const document = this.view.state.doc;
-      const references = this.cache.referencesThrough(document, this.scanEnd());
+      const references = this.cache.referencesThrough(document, this.scanEnd(), true, true);
       if (this.destroyed || this.view.state.doc !== document) return;
       this.view.dispatch({ effects: refreshReferences.of({ document, references }) });
     }, REFERENCE_SCAN_DELAY_MS);

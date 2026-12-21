@@ -1,6 +1,7 @@
 const latexSourcePattern = /\.(?:tex|bib|cls|sty)$/i;
 
-import { forEachLatexLiteralSpan, latexOpaqueContextAt } from "../shared/latexLiterals";
+import { latexOpaqueContextAt } from "../shared/latexLiterals";
+import { restoreLatexLiteralBlocks } from "./latexFormatterLiterals";
 import { texFmtToolStatus } from "./clientToolStatus";
 import type { LatexFormatterWorkerRequest, LatexFormatterWorkerResponse, LatexTextEdit, TexFmtFailureKind, TexFmtResult } from "./latexFormatterProtocol";
 
@@ -213,17 +214,6 @@ function bodyEnd(text: string): number {
   return end;
 }
 
-function literalBlocks(text: string) {
-  const blocks: { from: number; to: number; name: string }[] = [];
-  forEachLatexLiteralSpan(text, (from, to, name) => {
-    if (!name) return;
-    let start = from;
-    while (text[start - 1] === " " || text[start - 1] === "\t") start--;
-    blocks.push({ from: start === 0 || text[start - 1] === "\n" ? start : from, to, name });
-  });
-  return blocks;
-}
-
 /** Restore selection indentation without changing whitespace in literal code. */
 export function reindentLatexSelection(source: string, formatted: string, prefix = ""): string {
   if (prefix && latexOpaqueContextAt(prefix, prefix.length) === "literal") return source;
@@ -232,27 +222,10 @@ export function reindentLatexSelection(source: string, formatted: string, prefix
   const output = formatted.slice(0, bodyEnd(formatted));
   const indent = original.match(/^[\t ]*(?=\S)/m)?.[0] ?? "";
   const newline = source.match(/\r?\n/)?.[0] ?? "\n";
-  const blocks = literalBlocks(original);
-  const targets = literalBlocks(output);
-  // tex-fmt can expand tabs and strip trailing spaces even inside minted.
-  // Never guess which original block to restore after structural changes.
-  if (blocks.length !== targets.length) return source;
-  const parts: string[] = [];
-  let cursor = 0;
-  const appendProse = (to: number) => {
-    const prose = output.slice(cursor, to).replace(/\r?\n/g, newline);
-    parts.push(prose.replace(/^[\t ]*(?=\S)/gm, (spaces, offset) =>
+  const reindented = restoreLatexLiteralBlocks(original, output, (prose, cursor) =>
+    prose.replace(/\r?\n/g, newline).replace(/^[\t ]*(?=\S)/gm, (spaces, offset) =>
       offset === 0 && cursor > 0 && output[cursor - 1] !== "\n" ? spaces : indent + spaces));
-  };
-  for (const [index, target] of targets.entries()) {
-    const block = blocks[index];
-    if (block.name !== target.name) return source;
-    appendProse(target.from);
-    parts.push(original.slice(block.from, block.to));
-    cursor = target.to;
-  }
-  appendProse(output.length);
-  return parts.join("") + source.slice(end);
+  return reindented === null ? source : reindented + source.slice(end);
 }
 
 export async function createLatexTextEdits(source: string, formatted: string, baseOffset = 0): Promise<LatexTextEdit[]> {

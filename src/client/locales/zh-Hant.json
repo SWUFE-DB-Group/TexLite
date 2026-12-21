@@ -776,6 +776,7 @@
     "noIssues": "未發現寫作問題。"
   },
   "editor": {
+    "formatEditBudget": "一次套用這些變更可能會讓編輯器暫時沒有回應，請改為選取較小的範圍分段格式化。",
     "resizeComments": "調整批註面板寬度",
     "resizeFileOutline": "調整檔案樹與大綱高度",
     "vimLoading": "正在載入 Vim…",

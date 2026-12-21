@@ -38,6 +38,7 @@ class ControlledCollaboration {
   connected = false;
   synced = false;
   currentPermission = "edit";
+  serverPermission: Project["permission"] | null = null;
   hasWritableDraft = false;
   hasOtherWritableDraft = false;
   readonly sessions = vi.fn<ProjectCollaboration["sessions"]>(() => []);
@@ -151,14 +152,17 @@ describe("workspace collaboration connection status", () => {
   it.each([["edit", "read"], ["read", "edit"]] as const)(
     "applies a %s to %s permission change received during sync immediately and keeps it after handshake",
     async (initial, next) => {
+      let replaceWithHttpSnapshot!: (permission: Project["permission"]) => void;
       function Workspace() {
         const [permission, setPermission] = useState<Project["permission"]>(initial);
+        replaceWithHttpSnapshot = setPermission;
         current = useProjectCollaboration(collaboration.client, "main.tex", permission, true, setPermission);
         return createElement("output", null, permission);
       }
       await act(async () => root.render(createElement(Workspace)));
       await act(async () => collaboration.transport("connected"));
       await act(async () => {
+        collaboration.serverPermission = next;
         collaboration.setPermission(next);
         for (const listener of collaboration.permissionListeners) listener(next, initial);
       });
@@ -171,6 +175,10 @@ describe("workspace collaboration connection status", () => {
       expect(container.textContent).toBe(next);
       expect(collaboration.currentPermission).toBe(next);
       expect(collaboration.connect).toHaveBeenCalledOnce();
+      await act(async () => replaceWithHttpSnapshot(initial));
+      expect(current.permission).toBe(next);
+      expect(container.textContent).toBe(next);
+      expect(collaboration.currentPermission).toBe(next);
     }
   );
 

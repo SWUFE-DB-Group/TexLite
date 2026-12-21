@@ -7,8 +7,8 @@
 
 import {
   createInlineLiteralReader,
-  literalEnvironmentEnd,
-  literalEnvironmentNames
+  literalEnvironmentBegin,
+  literalEnvironmentEnd
 } from "./latexLiterals.js";
 
 export interface LatexCommand {
@@ -47,31 +47,12 @@ function skipOpaqueInScan({ source, readLiteral }: LatexArgumentCache, index: nu
   const literalEnd = readLiteral(index);
   if (literalEnd !== null) return { end: literalEnd };
   if (source.charCodeAt(index + 1) !== 98 /* b */) return null;
-  const command = readLatexCommandAt(source, index);
-  if (!command || command.name !== "begin") return null;
-  const start = skipLatexTrivia(source, command.to);
-  if (source[start] !== "{") return null;
-  const limit = Math.min(source.length, start + 128);
-  let close = -1;
-  for (let cursor = start + 1; cursor < limit; cursor += 1) {
-    const ch = source.charCodeAt(cursor);
-    if (ch === 37 /* % */ && !isLatexEscaped(source, cursor)) {
-      cursor = skipLatexComment(source, cursor) - 1;
-      continue;
-    }
-    if (ch === 123 /* { */) return null;
-    if (ch === 125 /* } */) {
-      close = cursor;
-      break;
-    }
-  }
-  if (close < 0) return null;
-  const name = source.slice(start + 1, close).replace(/%[^\n]*/g, "").trim();
-  if (!literalEnvironments.has(name)) return null;
+  const literal = literalEnvironmentBegin(source, index);
+  if (!literal) return null;
   return {
-    end: literalEnvironmentEnd(source, close + 1, name)?.to ?? source.length,
-    headerBraceFrom: start,
-    headerBraceTo: close
+    end: literalEnvironmentEnd(source, literal.to, literal.name)?.to ?? source.length,
+    headerBraceFrom: literal.argumentFrom,
+    headerBraceTo: literal.to - 1
   };
 }
 
@@ -177,8 +158,6 @@ function buildBracketMatches(cache: LatexArgumentCache): Map<number, number> {
   }
   return matches;
 }
-
-const literalEnvironments = new Set<string>(literalEnvironmentNames);
 
 function isCommandNameCharacter(character: string): boolean {
   return /[A-Za-z@0-9:_-]/.test(character);
@@ -349,15 +328,6 @@ export function readLatexCommandAt(source: string, start: number): LatexCommand 
   return { name, from: start, to: index };
 }
 
-function skipLiteralEnvironment(source: string, command: LatexCommand, cache: LatexArgumentCache): number {
-  if (command.name !== "begin") return command.to;
-  const environment = readLatexMandatoryArguments(source, command.to, 1, cache)[0];
-  if (!environment) return command.to;
-  const name = source.slice(environment.contentFrom, environment.contentTo).trim();
-  if (!literalEnvironments.has(name)) return command.to;
-  return literalEnvironmentEnd(source, environment.to, name)?.to ?? source.length;
-}
-
 /**
  * Visit visible TeX commands in source order. Commands nested in arguments are
  * intentionally still visited; commands in comments and literal source forms
@@ -390,9 +360,9 @@ export function forEachLatexCommand(
       index += 1;
       continue;
     }
-    const environmentEnd = skipLiteralEnvironment(source, command, activeCache);
-    if (environmentEnd > command.to) {
-      index = environmentEnd;
+    const literal = command.name === "begin" && literalEnvironmentBegin(source, command.from);
+    if (literal) {
+      index = literalEnvironmentEnd(source, literal.to, literal.name)?.to ?? source.length;
       continue;
     }
     visitor(command);

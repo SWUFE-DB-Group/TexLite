@@ -645,11 +645,7 @@ export class CollaborationService {
   private notifyRoomPermissionChanged(room: Room, userId: string, permission: "read" | "edit" | "owner" | "revoked", reason: string): void {
     const connections = [...room.connections].filter((connection) => connection.user.id === userId);
     if (!connections.length) return;
-    const encoder = encoding.createEncoder();
-    encoding.writeVarUint(encoder, MESSAGE_PERMISSION);
-    encoding.writeVarString(encoder, userId);
-    encoding.writeVarString(encoder, permission);
-    const message = encoding.toUint8Array(encoder);
+    const message = permissionMessage(userId, permission);
 
     if (permission === "revoked") {
       // Start closing every affected socket before room cleanup can broadcast
@@ -1725,6 +1721,9 @@ export class CollaborationService {
         if (connection.protocolTimer) clearTimeout(connection.protocolTimer);
         connection.protocolTimer = null;
         this.sanitizeCompileStates(room);
+        // Access may have changed between fetching the project and opening
+        // this socket. Publish current access before sending the Yjs state.
+        send(connection.socket, permissionMessage(refreshedUser.id, current.permission));
         connection.wantsMetadata = decoding.hasContent(decoder) && decoding.readVarUint(decoder) === 1;
         if (connection.wantsMetadata) {
           // Compile states follow separately with database-only runs included.
@@ -3045,6 +3044,14 @@ function awarenessMessage(update: Uint8Array): Uint8Array {
   const encoder = encoding.createEncoder();
   encoding.writeVarUint(encoder, MESSAGE_AWARENESS);
   encoding.writeVarUint8Array(encoder, update);
+  return encoding.toUint8Array(encoder);
+}
+
+function permissionMessage(userId: string, permission: "read" | "edit" | "owner" | "revoked"): Uint8Array {
+  const encoder = encoding.createEncoder();
+  encoding.writeVarUint(encoder, MESSAGE_PERMISSION);
+  encoding.writeVarString(encoder, userId);
+  encoding.writeVarString(encoder, permission);
   return encoding.toUint8Array(encoder);
 }
 

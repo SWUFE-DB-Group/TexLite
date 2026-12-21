@@ -1,4 +1,5 @@
 import { joinLatexParagraphs } from "./latexParagraphs";
+import { restoreLatexLiteralBlocks } from "./latexFormatterLiterals";
 import { main } from "tex-fmt";
 import type { TexFmtFailureKind, TexFmtResult } from "./latexFormatterProtocol";
 
@@ -21,5 +22,7 @@ export function formatTexSource(source: string, config: string, paragraphPrefix?
   }
   const logs = "logs" in result && typeof result.logs === "string" ? result.logs : "";
   const output = paragraphPrefix === undefined ? result.output : joinLatexParagraphs(result.output, paragraphPrefix);
-  return { output, logs };
+  // tex-fmt can expand tabs and trim trailing spaces even inside code blocks.
+  // All callers (selection, whole file, and compile) use this protected output.
+  return { output: restoreLatexLiteralBlocks(source, output) ?? source, logs };
 }

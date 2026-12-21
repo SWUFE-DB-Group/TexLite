@@ -13,7 +13,8 @@ const literalEnvironments = new Set<string>(literalEnvironmentNames);
 export const inlineLiteralCommandNames = ["verb", "Verb", "lstinline", "mintinline"] as const;
 const inlineLiteralCommands = new Set<string>(inlineLiteralCommandNames);
 const INLINE_LITERAL_COMMAND = /\\(verb\*?|Verb\*?|lstinline\*?|mintinline\*?)(?![A-Za-z@])/y;
-const LITERAL_ENVIRONMENT_BEGIN = /\\begin\s*\{\s*([A-Za-z0-9@:_*.\-]+)\s*\}/y;
+const LITERAL_ENVIRONMENT_NAME = /[A-Za-z0-9@:_*.\-]+/y;
+const LITERAL_ENVIRONMENT_CLOSE = /\\end\s*\{\s*([A-Za-z0-9@:_*.\-]+)\s*\}/y;
 
 export type LatexOpaqueContext = "comment" | "literal";
 
@@ -140,18 +141,47 @@ export function createInlineLiteralReader(source: string): (start: number) => nu
   return (start) => inlineLatexLiteralSpan(source, start, source.length, cache)?.end ?? null;
 }
 
-const literalEnvironmentEndPatterns = new Map<string, RegExp>();
+const literalEnvironmentEndPatterns = new Map<string, { line: RegExp; inline: RegExp }>();
 
-export function literalEnvironmentEnd(source: string, start: number, name: string): { from: number; to: number } | null {
-  let pattern = literalEnvironmentEndPatterns.get(name);
-  if (!pattern) {
-    const escapedName = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    pattern = new RegExp(String.raw`\\end\s*\{\s*${escapedName}\s*\}`, "g");
-    if (literalEnvironments.has(name)) literalEnvironmentEndPatterns.set(name, pattern);
+export function literalEndRequiresOwnLine(name: string): boolean {
+  // Keep the existing raw terminator for classic literal environments.
+  return name === "minted" || name === "minted*";
+}
+
+export function literalEnvironmentClosingMarker(source: string, from: number, atLineStart: boolean): { name: string; to: number } | null {
+  LITERAL_ENVIRONMENT_CLOSE.lastIndex = from;
+  const match = LITERAL_ENVIRONMENT_CLOSE.exec(source);
+  if (!match || !isLatexLiteralEnvironment(match[1])) return null;
+  const to = from + match[0].length;
+  if (literalEndRequiresOwnLine(match[1])) {
+    const lineEnd = source.indexOf("\n", to);
+    if (!atLineStart || !/^[ \t\r]*$/.test(source.slice(to, lineEnd < 0 ? source.length : lineEnd))) return null;
   }
-  pattern.lastIndex = start;
-  const match = pattern.exec(source);
-  return match ? { from: match.index, to: match.index + match[0].length } : null;
+  return { name: match[1], to };
+}
+
+/** Find a package-appropriate raw terminator without interpreting the code. */
+export function literalEnvironmentEnd(
+  source: string, start: number, name: string, firstLineAtStart = true
+): { from: number; to: number } | null {
+  let patterns = literalEnvironmentEndPatterns.get(name);
+  if (!patterns) {
+    const escapedName = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const marker = String.raw`\\end\s*\{\s*${escapedName}\s*\}`;
+    patterns = { line: new RegExp(`^[\\t ]*(${marker})(?=[\\t ]*\\r?$)`, "gm"), inline: new RegExp(marker, "g") };
+    if (literalEnvironments.has(name)) literalEnvironmentEndPatterns.set(name, patterns);
+  }
+  if (!literalEndRequiresOwnLine(name)) {
+    patterns.inline.lastIndex = start;
+    const inline = patterns.inline.exec(source);
+    return inline ? { from: inline.index, to: inline.index + inline[0].length } : null;
+  }
+  patterns.line.lastIndex = start;
+  let match = patterns.line.exec(source);
+  if (match?.index === 0 && !firstLineAtStart) match = patterns.line.exec(source);
+  if (!match) return null;
+  const to = match.index + match[0].length;
+  return { from: to - match[1].length, to };
 }
 
 function isEscaped(source: string, index: number): boolean {
@@ -170,12 +200,33 @@ function commandEnd(source: string, start: number): number {
   return Math.min(source.length, cursor + 1);
 }
 
-function literalEnvironmentBegin(source: string, start: number): { name: string; to: number } | null {
+function skipEnvironmentTrivia(source: string, from: number): number {
+  let pos = from;
+  while (pos < source.length) {
+    if (/\s/.test(source[pos])) pos++;
+    else if (source[pos] === "%") {
+      const newline = source.indexOf("\n", pos);
+      pos = newline < 0 ? source.length : newline + 1;
+    } else break;
+  }
+  return pos;
+}
+
+/** Undefined means the input ended while a literal header was still possible. */
+export function literalEnvironmentBegin(source: string, start: number): { name: string; argumentFrom: number; to: number } | null | undefined {
   if (!source.startsWith("\\begin", start)) return null;
-  LITERAL_ENVIRONMENT_BEGIN.lastIndex = start;
-  const match = LITERAL_ENVIRONMENT_BEGIN.exec(source);
-  if (!match || !isLatexLiteralEnvironment(match[1])) return null;
-  return { name: match[1], to: start + match[0].length };
+  const argumentFrom = skipEnvironmentTrivia(source, start + 6);
+  if (argumentFrom === source.length) return undefined;
+  if (source[argumentFrom] !== "{") return null;
+  LITERAL_ENVIRONMENT_NAME.lastIndex = skipEnvironmentTrivia(source, argumentFrom + 1);
+  if (LITERAL_ENVIRONMENT_NAME.lastIndex === source.length) return undefined;
+  const match = LITERAL_ENVIRONMENT_NAME.exec(source);
+  if (match && LITERAL_ENVIRONMENT_NAME.lastIndex === source.length
+    && literalEnvironmentNames.some((name) => name.startsWith(match[0]))) return undefined;
+  if (!match || !isLatexLiteralEnvironment(match[0])) return null;
+  const close = skipEnvironmentTrivia(source, LITERAL_ENVIRONMENT_NAME.lastIndex);
+  if (close === source.length) return undefined;
+  return source[close] === "}" ? { name: match[0], argumentFrom, to: close + 1 } : null;
 }
 
 /**

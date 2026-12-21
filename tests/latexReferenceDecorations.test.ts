@@ -13,6 +13,69 @@ function windowAround(source: string, needle: string): { from: number; to: numbe
 }
 
 describe("LaTeX reference viewport cache", () => {
+  it("restarts near a late edit without slicing the unchanged multi-megabyte prefix", () => {
+    const prefix = "Ordinary prose with \\cite{other}.\n".repeat(45_000);
+    const state = EditorState.create({ doc: prefix + "\\cite{before}" });
+    const cache = new LatexReferenceViewportCache();
+    cache.referencesFor(state.doc);
+    const doc = state.update({ changes: { from: prefix.length + 6, to: state.doc.length - 1, insert: "after" } }).newDoc;
+    cache.retainPrefix(state.doc, doc, prefix.length);
+    const slice = vi.spyOn(doc, "sliceString");
+    expect(cache.referenceAt(doc, prefix.length + 7, (reference) => reference.kind === "citation")?.key).toBe("after");
+    expect(slice).toHaveBeenCalledOnce();
+    expect(slice.mock.calls[0]![0]).toBeGreaterThan(prefix.length - 32_768);
+  });
+
+  it("reads a single long citation crossing click lookahead and rejects it if its closing brace is deleted", () => {
+    const prefix = "Ordinary prose.\n".repeat(6_000);
+    const command = "\\cite{first,\n" + Array.from({ length: 600 }, (_, index) => `  other_${index},\n`).join("") + "last}";
+    const state = EditorState.create({ doc: prefix + command });
+    const cache = new LatexReferenceViewportCache();
+    cache.referencesFor(state.doc);
+    const next = state.update({ changes: { from: prefix.length + 6, to: prefix.length + 11, insert: "fresh" } }).state;
+    cache.retainPrefix(state.doc, next.doc, prefix.length);
+    const position = prefix.length + 7;
+    const citation = (reference: ReturnType<typeof findLatexReferences>[number]) => reference.kind === "citation";
+    expect(cache.referenceAt(next.doc, position, citation)?.key).toBe("fresh");
+    const unclosed = next.update({ changes: { from: next.doc.length - 1, to: next.doc.length } }).newDoc;
+    cache.retainPrefix(next.doc, unclosed, next.doc.line(next.doc.lines).from);
+    expect(cache.referenceAt(unclosed, position, citation)).toBeNull();
+  });
+
+  it.each(["\\begin{broken\n", "\\begin{%" + "x".repeat(6_000) + "\n"])(
+    "bounds viewport scans of unfinished environment headers (%#)", (header) => {
+      const source = header + "a\n".repeat(5_000) + "\\cite{real}\n".repeat(2_000);
+      const { doc } = EditorState.create({ doc: source });
+      const cache = new LatexReferenceViewportCache();
+      const slice = vi.spyOn(doc, "sliceString");
+      expect(cache.referencesThrough(doc, 5_500, true, true)).toEqual([]);
+      expect(slice).toHaveBeenCalledExactlyOnceWith(0, 5_500);
+      slice.mockRestore();
+      expect(cache.referencesFor(doc)).toEqual(findLatexReferences(source));
+    }
+  );
+
+  it.each(["{% note\nminted}", "{minted% note\n}"])("shares literal header parsing for %s", (header) => {
+    const source = "\\begin" + header + "{tex}\n\\cite{fake}\n\\end{minted}\n\\cite{real}";
+    const { doc } = EditorState.create({ doc: source });
+    const cache = new LatexReferenceViewportCache();
+    const expected = findLatexReferences(source);
+    expect(expected.map((ref) => ref.key)).toEqual(["real"]);
+    for (let end = 1; end <= source.length; end++) cache.referencesThrough(doc, end, true, true);
+    expect(cache.referencesFor(doc)).toEqual(expected);
+  });
+
+  it.each([false, true])("retains a minted close across long trailing whitespace (already open %s)", (alreadyOpen) => {
+    const prefix = "\\begin{minted}{tex}\n" + "code\n".repeat(100);
+    const marker = "\\end{minted}" + " ".repeat(150);
+    const source = prefix + marker + "\n\\cite{real}";
+    const { doc } = EditorState.create({ doc: source });
+    const cache = new LatexReferenceViewportCache();
+    if (alreadyOpen) cache.referencesThrough(doc, prefix.length);
+    cache.referencesThrough(doc, prefix.length + marker.length);
+    expect(cache.referencesFor(doc).map((ref) => ref.key)).toEqual(["real"]);
+  });
+
   it("avoids full fallback on a synchronous lookup across a long comment", () => {
     const source = "\\cite{first}\n%" + "x".repeat(60_000) + "\n\\cite{last}";
     const { doc } = EditorState.create({ doc: source });
@@ -80,6 +143,16 @@ describe("LaTeX reference viewport cache", () => {
     const windows = referenceScanWindows(state.doc, [windowAround(source, "\\cite{visible}")], 0);
 
     expect(cache.referencesIn(state.doc, windows).map((reference) => reference.key)).toEqual(["visible"]);
+  });
+
+  it("does not take a partial minted code line for the closing marker of a chunk", () => {
+    const source = '\\begin{minted}{python}\n' + "code\n".repeat(1_000)
+      + '\\end{minted}"\n\\cite{hidden}\n\\end{minted}\n\\cite{visible}';
+    const { doc } = EditorState.create({ doc: source });
+    const endOfFakeMarker = source.indexOf('"');
+    const cache = new LatexReferenceViewportCache();
+    cache.referencesThrough(doc, endOfFakeMarker);
+    expect(cache.referencesFor(doc).map((reference) => reference.key)).toEqual(["visible"]);
   });
 
   it("extends default viewport scans incrementally without reslicing committed prefixes", () => {

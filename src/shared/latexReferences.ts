@@ -22,8 +22,9 @@ import {
   type LatexArgumentSpan
 } from "./latexScanner.js";
 import {
-  isLatexLiteralEnvironment,
-  literalEnvironmentEnd
+  literalEnvironmentBegin,
+  literalEnvironmentEnd,
+  literalEndRequiresOwnLine
 } from "./latexLiterals.js";
 import {
   classifyLatexReferenceCommand,
@@ -156,6 +157,7 @@ export function findLatexReferenceCompletion(
 
 export interface LatexReferenceScanState {
   openLiteralEnvironment: string | null;
+  atLineStart?: boolean;
 }
 
 export interface LatexReferenceChunkResult {
@@ -164,6 +166,8 @@ export interface LatexReferenceChunkResult {
   nextSafeOffset: number;
   /** True when an incomplete construct exceeded the chunk rollback window. */
   exceededRollbackLimit: boolean;
+  /** Commands with arguments that could continue beyond this chunk. */
+  pendingReferenceCommands?: number[];
   state: LatexReferenceScanState;
 }
 
@@ -183,18 +187,33 @@ export function scanLatexReferencesChunk(
   let index = 0;
   let openLiteralEnvironment = state.openLiteralEnvironment;
   const references: LatexReference[] = [];
+  const pendingReferenceCommands: number[] = [];
+  let safeEnd = chunk.length;
+  const closeLiteral = (start: number, name: string) => {
+    const close = literalEnvironmentEnd(chunk, start, name, state.atLineStart ?? false);
+    // A viewport boundary isn't evidence of the end of a minted line.
+    if (close && !isEndOfDocument && literalEndRequiresOwnLine(name) && chunk.indexOf("\n", close.to) < 0) {
+      // Trailing spaces may be longer than the usual marker overlap.
+      safeEnd = Math.min(safeEnd, close.from);
+      return null;
+    }
+    return close;
+  };
+  const atLineStart = (offset: number): boolean => {
+    let last = offset - 1;
+    while (last >= 0 && " \t\r".includes(chunk[last])) last--;
+    return last < 0 ? state.atLineStart ?? false : chunk[last] === "\n";
+  };
 
   if (openLiteralEnvironment !== null) {
-    const close = literalEnvironmentEnd(chunk, 0, openLiteralEnvironment);
+    const close = closeLiteral(0, openLiteralEnvironment);
     if (!close) {
-      const safeEnd = isEndOfDocument
-        ? chunk.length
-        : Math.max(0, chunk.length - (openLiteralEnvironment.length + 64));
+      if (!isEndOfDocument) safeEnd = Math.min(safeEnd, Math.max(0, chunk.length - (openLiteralEnvironment.length + 64)));
       return {
         references,
         nextSafeOffset: chunkOffset + safeEnd,
         exceededRollbackLimit: false,
-        state: { openLiteralEnvironment }
+        state: { openLiteralEnvironment, atLineStart: atLineStart(safeEnd) }
       };
     }
     index = close.to;
@@ -202,15 +221,11 @@ export function scanLatexReferencesChunk(
   }
 
   const cache = createLatexArgumentCache(chunk);
-  let safeEnd = chunk.length;
   let exceededRollbackLimit = false;
   const rollbackIfNearEnd = (position: number) => {
     if (isEndOfDocument) return;
-    if (chunk.length - position <= MAX_INCOMPLETE_ROLLBACK) {
-      safeEnd = Math.min(safeEnd, position);
-    } else {
-      exceededRollbackLimit = true;
-    }
+    safeEnd = Math.min(safeEnd, position);
+    if (chunk.length - position > MAX_INCOMPLETE_ROLLBACK) exceededRollbackLimit = true;
   };
 
   while (index < chunk.length) {
@@ -252,25 +267,23 @@ export function scanLatexReferencesChunk(
       break;
     }
     if (command.name === "begin") {
-      const environment = readLatexMandatoryArguments(chunk, command.to, 1, cache)[0];
-      if (!environment) {
-        rollbackIfNearEnd(command.from);
-      } else {
-        const name = chunk.slice(environment.contentFrom, environment.contentTo).trim();
-        if (isLatexLiteralEnvironment(name)) {
-          const close = literalEnvironmentEnd(chunk, environment.to, name);
-          if (close) {
-            index = close.to;
-            continue;
-          }
-          if (safeEnd >= environment.to) {
-            openLiteralEnvironment = name;
-            if (!isEndOfDocument) {
-              safeEnd = Math.min(safeEnd, Math.max(environment.to, chunk.length - (name.length + 64)));
-            }
-          }
-          break;
+      // An invalid header cannot become opaque later. Only reconsider a
+      // prefix that could still turn into a literal environment.
+      const literal = literalEnvironmentBegin(chunk, command.from);
+      if (literal === undefined) rollbackIfNearEnd(command.from);
+      if (literal) {
+        const close = closeLiteral(literal.to, literal.name);
+        if (close) {
+          index = close.to;
+          continue;
         }
+        if (safeEnd >= literal.to) {
+          openLiteralEnvironment = literal.name;
+          if (!isEndOfDocument) {
+            safeEnd = Math.min(safeEnd, Math.max(literal.to, chunk.length - (literal.name.length + 64)));
+          }
+        }
+        break;
       }
     }
     const spec = classifyLatexReferenceCommand(command.name);
@@ -295,6 +308,7 @@ export function scanLatexReferencesChunk(
           const nextToken = skipLatexTrivia(chunk, lastEnd);
           if (nextToken >= chunk.length || chunk[nextToken] === "{" || chunk[nextToken] === "[") {
             rollbackIfNearEnd(command.from);
+            pendingReferenceCommands.push(chunkOffset + command.from);
           }
         }
       }
@@ -307,8 +321,22 @@ export function scanLatexReferencesChunk(
     references,
     nextSafeOffset: chunkOffset + safeEnd,
     exceededRollbackLimit,
-    state: { openLiteralEnvironment }
+    pendingReferenceCommands,
+    state: { openLiteralEnvironment, atLineStart: atLineStart(safeEnd) }
   };
+}
+
+/** Read only the command at offset zero. The caller has already verified its lexical context. */
+export function findLatexReferencesForCommand(source: string, offset: number): LatexReference[] {
+  const command = readLatexCommandAt(source, 0);
+  const spec = command && classifyLatexReferenceCommand(command.name);
+  if (!command || !spec) return [];
+  const cache = createLatexArgumentCache(source);
+  const args = spec.argumentKind === "optional"
+    ? readLatexOptionalArguments(source, command.to, spec.maximumArguments, cache)
+    : readLatexMandatoryArguments(source, command.to, spec.maximumArguments, cache);
+  return args.flatMap((argument) => keyRanges(source, argument, spec.keyList).map(({ key, from, to }) =>
+    ({ kind: spec.kind, command: command.name, key, from: offset + from, to: offset + to })));
 }
 
 /**
