@@ -885,6 +885,24 @@ renderer is bundled and loaded only when a terminal is opened. Linux PTY I/O and
 termination are covered by a local, deterministic test agent without any model
 calls; platform/native-agent login behavior should also be checked when deploying.
 
+### Ask an agent about a comment
+
+Project editors can ask for a one-off opinion from the sparkles button on a
+comment. TexLite selects the comment by project and thread ID and passes the
+file path, original quote, verified current source excerpt and recent replies
+to the selected CLI. If the anchor has been lost, it does not guess a new
+location. The opinion is shown only in the requesting browser view. TexLite
+does not post a reply, open a terminal, or issue an MCP token.
+
+This uses Codex, Claude Code, OpenCode, or Antigravity's non-interactive mode
+in a temporary working directory, subject to the Coding Agent CLI allowlist.
+It does not require node-pty. The CLI must already be authenticated and support
+its batch flags; choose a different enabled CLI if a host installation is
+incompatible. The provider receives the supplied comment and source context.
+Cancellation or leaving the project ends the request; requests time out after
+two minutes. For follow-up conversations, use a regular terminal and configure
+MCP explicitly if needed.
+
 ### Copying terminal text
 
 Drag across the text, right-click the selection and choose **Copy**. If dragging

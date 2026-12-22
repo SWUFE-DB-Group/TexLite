@@ -17,6 +17,8 @@ import { UserAvatar } from "../UserAvatar";
 import { ShareUserPicker, type ShareUser } from "./ShareUserPicker";
 import { ViewLinkManager } from "./ViewLinkManager";
 import { commentMentionTokens } from "../../shared/commentMentionTokens";
+import type { CommentOpinionController } from "../agents/useCommentOpinion";
+import { CommentAgentOpinion } from "./CommentAgentOpinion";
 
 /**
  * Use the notification parser's boundaries for highlighting, without needing
@@ -55,7 +57,7 @@ export function CommentThread({
   projectId, comment, draftStore, currentUserId, unreadCommentMentionId, unreadReplyMentionIds,
   highlightedComment, highlightedReplyId, currentComment, showFilePath, onMarkMentionRead, onFocus, onActivate, onToggle,
   onReply, onEdit, onDelete, onEditReply, onDeleteReply, selectedParticipantIds, highlightReplyParticipants,
-  replyExpansion, onReplyExpansionChange, onAskAgent
+  replyExpansion, onReplyExpansionChange, commentOpinion
 }: {
   projectOwnerId?: string;
   canEditSource?: boolean;
@@ -84,19 +86,15 @@ export function CommentThread({
   onDelete: () => Promise<boolean>;
   onEditReply: (replyId: string, content: string, expectedContent: string) => Promise<boolean>;
   onDeleteReply: (replyId: string) => Promise<boolean>;
-  /** Absent when the user cannot use agents here. Returns false when no task of theirs is running. */
-  onAskAgent?: () => boolean;
+  commentOpinion?: CommentOpinionController;
 }) {
   const { t, i18n } = useTranslation();
   const now = useRelativeTimeNow();
   const [toggling, setToggling] = useState(false);
   const [suggestionTarget, setSuggestionTarget] = useState<SuggestionSourceTarget | null>(null);
-  const [agentTaskNeeded, setAgentTaskNeeded] = useState(false);
-  useEffect(() => {
-    if (!agentTaskNeeded) return;
-    const timer = window.setTimeout(() => setAgentTaskNeeded(false), 4_000);
-    return () => window.clearTimeout(timer);
-  }, [agentTaskNeeded]);
+  const opinion = commentOpinion?.state?.commentId === comment.id ? commentOpinion.state : null;
+  const opinionId = useId();
+  const askAgentButton = useRef<HTMLButtonElement>(null);
   const subscribe = useCallback((listener: () => void) => draftStore.subscribe(comment.id, listener), [draftStore, comment.id]);
   const getDrafts = useCallback(() => draftStore.getThread(comment.id), [draftStore, comment.id]);
   const drafts = useSyncExternalStore(subscribe, getDrafts, getDrafts);
@@ -178,9 +176,10 @@ export function CommentThread({
         {times(comment.createdAt, comment.editedAt)}
       </CommentIdentity>
       <span className="comment-header-actions">
-        <button type="button" className="comment-ask-agent" disabled={!onAskAgent} aria-label={t("agents.askAboutComment")}
+        {commentOpinion?.enabled && <button type="button" className="comment-ask-agent" ref={askAgentButton} aria-label={t("agents.askAboutComment")}
+          aria-expanded={Boolean(opinion)} aria-controls={opinion ? opinionId : undefined}
           data-tooltip={t("agents.askAboutComment")} data-texlite-tooltip-always
-          onClick={(event) => { event.stopPropagation(); if (onAskAgent) setAgentTaskNeeded(!onAskAgent()); }}><Sparkles size={15} aria-hidden /></button>
+          onClick={(event) => { event.stopPropagation(); commentOpinion.toggle(comment.id); }}><Sparkles size={15} aria-hidden /></button>}
         {/* The server refuses resolution changes from read-only members. */}
         {canEditSource && <button type="button" className="resolve" disabled={toggling || submittingForm || reviewBlocksResolution} aria-busy={toggling}
           aria-label={t(comment.resolved ? "editor.reopen" : "editor.resolve")}
@@ -203,7 +202,6 @@ export function CommentThread({
           onDelete={() => { setDeleteError(""); setDeleteCommentOpen(true); }} />}
       </span>
     </header>
-    {agentTaskNeeded && <p className="comment-agent-hint" role="status">{t("agents.commentAgentUnavailable")}</p>}
     <div className="comment-location">{comment.orphaned ? t("editor.orphaned") : showFilePath ? t("editor.commentLocation", { path: comment.filePath, line: comment.startLine }) : t("editor.line", { line: comment.startLine })}</div>
     {comment.selectedText && <blockquote className="comment-selected-text">{comment.selectedText}</blockquote>}
     {commentEditDraft?.open && comment.authorId === currentUserId ? draftForm("edit-comment", t("editor.editComment"), onEdit)
@@ -252,6 +250,8 @@ export function CommentThread({
         openDraft("reply");
       }}>{t("editor.replyPrompt")}</button>}
     {draftForm("reply", t("editor.reply"), (content, _original, submissionId) => onReply(content, submissionId))}
+    {opinion && commentOpinion && <CommentAgentOpinion id={opinionId} state={opinion} controller={commentOpinion}
+      onClose={() => { commentOpinion.close(); askAgentButton.current?.focus({ preventScroll: true }); }} />}
   </article><ConfirmDialog open={deleteCommentOpen} title={t("editor.deleteCommentTitle")} description={t("editor.deleteCommentDescription")} confirmLabel={t("common.delete")} danger busy={deleting} error={deleteError} onCancel={() => setDeleteCommentOpen(false)} onConfirm={() => void confirmDelete(null)} /><ConfirmDialog open={Boolean(deleteReplyId)} title={t("editor.deleteReplyTitle")} description={t("editor.deleteReplyDescription")} confirmLabel={t("common.delete")} danger busy={deleting} error={deleteError} onCancel={() => setDeleteReplyId(null)} onConfirm={() => { if (deleteReplyId) void confirmDelete(deleteReplyId); }} /></>;
 }
 

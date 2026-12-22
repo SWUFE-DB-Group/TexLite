@@ -55,6 +55,8 @@ import { registerUserManagementRoutes } from "./routes/users.js";
 import { registerWordCountRoutes } from "./routes/wordCount.js";
 import { registerTikzGalleryRoutes } from "./routes/tikzGallery.js";
 import { registerAgentRoutes } from "./routes/agents.js";
+import { registerAgentConsultationRoutes } from "./routes/agentConsultation.js";
+import type { runAgentConsultation } from "./agents/adapters/consultation.js";
 import { registerMcpRoutes } from "./routes/mcp.js";
 import { AgentService, type AgentServiceOptions } from "./agents/sessions.js";
 import { HarperService } from "./harper.js";
@@ -98,7 +100,8 @@ function escapeHtmlAttribute(value: string): string {
 export async function buildApp(
   config: Config,
   db: DatabaseConnection,
-  options: { logger?: boolean; githubFetch?: typeof fetch; updateFetch?: typeof fetch; agents?: AgentServiceOptions } = {}
+  options: { logger?: boolean; githubFetch?: typeof fetch; updateFetch?: typeof fetch; agents?: AgentServiceOptions;
+    agentConsultation?: typeof runAgentConsultation } = {}
 ): Promise<FastifyInstance> {
   const app = Fastify({
     logger: options.logger ?? true,
@@ -365,6 +368,8 @@ export async function buildApp(
     });
     registerCollaborationRoutes(routes, { db, collaboration, metrics });
     registerAgentRoutes(routes, { db, agents });
+    const closeConsultations = registerAgentConsultationRoutes(routes, { config, db, collaboration, projectMutations }, agents, options.agentConsultation);
+    routes.addHook("preClose", closeConsultations);
     registerAuthRoutes(routes, { config, db, loginLimiter, collaboration });
     mcp.registerTransport(routes);
     registerMcpRoutes(routes, db, mcp);

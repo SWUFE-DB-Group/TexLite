@@ -36,8 +36,11 @@ const en = {
   contentTab: "New content", diffTab: "Diff", openReview: "Open in agent review",
   beforeChange: "Before", afterChange: "After",
   askAboutComment: "Ask Agent about this comment",
-  commentAgentUnavailable: "Start a Coding Agent task first.",
-  commentAgentTimedOut: "Could not paste into the terminal. Check that the task is running and retry."
+  opinionTitle: "Agent opinion", opinionPrivate: "Only visible to you",
+  opinionReady: "The agent's opinion is ready.",
+  opinionLoading: "Checking available agents…", opinionRunning: "{{agent}} is reviewing this comment…",
+  opinionChoose: "Choose a coding agent", opinionUnavailable: "No enabled coding agent is available on the server.",
+  opinionAgain: "Ask again", opinionStale: "The discussion or source has changed since this opinion was requested."
 };
 const zh: Record<keyof typeof en, string> = {
   title: "Coding Agent CLI", tasks: "Agent 任务", terminal: "终端", back: "返回项目",
@@ -69,8 +72,11 @@ const zh: Record<keyof typeof en, string> = {
   contentTab: "新内容", diffTab: "差异", openReview: "在 Agent 审阅中查看",
   beforeChange: "修改前", afterChange: "修改后",
   askAboutComment: "让 Agent 分析批注",
-  commentAgentUnavailable: "请先启动 Coding Agent 任务",
-  commentAgentTimedOut: "未能粘贴到终端，请确认任务正在运行后重试"
+  opinionTitle: "Agent 意见", opinionPrivate: "仅自己可见",
+  opinionReady: "Agent 意见已生成。",
+  opinionLoading: "正在检查可用 Agent…", opinionRunning: "{{agent}} 正在分析这条批注…",
+  opinionChoose: "选择 Coding Agent", opinionUnavailable: "服务器上没有可用且已启用的 Coding Agent。",
+  opinionAgain: "重新询问", opinionStale: "发起询问后，讨论或源码已发生变化。"
 };
 const zhHant: Record<keyof typeof en, string> = {
   title: "Coding Agent CLI", tasks: "Agent 任務", terminal: "終端機", back: "返回專案",
@@ -102,7 +108,10 @@ const zhHant: Record<keyof typeof en, string> = {
   contentTab: "新內容", diffTab: "差異", openReview: "查看 Agent 修改",
   beforeChange: "變更前", afterChange: "變更後",
   askAboutComment: "讓 Agent 分析批註",
-  commentAgentUnavailable: "請先啟動 Coding Agent 任務",
-  commentAgentTimedOut: "無法貼上至終端機，請確認任務正在執行後重試"
+  opinionTitle: "Agent 意見", opinionPrivate: "僅自己可見",
+  opinionReady: "Agent 意見已產生。",
+  opinionLoading: "正在檢查可用的 Agent…", opinionRunning: "{{agent}} 正在分析這則批註…",
+  opinionChoose: "選擇 Coding Agent", opinionUnavailable: "伺服器上沒有可用且已啟用的 Coding Agent。",
+  opinionAgain: "重新詢問", opinionStale: "發出詢問後，討論或原始碼已有變更。"
 };
 export const agentUiMessages = { en, zh, "zh-Hant": zhHant };

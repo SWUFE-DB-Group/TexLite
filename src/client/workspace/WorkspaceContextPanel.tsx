@@ -15,6 +15,7 @@ import { WorkspaceMobileDrawer } from "./WorkspaceMobileDrawer";
 import { COMMENT_EXIT_DURATION_MS, useCommentReviewTransitions } from "./useCommentReviewTransitions";
 import { useCommentReviewWindow } from "./useCommentReviewWindow";
 import type { CommentDraftStore } from "./commentDrafts";
+import type { CommentOpinionController } from "../agents/useCommentOpinion";
 import {
   adjacentReviewComment,
   buildVisibleReviewQueue,
@@ -67,7 +68,7 @@ export interface WorkspaceContextPanelProps {
   onDeleteComment: (comment: Comment) => Promise<boolean>;
   onEditCommentReply: (comment: Comment, replyId: string, content: string, expectedContent: string) => Promise<boolean>;
   onDeleteCommentReply: (comment: Comment, replyId: string) => Promise<boolean>;
-  onAskAgentAboutComment?: (comment: Comment) => boolean;
+  commentOpinion?: CommentOpinionController;
   dictionaryWords: string[];
   onDictionaryChange: (words: string[]) => void;
   editorPreferences: EditorPreferences;
@@ -85,7 +86,7 @@ export function WorkspaceContextPanel({
   onClearFocusComment,
   targetCommentId, targetReplyId, onFocusComment,
   onToggleComment, onReplyComment, onEditComment, onDeleteComment, onEditCommentReply,
-  onDeleteCommentReply, onAskAgentAboutComment, dictionaryWords, onDictionaryChange, editorPreferences,
+  onDeleteCommentReply, commentOpinion, dictionaryWords, onDictionaryChange, editorPreferences,
   onEditorPreferences, writingChecks, harper, onProject
 }: WorkspaceContextPanelProps) {
   const { t } = useTranslation();
@@ -305,7 +306,7 @@ export function WorkspaceContextPanel({
                   setReplyExpansion((current) => current.get(comment.id) === expanded ? current : new Map(current).set(comment.id, expanded));
                 }}
                 selectedParticipantIds={singleCommentMode ? undefined : participantIds} highlightReplyParticipants={!singleCommentMode && !topLevelOnly}
-                onMarkMentionRead={markReviewMentionRead} onFocus={() => focusReviewComment(comment)} onActivate={() => setActiveComposerId(comment.id)} onToggle={() => onToggleComment(comment)} onReply={(content, submissionId) => onReplyComment(comment, content, submissionId)} onEdit={(content, expectedContent) => onEditComment(comment, content, expectedContent)} onDelete={() => onDeleteComment(comment)} onEditReply={(replyId, content, expectedContent) => onEditCommentReply(comment, replyId, content, expectedContent)} onDeleteReply={(replyId) => onDeleteCommentReply(comment, replyId)} onAskAgent={onAskAgentAboutComment ? () => onAskAgentAboutComment(comment) : undefined} /></div></div>;
+                onMarkMentionRead={markReviewMentionRead} onFocus={() => focusReviewComment(comment)} onActivate={() => setActiveComposerId(comment.id)} onToggle={() => onToggleComment(comment)} onReply={(content, submissionId) => onReplyComment(comment, content, submissionId)} onEdit={(content, expectedContent) => onEditComment(comment, content, expectedContent)} onDelete={() => onDeleteComment(comment)} onEditReply={(replyId, content, expectedContent) => onEditCommentReply(comment, replyId, content, expectedContent)} onDeleteReply={(replyId) => onDeleteCommentReply(comment, replyId)} commentOpinion={commentOpinion} /></div></div>;
             })}
             {displayedComments.length === 0 && !commentsLoading && !commentsError && <div className="comment-review-empty" role="status">
               <span className="comment-review-empty-icon" aria-hidden="true"><MessagesSquare size={23} strokeWidth={1.5} /></span>

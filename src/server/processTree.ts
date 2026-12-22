@@ -15,10 +15,10 @@ const windowsCommands = new WeakMap<ChildProcess, WindowsCommand>();
 const gatedCommand = `
   const { spawn } = require('node:child_process');
   process.once('disconnect', () => process.exit(1));
-  process.once('message', ({ command, args, devtoolsPipe }) => {
+  process.once('message', ({ command, args, devtoolsPipe, windowsVerbatimArguments }) => {
     // Keep the Chrome protocol descriptors at 3 and 4 through both spawns.
     const stdio = devtoolsPipe ? ['inherit', 'inherit', 'inherit', 3, 4] : 'inherit';
-    const worker = spawn(command, args, { windowsHide: true, stdio });
+    const worker = spawn(command, args, { windowsHide: true, stdio, windowsVerbatimArguments });
     worker.once('error', ({ message, code }) => {
       process.send({ message, code }, () => process.exit(1));
     });
@@ -28,13 +28,20 @@ const gatedCommand = `
 
 /** For commands that can leave work behind even after the main process exits. */
 export function spawnOwnedCommand(
-  command: string, args: string[], options: { cwd?: string; env?: NodeJS.ProcessEnv; devtoolsPipe?: boolean } = {}
+  command: string, args: string[], options: { cwd?: string; env?: NodeJS.ProcessEnv; devtoolsPipe?: boolean; input?: string; windowsVerbatimArguments?: boolean } = {}
 ): ChildProcessByStdio<null, Readable, Readable> {
-  const { devtoolsPipe, ...spawnOptions } = options;
-  const stdio: ("ignore" | "pipe" | "ipc")[] = ["ignore", "pipe", "pipe"];
+  const { devtoolsPipe, input, windowsVerbatimArguments, ...spawnOptions } = options;
+  const stdio: ("ignore" | "pipe" | "ipc")[] = [input === undefined ? "ignore" : "pipe", "pipe", "pipe"];
   if (devtoolsPipe) stdio.push("pipe", "pipe");
+  const sendInput = (child: ChildProcess) => {
+    if (input === undefined || !child.stdin) return;
+    child.stdin.on("error", () => { /* An exited command can close stdin early. */ });
+    child.stdin.end(input);
+  };
   if (process.platform !== "win32") {
-    return spawn(command, args, { ...spawnOptions, detached: true, stdio }) as ChildProcessByStdio<null, Readable, Readable>;
+    const child = spawn(command, args, { ...spawnOptions, detached: true, stdio });
+    sendInput(child);
+    return child as ChildProcessByStdio<null, Readable, Readable>;
   }
 
   const id = randomUUID();
@@ -56,7 +63,8 @@ export function spawnOwnedCommand(
     attached = true;
     if (!stopping && child.connected) {
       // Pass arguments over IPC, not through a shell or the launcher's command line.
-      await new Promise<void>((resolve, reject) => child.send({ command, args, devtoolsPipe }, (error) => error ? reject(error) : resolve()));
+      await new Promise<void>((resolve, reject) => child.send({ command, args, devtoolsPipe, windowsVerbatimArguments }, (error) => error ? reject(error) : resolve()));
+      sendInput(child);
     }
   })().catch((error: unknown) => {
     launchError = error;

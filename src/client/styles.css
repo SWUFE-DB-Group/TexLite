@@ -1717,7 +1717,6 @@ button.pdf-outline-item:hover, .pdf-outline-close:hover { background: var(--ui-h
 .comment-author { min-width: 0; max-width: 100%; display: flex; flex-direction: column; }
 .comment-author strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ui-text, #303a33); font-weight: 600; }
 .comment-author.participant-match strong { align-self: flex-start; max-width: 100%; border-radius: 3px; padding: 0 2px; background: var(--ui-surface, #edf5ff); color: var(--ui-info, #2563a6); }
-.comment-agent-hint { margin: 5px 0 0; color: var(--ui-accent, #176b44); font-size: 11px; }
 .comment-location { margin-top: 5px; color: var(--ui-muted, #768079); font-size: 11px; overflow-wrap: anywhere; }
 .comments blockquote { margin: 8px 0; padding: 6px 8px; border-left: 2px solid var(--ui-accent-border, #85ad96); background: var(--ui-page, #f4f7f5); color: var(--ui-muted, #657069); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .comments p { white-space: pre-wrap; user-select: text; -webkit-user-select: text; cursor: text; }.comments blockquote, .comments .comment-content { user-select: text; -webkit-user-select: text; cursor: text; }

@@ -3,6 +3,8 @@ export const agentMessages = {
   en: {
     AGENT_DISABLED: "This tool is disabled or project write access is unavailable.",
     AGENT_UNAVAILABLE: "This agent is not installed or cannot run on the server.",
+    AGENT_OPINION_TIMEOUT: "The agent did not answer in time. Try again.",
+    AGENT_OPINION_FAILED: "The agent could not answer. Check its CLI version, sign-in and model on the server, then retry.",
     AGENT_PTY_UNAVAILABLE: "Terminal support is unavailable. Install the optional node-pty dependency on the server and restart TexLite.",
     AGENT_SESSION_NOT_FOUND: "This agent task does not exist or belongs to another user.",
     AGENT_SESSION_BUSY: "Wait for the current task operation to finish.",
@@ -21,6 +23,8 @@ export const agentMessages = {
   zh: {
     AGENT_DISABLED: "此外部工具未启用，或你已没有项目写入权限。",
     AGENT_UNAVAILABLE: "服务器未安装此 agent，或该命令无法运行。",
+    AGENT_OPINION_TIMEOUT: "Agent 未在规定时间内答复，请重试。",
+    AGENT_OPINION_FAILED: "Agent 未能答复。请检查服务器上的 CLI 版本、登录状态和模型，再试一次。",
     AGENT_PTY_UNAVAILABLE: "终端支持不可用。请在服务器安装可选依赖 node-pty 后重启 TexLite。",
     AGENT_SESSION_NOT_FOUND: "此 agent 任务不存在，或属于其他用户。",
     AGENT_SESSION_BUSY: "请等待当前任务操作完成。",
@@ -39,6 +43,8 @@ export const agentMessages = {
   "zh-Hant": {
     AGENT_DISABLED: "此外部工具尚未啟用，或你已沒有專案寫入權限。",
     AGENT_UNAVAILABLE: "伺服器未安裝此 Agent，或無法執行其指令。",
+    AGENT_OPINION_TIMEOUT: "Agent 未在時限內回覆，請再試一次。",
+    AGENT_OPINION_FAILED: "Agent 無法回覆。請確認伺服器上的 CLI 版本、登入狀態與模型，再試一次。",
     AGENT_PTY_UNAVAILABLE: "終端機功能無法使用。請在伺服器上安裝選用套件 node-pty，再重新啟動 TexLite。",
     AGENT_SESSION_NOT_FOUND: "找不到此 Agent 任務，或此任務不屬於你。",
     AGENT_SESSION_BUSY: "請等待目前任務操作完成。",
