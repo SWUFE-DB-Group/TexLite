@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { Config } from "./config.js";
+import type { DatabaseConnection } from "./db.js";
 import { publishedCompileArtifacts } from "./compiler.js";
 import { isMissingPathError, outputRoot, resolveSourcePath, safeRelativePath, texFileStem } from "./files.js";
 import { isMainDocumentCandidateSync } from "./latexRoot.js";
@@ -18,6 +19,19 @@ export function pdfLoadingMode(
     return config.pdfLoadingStrategy;
   }
   return pdfSizeBytes > config.pdfRangeThresholdBytes ? "range" : "full";
+}
+
+export function pdfResponseMetadata(config: Config, pdfPath: string | null): {
+  pdfSizeBytes: number | null;
+  pdfLoadingMode: "full" | "range" | null;
+} {
+  if (!pdfPath) return { pdfSizeBytes: null, pdfLoadingMode: null };
+  const stat = regularFileStat(pdfPath);
+  if (!stat) return {
+    pdfSizeBytes: null,
+    pdfLoadingMode: config.pdfLoadingStrategy === "range" ? "range" : "full"
+  };
+  return { pdfSizeBytes: stat.size, pdfLoadingMode: pdfLoadingMode(config, stat.size) };
 }
 
 export interface CompileArtifact {
@@ -46,6 +60,24 @@ export function compileRunPdf(
   const output = path.join(outputRoot(config, projectId), ".texlite", "runs", runId, "output");
   const pdf = path.join(output, `${texFileStem(mainFile)}.pdf`);
   return regularFileStat(pdf) ? { path: pdf, version: runId } : null;
+}
+
+export function isSuccessfulCompile(db: DatabaseConnection, projectId: string, mainFile: string, runId: string): boolean {
+  return Boolean(db.prepare(`SELECT 1 FROM compile_runs WHERE id = ? AND project_id = ? AND main_file = ? AND status = 'succeeded'`)
+    .get(runId, projectId, mainFile));
+}
+
+export function readCompileRun(db: DatabaseConnection, projectId: string, mainFile: string, runId?: string) {
+  // Keep the same active-first ordering for the workspace and MCP callers.
+  return db.prepare(`SELECT run.id, run.status, run.log, run.created_at, run.finished_at,
+      run.requested_by, user.username AS requested_by_username, user.display_name AS requested_by_name
+      FROM compile_runs run LEFT JOIN users user ON user.id = run.requested_by
+      WHERE run.project_id = ? AND run.main_file = ? ${runId === undefined ? "" : "AND run.id = ?"}
+      ORDER BY CASE run.status WHEN 'running' THEN 0 WHEN 'queued' THEN 1 ELSE 2 END, run.created_at DESC, run.rowid DESC LIMIT 1`)
+    .get(projectId, mainFile, ...(runId === undefined ? [] : [runId])) as {
+      id: string; status: string; log: string; created_at: string; finished_at: string | null;
+      requested_by: string | null; requested_by_username: string | null; requested_by_name: string | null;
+    } | undefined;
 }
 
 /** Read the engine banner from this PDF's immutable final TeX log. The

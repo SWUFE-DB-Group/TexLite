@@ -617,7 +617,8 @@ npm run dev:web   # Vite UI:    http://127.0.0.1:5173
 
 To test a configured `server.basePath`, edit `.texlite-dev/texlite.config.json`
 and restart both terminals. Vite reads this development configuration, serves
-the matching prefix, and proxies the prefixed API and WebSocket endpoints:
+the matching prefix, and proxies the API, collaboration WebSockets, and MCP
+to the same development server:
 
 ~~~bash
 npm run dev       # API/server, for example http://127.0.0.1:3009/texlite/
@@ -628,11 +629,25 @@ See [Testing TexLite locally](NPM_TESTING.md) for source checks, isolated
 browser testing, native TeX Live checks, and testing the installed npm artifact
 without using the deployed service's configuration or data.
 
+## MCP access for external agents
+
+MCP is off by default. Administrators can enable it under **Coding Agent CLI**;
+users manage their own tokens from the avatar menu. See the
+[MCP configuration guide](MCP.md) for connection settings, permissions, and tools.
+
+When enabled, MCP is reachable on the same site as the Web interface. For
+remote access, serve the site over HTTPS and have the reverse proxy forward the
+MCP path, its `/mcp/downloads/` routes, and the `Authorization` header. The
+[Nginx and Caddy examples](#reverse-proxy-subpath) forward the existing prefix,
+including MCP. Remove any earlier explicit proxy block for this path if you
+want remote clients to connect.
+
 ## External agent terminals
 
 No agents are allowed by default. Administrators open **Coding Agent CLI** from the
-dashboard to select allowed agents and refresh executable detection. There is no
-separate global switch. Deselecting an agent stops its active executions while
+dashboard to select allowed agents and refresh executable detection. The MCP
+service switch on this page does not enable or disable the host CLIs.
+Deselecting an agent stops its active executions while
 preserving task context and cleanup access; other allowed agents are unaffected.
 Supported launch commands are `codex`, `opencode`, `claude`, and
 `agy` (Antigravity) on the TexLite service account's

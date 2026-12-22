@@ -14,7 +14,7 @@ import { relocateSyncTeXInputs } from "./synctex.js";
 import { prepareWindowsQuery } from "./windowsSyncTeX.js";
 import { recordSubmissionInputs } from "./submissionPackage.js";
 
-const MAX_COMPILE_LOG_SIZE = 2_000_000;
+export const MAX_COMPILE_LOG_SIZE = 2_000_000;
 
 export interface CompileTimings {
   cacheSyncMs: number;

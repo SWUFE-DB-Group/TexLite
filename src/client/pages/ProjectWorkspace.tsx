@@ -657,7 +657,7 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
       const { project: settings } = await api<{ project: Project }>(`/api/projects/${projectId}`, { signal });
       if (signal.aborted) return;
       setProject((current) => current?.id === projectId
-        ? { ...current, engine: settings.engine, chktexEnabled: settings.chktexEnabled, texFmtConfig: settings.texFmtConfig }
+        ? { ...current, mainFile: settings.mainFile, engine: settings.engine, chktexEnabled: settings.chktexEnabled, texFmtConfig: settings.texFmtConfig }
         : current);
     }, (error) => setError(errorMessage(error)));
   }, [compilerSettingsRevision, projectId, refreshWorkspace]);

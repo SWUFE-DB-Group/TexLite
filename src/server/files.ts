@@ -240,6 +240,12 @@ export function resolveSourcePath(
   return path.join(sourceRoot(config, projectId), relativePath);
 }
 
+/** Resolve the source root with the same component checks as a named path. */
+export function resolveSourceRoot(config: Config, projectId: string): string {
+  checkSourcePathComponents(config, projectId, "");
+  return sourceRoot(config, projectId);
+}
+
 /** A recorded path may have been renamed since it was captured. Treat an
  * alternate spelling as absent, without opening its alias or suppressing errors. */
 export function resolveRecordedSourcePath(config: Config, projectId: string, input: string): string | null {

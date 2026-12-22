@@ -20,7 +20,7 @@ import {
 import type { HistoryReason } from "../history.js";
 import { apiError, contentDisposition, httpError } from "../http.js";
 import { DEFAULT_TEX_FMT_CONFIG, MAX_TEX_FMT_CONFIG_LENGTH } from "../../shared/texFmt.js";
-import { isMainDocumentCandidate } from "../latexRoot.js";
+import { validateMainDocument } from "../latexRoot.js";
 import { lucideIconSvg, resolveLucideIconName } from "../lucideIcons.js";
 import { isProjectIconColor, projectIconColors } from "../../shared/projectIcons.js";
 import type { LatexCompletionService } from "../latexCompletion.js";
@@ -711,25 +711,7 @@ export function registerProjectCatalogRoutes(app: FastifyInstance, context: Proj
       const latexmkrc = body.latexmkrc === null || body.latexmkrc === ""
         ? null
         : typeof body.latexmkrc === "string" ? safeRelativePath(body.latexmkrc) : currentProject.latexmkrc;
-      if (!mainFile.toLocaleLowerCase().endsWith(".tex")) {
-        return apiError(reply, 400, "MAIN_FILE_INVALID", { path: mainFile });
-      }
-      const mainFileAbsolute = resolveSourcePath(config, id, mainFile);
-      let stat: fs.Stats | null = null;
-      try {
-        stat = fs.statSync(mainFileAbsolute);
-      } catch (error) {
-        if (isMissingPathError(error)) {
-          return apiError(reply, 400, "MAIN_FILE_NOT_FOUND", { path: mainFile });
-        }
-        throw error;
-      }
-      if (!stat.isFile()) {
-        return apiError(reply, 400, "MAIN_FILE_INVALID", { path: mainFile });
-      }
-      if (body.mainFile !== undefined && !await isMainDocumentCandidate(config, id, mainFile)) {
-        return apiError(reply, 400, "MAIN_DOCUMENT_INVALID", { path: mainFile });
-      }
+      await validateMainDocument(config, id, mainFile, body.mainFile !== undefined);
       if (latexmkrc && !config.allowProjectLatexmkrc) return apiError(reply, 400, "LATEXMKRC_DISABLED");
       if (latexmkrc) {
         const rcAbsolute = resolveSourcePath(config, id, latexmkrc);
@@ -751,7 +733,9 @@ export function registerProjectCatalogRoutes(app: FastifyInstance, context: Proj
       const engineChanged = currentProject.engine !== engine;
       db.prepare("UPDATE projects SET name = ?, main_file = ?, latexmkrc = ?, engine = ?, chktex_enabled = ?, tex_fmt_config = ?, updated_at = ?, last_modified_by = ? WHERE id = ?")
         .run(name, mainFile, latexmkrc, engine, chktexEnabled ? 1 : 0, texFmtConfig, now(), user.id, id);
-      if (chktexSettingChanged || texFmtConfigChanged || engineChanged) collaboration.signalCompilerSettings(id);
+      if (chktexSettingChanged || texFmtConfigChanged || engineChanged || mainFile !== currentProject.main_file) {
+        collaboration.signalCompilerSettings(id);
+      }
       // Project-wide discussion order follows the configured document, even
       // for coauthors editing another file with the review drawer already open.
       if (mainFile !== currentProject.main_file) collaboration.signalComments(id);

@@ -1,6 +1,7 @@
 import { createTestConfig } from "./helpers/testConfig";
 import fs from "node:fs";
 import { Socket } from "node:net";
+import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { EventEmitter } from "node:events";
@@ -57,7 +58,7 @@ describe("project collaboration", () => {
       VALUES (?, 'admin', 'Administrator', ?, 'admin', 0, 0, 1, ?)`) 
       .run(adminId, await hashPassword("administrator password"), new Date().toISOString());
     app = await buildApp(config, db, { logger: false });
-    await app.ready();
+    await app.listen({ host: "127.0.0.1", port: 0 });
     adminCookie = await login(app, "admin", "administrator password");
   });
 
@@ -260,6 +261,53 @@ describe("project collaboration", () => {
         expect(fs.readFileSync(path.join(config.projectsDir, projectId, "source", "main.tex"), "utf8")).toMatch(/^% pending draft/);
       } finally { reopened.destroy(); }
     } finally { writer.destroy(); observer.destroy(); }
+  });
+
+  it("lets an MCP client read an unsaved Yjs draft and apply a versioned change without disturbing its anchors", async () => {
+    const projectId = (await app.inject({ method: "POST", url: "/api/projects", headers: { cookie: adminCookie },
+      payload: { name: "Live draft via MCP" } })).json().project.id as string;
+    const settings = (enabled: boolean) => app.inject({ method: "PATCH", url: "/api/admin/settings/mcp",
+      headers: { cookie: adminCookie }, payload: { enabled } });
+    const status = await settings(true);
+    expect(status.json()).toMatchObject({ enabled: true, endpointPath: "/mcp" });
+    const issued = await app.inject({ method: "POST", url: "/api/me/mcp-tokens", headers: { cookie: adminCookie },
+      payload: { name: "External editor", projectId } });
+    const { token, endpointPath } = issued.json<{ token: string; endpointPath: string }>();
+    const endpoint = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}${endpointPath}`;
+    const call = async (name: string, args: object) => {
+      const response = await fetch(endpoint, { method: "POST", headers: { authorization: "Bearer " + token, "content-type": "application/json",
+        accept: "application/json, text/event-stream" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) });
+      expect(response.status).toBe(200);
+      return (await response.json()).result.structuredContent;
+    };
+    const identity = { id: adminId, username: "admin", name: "Administrator" };
+    const writer = await TestPeer.connect(app, projectId, adminCookie, identity);
+    const observer = await TestPeer.connect(app, projectId, adminCookie, identity);
+    const original = await call("read_file", { path: "main.tex" });
+    try {
+      const text = writer.doc.getText("source:main.tex");
+      text.insert(0, "% LiveDraft preserved-anchor\n");
+      await waitFor(() => observer.doc.getText("source:main.tex").toString().includes("LiveDraft"));
+      const diskPath = path.join(config.projectsDir, projectId, "source", "main.tex");
+      expect(fs.readFileSync(diskPath, "utf8")).not.toContain("LiveDraft");
+      const live = await call("read_file", { path: "main.tex" });
+      expect(live.content).toContain("LiveDraft");
+      expect(live.version).not.toBe(original.version);
+      const edit = { path: "main.tex", idempotencyKey: "live-edit", edits: [{ oldText: "LiveDraft", newText: "UpdatedDraft" }] };
+      expect(await call("edit_file", { ...edit, expectedVersion: original.version })).toMatchObject({ code: "VERSION_CONFLICT" });
+      const anchorStart = text.toString().indexOf("preserved-anchor");
+      const comment = await app.inject({ method: "POST", url: "/api/projects/" + projectId + "/comments", headers: { cookie: adminCookie },
+        payload: { path: "main.tex", startOffset: anchorStart, endOffset: anchorStart + "preserved-anchor".length, content: "Keep this anchor" } });
+      expect(comment.statusCode).toBe(201);
+      const result = await call("edit_file", { ...edit, expectedVersion: live.version });
+      expect(result).toMatchObject({ durable: true });
+      await waitFor(() => observer.doc.getText("source:main.tex").toString().includes("UpdatedDraft"));
+      const current = observer.doc.getText("source:main.tex").toString();
+      expect(fs.readFileSync(diskPath, "utf8")).toBe(current);
+      const comments = await app.inject({ url: "/api/projects/" + projectId + "/comments?path=main.tex", headers: { cookie: adminCookie } });
+      expect(comments.json().comments[0]).toMatchObject({ orphaned: false, startOffset: current.indexOf("preserved-anchor") });
+    } finally { writer.destroy(); observer.destroy(); await settings(false); }
   });
 
   it("searches server-received collaborative edits before their automatic save", async () => {

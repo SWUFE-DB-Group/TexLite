@@ -53,13 +53,20 @@ if (!mainFile || !/\\.tex$/i.test(mainFile)) {
 }
 const stem = path.basename(mainFile).replace(/\\.tex$/i, "");
 const source = fs.readFileSync(mainFile, "utf8");
+if (source.includes("% fake-latexmk-failure")) {
+  console.error("! Test compile failure.");
+  process.exit(1);
+}
 fs.mkdirSync(outputDirectory, { recursive: true });
 fs.writeFileSync(path.join(outputDirectory, stem + ".pdf"), "%PDF-1.4\\n% TexLite test fixture\\n" + source);
 fs.writeFileSync(
   path.join(outputDirectory, stem + ".synctex.gz"),
   gzipSync("SyncTeX Version:1\\nInput:1:" + path.resolve(mainFile) + "\\n")
 );
-if (source.includes("% submission-package-alternate")) {
+if (source.includes("% submission-package-restricted")) {
+  fs.writeFileSync(path.join(outputDirectory, stem + ".fls"), ["PWD " + process.cwd(), "INPUT " + mainFile, "INPUT ./.private.txt"].join("\\n"));
+  fs.writeFileSync(path.join(outputDirectory, stem + ".fdb_latexmk"), "# Fdb version 4\\n");
+} else if (source.includes("% submission-package-alternate")) {
   fs.writeFileSync(path.join(outputDirectory, stem + ".fls"), ["PWD " + process.cwd(), "INPUT " + mainFile, "INPUT ./chapters/alternate.txt"].join("\\n"));
   fs.writeFileSync(path.join(outputDirectory, stem + ".fdb_latexmk"), '# Fdb version 4\\n["pdflatex"] 1 "other.tex" "other.pdf" "other" 1 0\\n');
 } else if (source.includes("% submission-package-fixture")) {

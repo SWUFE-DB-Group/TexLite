@@ -2,6 +2,7 @@ import fs from "node:fs";
 import type { Config } from "./config.js";
 import { isMissingPathError, listProjectFiles, listProjectFilesAsync, resolveSourcePath, type FileEntry } from "./files.js";
 import { hasDocumentClass } from "./zip.js";
+import { httpError } from "./http.js";
 
 interface RootDetectionCacheEntry {
   size: number;
@@ -71,6 +72,20 @@ export async function isMainDocumentCandidate(config: Config, projectId: string,
   if (await fileHasDocumentClass(config, projectId, filePath)) return true;
   const texFiles = texFilePaths(await listProjectFilesAsync(config, projectId));
   return texFiles.length === 1 && texFiles[0] === filePath;
+}
+
+export async function validateMainDocument(config: Config, projectId: string, filePath: string, requireCandidate: boolean): Promise<void> {
+  if (!/\.tex$/i.test(filePath)) throw httpError(400, "MAIN_FILE_INVALID", { path: filePath });
+  const absolute = resolveSourcePath(config, projectId, filePath);
+  try {
+    if (!(await fs.promises.stat(absolute)).isFile()) throw httpError(400, "MAIN_FILE_INVALID", { path: filePath });
+  } catch (error) {
+    if (isMissingPathError(error)) throw httpError(400, "MAIN_FILE_NOT_FOUND", { path: filePath });
+    throw error;
+  }
+  if (requireCandidate && !await isMainDocumentCandidate(config, projectId, filePath)) {
+    throw httpError(400, "MAIN_DOCUMENT_INVALID", { path: filePath });
+  }
 }
 
 export function isMainDocumentCandidateSync(config: Config, projectId: string, filePath: string): boolean {

@@ -33,9 +33,15 @@ npm run dev:web  # Vite browser UI: http://127.0.0.1:5173 by default
 ~~~
 
 Open the URL printed by Vite and sign in with the development administrator.
-Vite forwards API and WebSocket traffic to `127.0.0.1:3009`. Use the Vite URL
+Vite forwards API, WebSocket, and MCP traffic to `127.0.0.1:3009`. It does not
+fall back to the deployed server on `3000`. Use the Vite URL
 for source changes; an existing build served by the backend may be stale.
 Stop the two processes with Ctrl+C when finished.
+
+For MCP testing, point the client at `http://127.0.0.1:3009/mcp` (or the Vite
+URL with the same `/mcp` path). Mint the token in the development instance.
+Tokens are stored with that instance and do not authenticate against another
+database. If a base path is configured, include it before `/mcp`.
 
 These commands all use `scripts/run-dev.mjs`, which deliberately sets:
 

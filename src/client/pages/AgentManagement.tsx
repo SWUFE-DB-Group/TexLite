@@ -13,6 +13,7 @@ import type { AgentCatalog, AgentPolicy, AgentTask, AgentTaskPage } from "../../
 import { AGENT_LABELS, AGENT_TASK_PAGE_SIZE } from "../../shared/agentProtocol";
 import { formatDateTime } from "../dateTime";
 import { AgentIcon } from "../agents/AgentIcon";
+import { AgentMcpSettings } from "../agents/AgentMcpSettings";
 import { InfoPopover } from "../InfoPopover";
 import { notifyAgentTasksChanged } from "../agents/useAgentAccess";
 
@@ -119,6 +120,7 @@ export function AgentManagement({ user, onBack }: {
         <div className="agent-catalog-details"><strong><AgentIcon agent={entry.id} />{entry.label}</strong><small>{entry.installed ? `${t("agents.installed")} · ${entry.version ?? t("agents.unknown")}` : t("agents.notInstalled")}</small></div>
       </label>)}</div>
       {catalog && !catalog.ptyAvailable && <p className="error">{t("agents.ptyUnavailable")}</p>}
+      <AgentMcpSettings />
     </section>}
     {showExecutionReminder && <p className="agent-list-reminder"><TriangleAlert size={14} aria-hidden="true" /><span>{t("agents.endReminder")}</span></p>}
     <div className="agent-list-controls">

@@ -849,7 +849,9 @@ describe("database migrations", () => {
           { version: 37, name: "track_comment_anchor_coordinates" },
           { version: 38, name: "add_project_favorites" },
           { version: 39, name: "track_collaboration_disk_overrides" },
-          { version: 40, name: "journal_collaboration_moves" }
+          { version: 40, name: "journal_collaboration_moves" },
+          { version: 41, name: "embedded_mcp_access" },
+          { version: 42, name: "mcp_account_scope_and_expiry" }
         ]);
 
       // The old untracked migration copied this tag at every startup. Once
@@ -905,7 +907,9 @@ describe("database migrations", () => {
           { version: 37, name: "track_comment_anchor_coordinates" },
           { version: 38, name: "add_project_favorites" },
           { version: 39, name: "track_collaboration_disk_overrides" },
-          { version: 40, name: "journal_collaboration_moves" }
+          { version: 40, name: "journal_collaboration_moves" },
+          { version: 41, name: "embedded_mcp_access" },
+          { version: 42, name: "mcp_account_scope_and_expiry" }
         ]);
 
       migrated.prepare("INSERT INTO sessions (id, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)")
@@ -945,7 +949,7 @@ describe("database migrations", () => {
 
       database = openDatabase(config);
       expect(database.prepare("SELECT COUNT(*) AS count FROM user_tags").get()).toEqual({ count: 0 });
-      expect(database.prepare("SELECT version FROM texlite_schema_migrations").all()).toEqual(Array.from({ length: 40 }, (_, i) => ({ version: i + 1 })));
+      expect(database.prepare("SELECT version FROM texlite_schema_migrations").all()).toEqual(Array.from({ length: 42 }, (_, i) => ({ version: i + 1 })));
       expect(database.prepare("SELECT last_modified_by FROM projects WHERE id = 'project-1'").get())
         .toEqual({ last_modified_by: null });
       expect(database.prepare("SELECT main_file FROM compile_runs WHERE id = 'run-1'").get())
@@ -1074,7 +1078,7 @@ describe("database migrations", () => {
 
       const migrated = openDatabase(config);
       try {
-        expect(migrated.prepare("SELECT version FROM texlite_schema_migrations").all()).toEqual(Array.from({ length: 40 }, (_, i) => ({ version: i + 1 })));
+        expect(migrated.prepare("SELECT version FROM texlite_schema_migrations").all()).toEqual(Array.from({ length: 42 }, (_, i) => ({ version: i + 1 })));
       } finally {
         migrated.close();
       }

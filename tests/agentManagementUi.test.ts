@@ -12,6 +12,7 @@ import { formatDateTime } from "../src/client/dateTime";
 import { GlobalTooltip } from "../src/client/GlobalTooltip";
 import { defaultTerminalPreferences, saveTerminalPreferences } from "../src/client/terminalPreferences";
 import { AGENT_IDS, AGENT_LABELS, type AgentCatalog, type AgentTask } from "../src/shared/agentProtocol";
+import type { McpStatus } from "../src/shared/mcp";
 import type { User } from "../src/client/types";
 
 let language: keyof typeof agentUiMessages = "zh-Hant";
@@ -22,7 +23,7 @@ vi.mock("../src/client/agents/AgentTerminalSurface", () => ({ AgentTerminalSurfa
 vi.mock("react-i18next", async (importOriginal) => ({ ...await importOriginal<typeof import("react-i18next")>(), useTranslation: () => ({
   t: (key: string, options?: Record<string, unknown>) => {
     const text = key.startsWith("agents.") ? agentUiMessages[language][key.slice(7) as keyof typeof agentUiMessages.en] ?? key
-      : key === "common.pageOf" ? i18n.t(key, { ...options, lng: language }) : key;
+      : key === "common.pageOf" || key.startsWith("mcp.") ? i18n.t(key, { ...options, lng: language }) : key;
     return text.replace(/{{(\w+)}}/g, (match, name: string) => options?.[name] === undefined ? match : String(options[name]));
   },
   i18n: { resolvedLanguage: language }
@@ -45,8 +46,11 @@ beforeEach(() => {
     agents: AGENT_IDS.map((id) => ({ id, label: AGENT_LABELS[id], installed: id !== "claude",
       enabled: false, version: "1.0.0" })) };
   vi.mocked(api).mockReset();
-  vi.mocked(api).mockImplementation(async (url) => url === "/api/admin/agents" ? catalog
-    : { tasks: [], page: 1, pageSize: 50, total: 0 } as never);
+  vi.mocked(api).mockImplementation(async (url) => {
+    if (url === "/api/admin/agents") return catalog as never;
+    if (url === "/api/admin/settings/mcp") return { enabled: false, endpointPath: "/mcp" } as never;
+    return { tasks: [], page: 1, pageSize: 50, total: 0 } as never;
+  });
   container = document.createElement("div"); document.body.append(container); root = createRoot(container);
 });
 afterEach(async () => {
@@ -55,6 +59,43 @@ afterEach(async () => {
 });
 
 describe("coding agent management presentation", () => {
+  it("keeps the MCP service switch admin-only and saves it separately from the CLI allowlist", async () => {
+    language = "zh";
+    const url = "/api/admin/settings/mcp";
+    const status: McpStatus = { enabled: false, endpointPath: "/mcp" };
+    let rejectSave!: () => void;
+    let attempts = 0;
+    vi.mocked(api).mockImplementation(async (route, options) => {
+      if (route === url && options?.method === "PATCH") {
+        if (++attempts === 1) await new Promise<void>((_, reject) => { rejectSave = () => reject(new Error("Could not save")); });
+        return { ...status, ...JSON.parse(String(options.body)) } as never;
+      }
+      if (route === url) return status as never;
+      return catalog as never;
+    });
+    await act(async () => root.render(createElement(AgentManagement, { user: { ...user, role: "user" }, onBack() {} })));
+    expect(container.querySelector(".agent-mcp-settings")).toBeNull();
+    expect(vi.mocked(api).mock.calls.some(([route]) => route.startsWith("/api/admin/"))).toBe(false);
+    await act(async () => root.render(createElement(AgentManagement, { user, onBack() {} })));
+    const section = container.querySelector(".agent-mcp-settings")!;
+    const toggle = section.querySelector<HTMLInputElement>("input")!;
+    expect(section.querySelector("details, .mcp-token-list")).toBeNull();
+    expect(section.querySelector("label")?.textContent).toBe("启用 MCP 服务");
+    expect(toggle.checked).toBe(false);
+    await act(async () => toggle.click());
+    expect(toggle.disabled).toBe(true);
+    expect(toggle.checked).toBe(false);
+    await act(async () => rejectSave());
+    expect(section.querySelector('[role="alert"]')?.textContent).toBe("Could not save");
+    expect(toggle.checked).toBe(false);
+    await act(async () => toggle.click());
+    expect(toggle.checked).toBe(true);
+    expect(section.querySelector("code")?.textContent).toBe(window.location.origin + status.endpointPath);
+    expect(api).toHaveBeenCalledWith(url, { method: "PATCH", body: JSON.stringify({ enabled: true }) });
+    expect(vi.mocked(api).mock.calls.filter(([, options]) => options?.method === "PATCH").every(([route]) => route === url)).toBe(true);
+  });
+
+
   it("keeps row end-execution actions icon-only, retains bulk text and confirms a successful stop", async () => {
     language = "en";
     let task: AgentTask = { id: "task", title: "Revise abstract", projectId: "paper", projectName: "Paper", userId: user.id, userName: user.displayName,

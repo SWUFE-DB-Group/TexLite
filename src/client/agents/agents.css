@@ -8,8 +8,8 @@
 .agent-management button.primary:hover:not(:disabled), .agent-terminal-panel button.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--ui-accent, #176b44), #000 12%); }
 .agent-management input:not([type="checkbox"]), .agent-management select, .agent-terminal-panel input:not([type="checkbox"]) { min-width: 0; border: 1px solid var(--ui-border, #d4ddd7); border-radius: 6px; padding: 7px 9px; background: var(--ui-surface, #fff); color: var(--ui-text, #273a2f); font-size: 12px; }
 .agent-policy-card { padding: 20px; border: 1px solid var(--ui-border, #d8e1db); border-radius: 12px; background: var(--ui-surface, #fff); }
-.agent-policy-heading, .agent-policy-actions { display: flex; align-items: center; gap: 10px; }
-.agent-policy-heading { justify-content: space-between; flex-wrap: wrap; }
+.agent-policy-heading, .agent-policy-actions, .agent-mcp-heading { display: flex; align-items: center; gap: 10px; }
+.agent-policy-heading, .agent-mcp-heading { justify-content: space-between; flex-wrap: wrap; }
 .agent-policy-heading strong { font-size: 14px; }
 .agent-policy-title { display: inline-flex; align-items: center; gap: 5px; }
 .agent-management .agent-policy-help { flex: none; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--ui-muted, #788178); }
@@ -25,6 +25,13 @@
 :root[data-theme="dark"] .agent-identity-icon[data-agent="opencode"] { color: #eee; }
 .agent-catalog-item small { display: block; font-size: 11px; color: var(--ui-muted, #788178); margin-top: 6px; }
 .agent-catalog-item.unavailable { opacity: .6; }
+.agent-mcp-settings { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--ui-border); }
+.agent-mcp-settings h2 { display: inline-flex; align-items: center; gap: 7px; font-size: 14px; margin: 0; }
+.agent-mcp-settings p { margin: 4px 0 0; }
+.agent-mcp-settings code { display: block; margin-top: 6px; overflow-wrap: anywhere; }
+.agent-mcp-settings input { accent-color: var(--ui-accent); }
+.agent-mcp-toggle { display: inline-flex; align-items: center; gap: 7px; min-height: var(--ui-control-height); }
+.agent-mcp-error { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 5px; }
 .agent-list-controls { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
 .agent-list-reminder { display: flex; align-items: flex-start; gap: 7px; margin: 0; padding: 10px 12px; border: 1px solid var(--ui-border, #d8e1db); border-radius: 8px; background: var(--ui-subtle, #f3f6f3); color: var(--ui-warning, #805a24); font-size: 12px; line-height: 1.5; }
 .agent-list-reminder > svg, .agent-execution-reminder > svg { flex: none; margin-top: 2px; }

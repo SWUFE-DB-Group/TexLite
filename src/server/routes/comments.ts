@@ -2,7 +2,8 @@ import { editorText } from "../sourceLines.js";
 import { createHash, randomUUID } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import { requireUser } from "../auth.js";
-import { createSourceAnchor, offsetToLine } from "../anchors.js";
+import { createSourceAnchor } from "../anchors.js";
+import { insertSourceComment } from "../commentCreation.js";
 import type { CollaborationService } from "../collaboration.js";
 import type { Config } from "../config.js";
 import type { DatabaseConnection } from "../db.js";
@@ -164,28 +165,14 @@ export function registerCommentRoutes(app: FastifyInstance, context: CommentRout
       const anchor = createSourceAnchor(source, Number(body.startOffset), Number(body.endOffset));
       if (body.suggestion !== undefined && (body.sourceHash === undefined
         || Number(body.startOffset) < 0 || Number(body.endOffset) > source.length || Number(body.endOffset) <= Number(body.startOffset))) throw httpError(400, "SUGGESTION_INVALID");
-      const comment = {
-        id: randomUUID(), filePath,
-        content: text(body.suggestion !== undefined && (body.content === undefined || typeof body.content === "string" && !body.content.trim())
-          ? defaultSuggestionComments[serverLocale(request.headers)] : body.content, 5000)
-      };
-      db.transaction(() => {
-        db.prepare(`INSERT INTO comments
-          (id, project_id, file_path, author_id, selected_text, start_offset, end_offset,
-           context_before, context_after, orphaned, start_line, end_line, content, created_at, updated_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)`)
-          .run(
-            comment.id, id, comment.filePath, user.id, anchor.selectedText, anchor.startOffset, anchor.endOffset,
-            anchor.contextBefore, anchor.contextAfter, offsetToLine(source, anchor.startOffset),
-            offsetToLine(source, anchor.endOffset), comment.content, createdAt, createdAt
-          );
-        createCommentMentions(db, {
-          projectId: id, commentId: comment.id, authorId: user.id,
-          content: comment.content, createdAt
-        });
-        if (body.suggestion !== undefined) attachSuggestion(db, id, comment.id, user.id, anchor.selectedText, body.suggestion);
+      const content = text(body.suggestion !== undefined && (body.content === undefined || typeof body.content === "string" && !body.content.trim())
+        ? defaultSuggestionComments[serverLocale(request.headers)] : body.content, 5000);
+      const commentId = db.transaction(() => {
+        const commentId = insertSourceComment(db, { projectId: id, filePath, authorId: user.id, source, anchor, content, createdAt });
+        if (body.suggestion !== undefined) attachSuggestion(db, id, commentId, user.id, anchor.selectedText, body.suggestion);
+        return commentId;
       })();
-      const created = commentsForFile(db, config, id, filePath, snapshot.raw).find((item) => item.id === comment.id);
+      const created = commentsForFile(db, config, id, filePath, snapshot.raw).find((item) => item.id === commentId);
       collaboration.signalComments(id);
       const result: CommentMutationResult = { change: { kind: "created", comment: created! }, summary: commentsSummaryForProject(db, id) };
       return reply.code(201).send({ comment: created, ...result });

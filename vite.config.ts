@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import wasm from "vite-plugin-wasm";
@@ -6,6 +7,7 @@ import { basePathHref } from "./src/shared/basePath.js";
 import { pdfjsCmaps } from "./scripts/pdfjs-cmaps.js";
 import { pdfjsViewerCompatibility } from "./scripts/pdfjs-viewer.js";
 import { precompressAssets } from "./scripts/precompress-assets.js";
+import { developmentProxy } from "./scripts/devProxy.js";
 
 function developmentHtmlBase(basePath: string) {
   const href = basePathHref(basePath);
@@ -23,9 +25,9 @@ export default defineConfig(({ command }) => {
   // Production uses relative asset URLs so one package build can be mounted
   // at any runtime server.basePath. During development, read the exact same
   // configuration as the API server so Vite serves and proxies that prefix.
-  const developmentBasePath = command === "serve" ? loadBasePath() : "/";
+  const developmentConfig = process.env.TEXLITE_CONFIG || fileURLToPath(new URL("./.texlite-dev/texlite.config.json", import.meta.url));
+  const developmentBasePath = command === "serve" ? loadBasePath(developmentConfig) : "/";
   const developmentBaseHref = basePathHref(developmentBasePath);
-  const apiPrefix = `${developmentBasePath === "/" ? "" : developmentBasePath}/api/`;
   return {
     base: command === "serve" ? developmentBaseHref : "./",
     plugins: [developmentHtmlBase(developmentBasePath), pdfjsCmaps(), pdfjsViewerCompatibility(), react(), wasm(), precompressAssets()],
@@ -80,12 +82,7 @@ export default defineConfig(({ command }) => {
     server: {
       host: "127.0.0.1",
       port: 5173,
-      proxy: {
-        [apiPrefix]: {
-          target: `http://127.0.0.1:${process.env.TEXLITE_DEV_SERVER_PORT ?? "3000"}`,
-          ws: true
-        }
-      }
+      proxy: command === "serve" ? developmentProxy(developmentBasePath) : undefined
     }
   };
 });

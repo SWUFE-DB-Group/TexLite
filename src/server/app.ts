@@ -21,6 +21,8 @@ import {
 import { compileRunPdf } from "./compileArtifacts.js";
 import { CollaborationService } from "./collaboration.js";
 import { ProjectMutationCoordinator } from "./projectMutations.js";
+import { McpService } from "./mcp.js";
+import { readPackageVersion } from "./runtimePaths.js";
 import { ProjectDeletionCleanup } from "./projectDeletionCleanup.js";
 import { ProjectGitService } from "./git.js";
 import { LatexCompletionService } from "./latexCompletion.js";
@@ -53,11 +55,13 @@ import { registerUserManagementRoutes } from "./routes/users.js";
 import { registerWordCountRoutes } from "./routes/wordCount.js";
 import { registerTikzGalleryRoutes } from "./routes/tikzGallery.js";
 import { registerAgentRoutes } from "./routes/agents.js";
+import { registerMcpRoutes } from "./routes/mcp.js";
 import { AgentService, type AgentServiceOptions } from "./agents/sessions.js";
 import { HarperService } from "./harper.js";
 import { ChktexService } from "./chktex.js";
 import { TexcountService } from "./texcount.js";
-import { basePathHref, basePathPrefix, withoutBasePath } from "../shared/basePath.js";
+import { basePathHref, basePathPrefix, withBasePath, withoutBasePath } from "../shared/basePath.js";
+import { MCP_PATH } from "../shared/mcp.js";
 
 // Retained public helper for callers and tests; implementation lives with the file routes.
 export { escapeGlobPattern } from "./routes/projectShared.js";
@@ -204,7 +208,8 @@ export async function buildApp(
   }, { onError: (error) => app.log.error({ err: error }, "External agent operation failed"), ...options.agents });
   await agents.ready();
   app.addHook("onResponse", async (request) => {
-    if (request.method === "GET" || request.method === "HEAD") return;
+    if (request.method === "GET" || request.method === "HEAD"
+      || request.routeOptions.url === withBasePath(config.basePath, MCP_PATH)) return;
     try { await agents.reconcilePermissions(request.method === "DELETE"); }
     catch (error) { app.log.error({ err: error }, "Failed to revoke external agent access"); }
     if (request.method === "POST" && request.routeOptions.url?.includes("/compile")) {
@@ -246,6 +251,12 @@ export async function buildApp(
       }
     })();
   };
+  const compileContext = { config, db, collaboration, projectMutations, compileCoordinator, metrics, pruneCompileRuns };
+  const mcp = new McpService({ ...compileContext, recordHistory, refreshAgentContext: async (id) => {
+    try { await agents.refreshProjectContext(id); }
+    catch (error) { app.log.error({ err: error }, "Failed to refresh agent compilation context"); }
+  } }, app, readPackageVersion());
+  app.addHook("preClose", async () => mcp.close());
   // No second TexLite instance can mutate the data directory while the
   // instance lock is held. Finish cleanup before accepting requests so a
   // freshly started server never races a stale trash/tmp removal.
@@ -355,6 +366,8 @@ export async function buildApp(
     registerCollaborationRoutes(routes, { db, collaboration, metrics });
     registerAgentRoutes(routes, { db, agents });
     registerAuthRoutes(routes, { config, db, loginLimiter, collaboration });
+    mcp.registerTransport(routes);
+    registerMcpRoutes(routes, db, mcp);
     registerAvatarRoutes(routes, { db, collaboration });
     registerCitationRoutes(routes, { db });
     registerUserManagementRoutes(routes, {
@@ -399,7 +412,7 @@ export async function buildApp(
     });
     registerWordCountRoutes(routes, { config, db, projectMutations, texcount });
     registerTikzGalleryRoutes(routes, { config, db });
-    registerCompileRoutes(routes, { config, db, collaboration, projectMutations, compileCoordinator, metrics, pruneCompileRuns });
+    registerCompileRoutes(routes, compileContext);
 
     // The factory owns shared services and lifecycle hooks; route modules own endpoint behavior.
     if (renderedIndex !== null) {

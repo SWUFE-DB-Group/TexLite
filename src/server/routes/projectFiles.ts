@@ -27,6 +27,7 @@ import { apiError, contentDisposition, HttpError, httpError } from "../http.js";
 import type { LatexCompletionService } from "../latexCompletion.js";
 import type { MetricRegistry } from "../metrics.js";
 import type { ProjectMutationCoordinator } from "../projectMutations.js";
+import { createProjectTextFile, validateNewProjectText } from "../projectFileCreate.js";
 import type { ProjectOutlineService } from "../projectOutline.js";
 import { saveProjectText } from "../projectTextSave.js";
 import { moveEditHistoryPaths } from "../editHistory.js";
@@ -415,39 +416,13 @@ export function registerProjectFileRoutes(app: FastifyInstance, context: Project
     if (collaboration.isMaintaining(id)) return apiError(reply, 409, "PROJECT_BUSY");
     const project = accessibleProject(db, id, user);
     if (!project || !canEdit(project)) return apiError(reply, 403, "PROJECT_EDIT_FORBIDDEN");
-    const body = request.body as { path?: unknown; content?: unknown };
+    const body = (request.body ?? {}) as { path?: unknown; content?: unknown };
     const filePath = safeRelativePath(typeof body.path === "string" ? body.path : "");
     if (typeof body.content !== "string") return apiError(reply, 400, "FILE_CONTENT_INVALID");
     const content = body.content;
-    if (!isTextContent(Buffer.from(content, "utf8"))) return apiError(reply, 400, "FILE_CONTENT_INVALID");
-    const byteLength = Buffer.byteLength(content, "utf8");
-    const limit = isCollaborativeTextFile(filePath) ? maxCollaborativeFileBytes(config) : config.maxUploadBytes;
-    if (byteLength > limit) {
-      return apiError(reply, 413, "FILE_TOO_LARGE", { path: filePath, size: Math.floor(limit / 1024 / 1024) });
-    }
+    validateNewProjectText(config, filePath, content);
     return await projectMutations.runWrite(id, () => {
-      const absolute = resolveSourcePath(config, id, filePath);
-      projectMutations.drawioLocks.assertUnlocked(id, [filePath]);
-      try {
-        fs.mkdirSync(path.dirname(absolute), { recursive: true, mode: 0o700 });
-      } catch (error) {
-        if (["EEXIST", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) {
-          return apiError(reply, 409, "PATH_EXISTS", { path: filePath });
-        }
-        throw error;
-      }
-      try {
-        fs.writeFileSync(absolute, content, { encoding: "utf8", mode: 0o600, flag: "wx" });
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "EEXIST") {
-          return apiError(reply, 409, "FILE_EXISTS", { path: filePath });
-        }
-        throw error;
-      }
-      touchProject(db, id, user.id);
-      if (isCollaborativeTextFile(filePath)) collaboration.updateFile(id, filePath, content, user.id);
-      else collaboration.invalidateSourceTree(id, filePath);
-      recordHistory(id, user.id, "file", [filePath]);
+      createProjectTextFile(context, id, user.id, filePath, content);
       return reply.code(201).send({ ok: true, path: filePath, comments: commentsForFile(db, config, id, filePath) });
     }, { preflight: () => { requireEditableProject(db, id, user); } });
   });

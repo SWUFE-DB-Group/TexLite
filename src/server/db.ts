@@ -367,6 +367,70 @@ const databaseMigrations: readonly DatabaseMigration[] = [
       project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
       move_update BLOB NOT NULL
     ) WITHOUT ROWID`);
+  } },
+  { version: 41, name: "embedded_mcp_access", apply: (db) => {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS mcp_settings (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        enabled INTEGER NOT NULL CHECK (enabled IN (0, 1))
+      );
+      CREATE TABLE IF NOT EXISTS mcp_tokens (
+        id TEXT PRIMARY KEY,
+        digest TEXT NOT NULL UNIQUE,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        writable INTEGER NOT NULL CHECK (writable IN (0, 1)),
+        created_at TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        revoked_at TEXT
+      );
+      CREATE INDEX IF NOT EXISTS mcp_tokens_user ON mcp_tokens(user_id, created_at);
+      CREATE INDEX IF NOT EXISTS mcp_tokens_project ON mcp_tokens(project_id);
+      CREATE TABLE IF NOT EXISTS mcp_write_receipts (
+        token_id TEXT NOT NULL REFERENCES mcp_tokens(id) ON DELETE CASCADE,
+        key TEXT NOT NULL,
+        request_digest TEXT NOT NULL,
+        result_json TEXT,
+        PRIMARY KEY (token_id, key)
+      ) WITHOUT ROWID
+    `);
+  } },
+  { version: 42, name: "mcp_account_scope_and_expiry", apply: (db) => {
+    // An unversioned database may already have the current table shape.
+    if (!(db.pragma("table_info('mcp_tokens')") as { name: string }[]).some(column => column.name === "writable")) return;
+    db.exec(`
+      ALTER TABLE mcp_write_receipts RENAME TO mcp_write_receipts_legacy;
+      ALTER TABLE mcp_tokens RENAME TO mcp_tokens_legacy;
+      CREATE TABLE mcp_tokens (
+        id TEXT PRIMARY KEY,
+        digest TEXT NOT NULL UNIQUE,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        expires_at TEXT,
+        revoked_at TEXT
+      );
+      INSERT INTO mcp_tokens (id, digest, user_id, project_id, name, created_at, expires_at, revoked_at)
+      SELECT id, digest, user_id, project_id, name, created_at, expires_at,
+        CASE WHEN writable = 0 THEN COALESCE(revoked_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) ELSE revoked_at END
+      FROM mcp_tokens_legacy;
+      CREATE TABLE mcp_write_receipts (
+        token_id TEXT NOT NULL REFERENCES mcp_tokens(id) ON DELETE CASCADE,
+        key TEXT NOT NULL,
+        request_digest TEXT NOT NULL,
+        result_json TEXT,
+        PRIMARY KEY (token_id, key)
+      ) WITHOUT ROWID;
+      INSERT INTO mcp_write_receipts SELECT r.*
+        FROM mcp_write_receipts_legacy r JOIN mcp_tokens t ON t.id = r.token_id
+        WHERE t.revoked_at IS NULL;
+      DROP TABLE mcp_write_receipts_legacy;
+      DROP TABLE mcp_tokens_legacy;
+      CREATE INDEX mcp_tokens_user ON mcp_tokens(user_id, created_at);
+      CREATE INDEX mcp_tokens_project ON mcp_tokens(project_id);
+    `);
   } }
 ];
 
