@@ -610,7 +610,8 @@ describe("citation folder workflows", () => {
     expect(vi.mocked(api).mock.calls.some(([url]) => url.includes("collection=a"))).toBe(true);
     await click(named("Import", ".citation-entry-actions button"));
     expect(onInsert).toHaveBeenCalledExactlyOnceWith(saved);
-    expect(onOpenChange).toHaveBeenCalledWith(false);
+    expect(onOpenChange).not.toHaveBeenCalled();
+    expect(named("Import", ".citation-entry-actions button").disabled).toBe(true);
   });
 
   it("offers the browsed folder as the destination for a current .bib entry", async () => {

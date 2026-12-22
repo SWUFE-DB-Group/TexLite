@@ -63,7 +63,7 @@ export function CitationCard({ entry, selected, alreadyInFile, saved, saving, sa
         className={!manage ? "citation-icon-action" : undefined} aria-label={saveLabel} data-tooltip={saveTooltip}
         saving={saving} disabled={saveDisabled} feedback={saveFeedback} onClick={onSave}>{t(saving ? "citationLibrary.saving" : "citationLibrary.save")}</SaveButton>}
       {onImport && <button type="button" className={!manage ? "citation-icon-action" : undefined} aria-label={t("citationLibrary.import")} disabled={importDisabled || alreadyInFile} data-tooltip={importTooltip}
-        onClick={() => void onImport()}><Import size={15} aria-hidden /><span className={!manage ? "sr-only" : undefined}>{t("citationLibrary.import")}</span></button>}
+        onClick={() => void onImport()}>{alreadyInFile ? <Check size={15} aria-hidden /> : <Import size={15} aria-hidden />}<span className={!manage ? "sr-only" : undefined}>{t("citationLibrary.import")}</span></button>}
       {manage && <CitationEntryMenu citationKey={entry.citationKey} bibtex={entry.bibtex} deleting={deleting} onTags={libraryEntry ? onTags : undefined} onCollections={libraryEntry ? onCollections : undefined} onNotes={libraryEntry ? onNotes : undefined} notesExpanded={notesExpanded} notesRegionId={notesRegionId} onEdit={libraryEntry ? onEdit : undefined} onDelete={libraryEntry ? onDelete : undefined} />}
     </div>
   </article>;

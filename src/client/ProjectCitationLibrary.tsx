@@ -28,7 +28,7 @@ function searchable(value: string): string {
 }
 
 /** What a current-file search matches: the key and the fields a card shows, as written and as displayed. */
-function currentEntrySearchText(entry: ParsedCitationEntry): string {
+function currentEntrySearchText(entry: Pick<ParsedCitationEntry, "citationKey" | "title" | "authors" | "venue" | "year">): string {
   const fields = [entry.title, entry.authors, entry.venue].filter((value): value is string => Boolean(value));
   return searchable([entry.citationKey, entry.year ?? "", ...fields, ...fields.map(bibtexDisplayText)].join("\n"));
 }
@@ -82,6 +82,7 @@ export function ProjectCitationLibrary({ open, onOpenChange, currentFile, curren
   const [comparing, setComparing] = useState(false);
   const [savingKey, setSavingKey] = useState<string | null>(null);
   const [importingKey, setImportingKey] = useState<string | null>(null);
+  const [importedEntries, setImportedEntries] = useState<CitationLibraryEntry[]>([]);
   const [error, setError] = useState("");
   const [currentQuery, setCurrentQuery] = useState("");
   const [currentFilter, setCurrentFilter] = useState<CurrentFilter>("all");
@@ -100,25 +101,35 @@ export function ProjectCitationLibrary({ open, onOpenChange, currentFile, curren
   const parsedRef = useRef(parsed); parsedRef.current = parsed;
   const signature = useMemo(() => parsed.entries.map((entry) => entry.citationKey.toLowerCase()).join("\u0000"), [parsed]);
   const signatureRef = useRef(signature); signatureRef.current = signature;
-  const currentKeys = useMemo(() => new Set(parsed.entries.map((entry) => entry.citationKey.toLowerCase())), [parsed]);
+  const importedKeys = useMemo(() => new Set(importedEntries.map((entry) => entry.citationKey.toLowerCase())), [importedEntries]);
+  const currentEntries = useMemo<readonly (ParsedCitationEntry | CitationLibraryEntry)[]>(
+    () => importedEntries.length ? [...parsed.entries, ...importedEntries] : parsed.entries,
+    [parsed, importedEntries]
+  );
+  const currentKeys = useMemo(() => new Set(currentEntries.map((entry) => entry.citationKey.toLowerCase())), [currentEntries]);
   const filterFolder = catalog.collections.find((folder) => folder.id === collection);
   const destinationFolder = catalog.collections.find((folder) => folder.id === destination);
   const comparisonReady = comparison?.signature === signature && !comparing;
-  const searchTexts = useMemo(() => parsed.entries.map(currentEntrySearchText), [parsed]);
+  const searchTexts = useMemo(() => currentEntries.map(currentEntrySearchText), [currentEntries]);
   // A large .bib file is shown a page at a time. The library check still
   // covers every key in the file, so the filter and counts are exact.
-  const inLibrary = useMemo(() => comparisonReady
-    ? parsed.entries.map((entry) => comparison.inLibrary.has(entry.citationKey.toLowerCase()))
-    : null, [comparisonReady, comparison, parsed]);
+  const inLibrary = useMemo(() => {
+    if (!parsed.entries.length) return importedEntries.length ? importedEntries.map(() => true) : null;
+    if (!comparisonReady) return null;
+    return currentEntries.map((entry) => {
+      const key = entry.citationKey.toLowerCase();
+      return importedKeys.has(key) || comparison.inLibrary.has(key);
+    });
+  }, [parsed.entries.length, importedEntries, importedKeys, comparisonReady, comparison, currentEntries]);
   const statusCounts = useMemo(() => ({
-    all: parsed.entries.length, new: inLibrary ? inLibrary.filter((saved) => !saved).length : 0
-  }), [inLibrary, parsed]);
+    all: currentEntries.length, new: inLibrary ? inLibrary.filter((saved) => !saved).length : 0
+  }), [inLibrary, currentEntries]);
   const currentMatches = useMemo(() => {
     const terms = searchable(currentQuery).split(/\s+/).filter(Boolean);
     const onlyNew = inLibrary !== null && currentFilter === "new";
-    return parsed.entries.map((entry, index) => ({ entry, index })).filter(({ index }) =>
+    return currentEntries.map((entry, index) => ({ entry, index })).filter(({ index }) =>
       (!onlyNew || !inLibrary[index]) && terms.every((term) => searchTexts[index].includes(term)));
-  }, [parsed, searchTexts, inLibrary, currentFilter, currentQuery]);
+  }, [currentEntries, searchTexts, inLibrary, currentFilter, currentQuery]);
   const currentTotalPages = Math.ceil(currentMatches.length / CITATION_PAGE_SIZE);
   // Editing the file can shrink the list below the selected page.
   const shownCurrentPage = Math.min(currentPage, Math.max(1, currentTotalPages));
@@ -132,7 +143,7 @@ export function ProjectCitationLibrary({ open, onOpenChange, currentFile, curren
   useEffect(() => {
     if (!open) return;
     const controller = new AbortController(); scope.current = controller; pending.current = false;
-    setView(defaultView); setDestination(""); setCurrentQuery(""); setCurrentFilter("all"); setCurrentPage(1); setQuery(""); setSelectedTag(""); setPage(1); setComparison(null); setError(""); setSavingKey(null); setImportingKey(null);
+    setView(defaultView); setDestination(""); setCurrentQuery(""); setCurrentFilter("all"); setCurrentPage(1); setQuery(""); setSelectedTag(""); setPage(1); setComparison(null); setError(""); setSavingKey(null); setImportingKey(null); setImportedEntries([]);
     return () => { controller.abort(); if (scope.current === controller) scope.current = null; };
   }, [open, currentFile, currentUserId]);
 
@@ -199,10 +210,14 @@ export function ProjectCitationLibrary({ open, onOpenChange, currentFile, curren
 
   const insert = async (entry: CitationLibraryEntry) => {
     const controller = scope.current;
-    if (!controller || controller.signal.aborted || pending.current || readOnly || !isBib || currentKeys.has(entry.citationKey.toLowerCase())) return;
+    const key = entry.citationKey.toLowerCase();
+    if (!controller || controller.signal.aborted || pending.current || readOnly || !isBib || currentKeys.has(key)) return;
     pending.current = true; setImportingKey(entry.citationKey); setError("");
-    try { if (await onInsert(entry) && !controller.signal.aborted) onOpenChange(false); }
-    catch (reason) { if (!controller.signal.aborted) setError(errorMessage(reason)); }
+    try {
+      if (await onInsert(entry) && !controller.signal.aborted) {
+        setImportedEntries((current) => current.some((item) => item.citationKey.toLowerCase() === key) ? current : [...current, entry]);
+      }
+    } catch (reason) { if (!controller.signal.aborted) setError(errorMessage(reason)); }
     finally { if (scope.current === controller) { pending.current = false; setImportingKey(null); } }
   };
 
@@ -219,7 +234,7 @@ export function ProjectCitationLibrary({ open, onOpenChange, currentFile, curren
       {view === "library" && <CitationCollections catalog={catalog} selected={collection} onSelect={(id) => { setCollection(id); setPage(1); }} onChanged={noop} onDeleted={noop} manage={false} />}
       <div className="citation-library-dialog">
         <div className="citation-library-tabs" role="tablist" aria-label={t("citationLibrary.title")}>
-          <button type="button" role="tab" aria-selected={view === "current"} className={view === "current" ? "active" : ""} onClick={showCurrent}><FileText size={15} />{t("citationLibrary.currentFile")}<span>{parsed.entries.length}</span></button>
+          <button type="button" role="tab" aria-selected={view === "current"} className={view === "current" ? "active" : ""} onClick={showCurrent}><FileText size={15} />{t("citationLibrary.currentFile")}<span>{currentEntries.length}</span></button>
           <button type="button" role="tab" aria-selected={view === "library"} className={view === "library" ? "active" : ""} onClick={() => { setView("library"); setError(""); }}><BookMarked size={15} />{t("citationLibrary.myLibrary")}</button>
         </div>
         <p className="citation-project-intro">{t(view === "current" ? "citationProject.introCurrent"
@@ -247,7 +262,7 @@ export function ProjectCitationLibrary({ open, onOpenChange, currentFile, curren
           {!catalog.collections.length && <p className="field-hint">{t("citationFolders.none")}</p>}
           {parsed.status === "too-large" && <p className="warning">{t("citationLibrary.fileTooLarge", { size: citationBibtexLimitLabel(maxBibtexBytes) })}</p>}
           {parsed.status === "invalid" && <p className="warning">{t("citationLibrary.fileInvalid")}</p>}
-          {parsed.entries.length > 0 && <>
+          {currentEntries.length > 0 && <>
             <label className="citation-library-search"><Search size={15} /><input aria-label={t("citationProject.searchPlaceholder")} placeholder={t("citationProject.searchPlaceholder")} value={currentQuery} onChange={(event) => { setCurrentQuery(event.target.value); setCurrentPage(1); }} /></label>
             <div className="citation-tag-filters citation-status-filters" role="group" aria-label={t("citationProject.statusFilters")}>
               {(["all", "new"] as const).map((filter) => {
@@ -257,15 +272,15 @@ export function ProjectCitationLibrary({ open, onOpenChange, currentFile, curren
               })}
             </div>
           </>}
-          {!parsed.entries.length ? <div className="citation-library-empty"><FileText size={28} /><strong>{t("citationLibrary.noEntries")}</strong></div>
+          {!currentEntries.length ? <div className="citation-library-empty"><FileText size={28} /><strong>{t("citationLibrary.noEntries")}</strong></div>
             : !currentMatches.length ? <div className="citation-library-empty"><Search size={28} /><strong>{t("citationProject.noMatches")}</strong></div>
             : <div className="citation-entry-list">{currentPageEntries.map(({ entry, index }) => {
-            const saved = Boolean(inLibrary?.[index]);
+            const saved = Boolean(inLibrary?.[index] || importedKeys.has(entry.citationKey.toLowerCase()));
             const hint = !comparisonReady ? t(comparing ? "common.loading" : "citationProject.comparisonUnavailable") : !destinationFolder ? t("citationProject.chooseFolder") : undefined;
             // An entry already in the library shows "Saved" and has no action here.
             return <CitationCard key={`${entry.citationKey}-${index}`} entry={entry} manage={false} saved={saved} saving={savingKey === entry.citationKey}
               saveDisabled={!comparisonReady || Boolean(savingKey || importingKey) || !destinationFolder} saveHint={hint}
-              onSave={saved ? undefined : () => void save(entry)} t={t} />;
+              onSave={saved || "id" in entry ? undefined : () => void save(entry)} t={t} />;
           })}</div>}
           <CitationPagination pagination={currentPagination} onPage={setCurrentPage} t={t} />
         </>}

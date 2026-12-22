@@ -156,7 +156,18 @@ describe("minimal project bibliography workflow", () => {
     expect(importButton.querySelector("span")?.classList.contains("sr-only")).toBe(true);
     expect(importButton.hasAttribute("title")).toBe(false);
     await click(rows()[0].querySelector<HTMLButtonElement>("button")!);
-    expect(onInsert).toHaveBeenCalledExactlyOnceWith(stored); expect(onOpenChange).toHaveBeenCalledWith(false);
+    expect(onInsert).toHaveBeenCalledExactlyOnceWith(stored);
+    expect(onOpenChange).not.toHaveBeenCalled();
+    expect(rows()[0].classList.contains("already-in-file")).toBe(true);
+    expect(rows()[0].querySelector<HTMLButtonElement>("button")!.disabled).toBe(true);
+    expect(rows()[0].querySelector<HTMLButtonElement>("button .lucide-check")).not.toBeNull();
+    expect(currentTab().textContent).toBe("Current file2");
+    await click(rows()[0].querySelector<HTMLButtonElement>("button")!);
+    expect(onInsert).toHaveBeenCalledTimes(1);
+    await openCurrent();
+    expect(rows().map((row) => row.querySelector("code")?.textContent)).toEqual(["newKey", "paper"]);
+    expect(rows()[1].querySelector(".citation-entry-heading em")?.textContent).toBe("Saved");
+    expect(rows()[1].querySelectorAll("button")).toHaveLength(0);
   });
 
   it("combines tag, folder and search filters and resets pagination without exposing tag management", async () => {
@@ -266,7 +277,14 @@ describe("minimal project bibliography workflow", () => {
     await reopen(); await openLibrary();
     await click(rows()[0].querySelector<HTMLButtonElement>("button")!);
     expect(parseSingleBibEntry(currentSource, 100_000)).toMatchObject({ citationKey: "portable", venue: "Example Journal of Testing" });
-    expect(onOpenChange).toHaveBeenCalledWith(false);
+    expect(onOpenChange).not.toHaveBeenCalled();
+    expect(rows()[0].classList.contains("already-in-file")).toBe(true);
+    expect(currentTab().textContent).toBe("Current file1");
+    await openCurrent();
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0].querySelector("code")?.textContent).toBe("portable");
+    expect(rows()[0].querySelector(".citation-entry-heading em")?.textContent).toBe("Saved");
+    expect(rows()[0].querySelectorAll("button")).toHaveLength(0);
   });
 
   it("does not submit an entry that exceeds the UTF-8 size limit after macro expansion", async () => {
@@ -358,5 +376,38 @@ describe("minimal project bibliography workflow", () => {
     await render(true); expect(rows()[0].querySelector<HTMLButtonElement>("button")?.disabled).toBe(true);
     await openCurrent(); await chooseFolder(); expect(saveButton().disabled).toBe(false);
     await click(saveButton()); expect(posts()).toHaveLength(1); expect(onInsert).not.toHaveBeenCalled();
+  });
+
+  it("keeps the dialog open across multiple sequential imports and leaves rejected imports retryable", async () => {
+    const second: CitationLibraryEntry = {
+      ...stored, id: "ref-2", citationKey: "paperTwo", title: "Second", bibtex: "@article{paperTwo,\n title={Second}\n}"
+    };
+    const implementation = vi.mocked(api).getMockImplementation()!;
+    vi.mocked(api).mockImplementation((url, options) => {
+      if (url.startsWith("/api/citations?")) {
+        return Promise.resolve({ entries: [stored, second], pagination: { page: 1, pageSize: 60, total: 2, totalPages: 1 } } as never);
+      }
+      return implementation(url, options);
+    });
+    await render(); await openLibrary();
+    expect(rows()).toHaveLength(2);
+
+    onInsert.mockResolvedValueOnce(false).mockResolvedValueOnce(true).mockResolvedValueOnce(true);
+    await click(rows()[0].querySelector<HTMLButtonElement>("button")!);
+    expect(onOpenChange).not.toHaveBeenCalled();
+    expect(rows()[0].classList.contains("already-in-file")).toBe(false);
+    expect(rows()[0].querySelector<HTMLButtonElement>("button")!.disabled).toBe(false);
+
+    await click(rows()[0].querySelector<HTMLButtonElement>("button")!);
+    expect(onOpenChange).not.toHaveBeenCalled();
+    expect(rows()[0].classList.contains("already-in-file")).toBe(true);
+    expect(rows()[1].classList.contains("already-in-file")).toBe(false);
+    expect(rows()[1].querySelector<HTMLButtonElement>("button")!.disabled).toBe(false);
+
+    await click(rows()[1].querySelector<HTMLButtonElement>("button")!);
+    expect(onOpenChange).not.toHaveBeenCalled();
+    expect(rows()[1].classList.contains("already-in-file")).toBe(true);
+    expect(onInsert).toHaveBeenCalledTimes(3);
+    expect(currentTab().textContent).toBe("Current file3");
   });
 });
