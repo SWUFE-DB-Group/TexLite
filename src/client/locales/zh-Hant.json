@@ -283,7 +283,7 @@
     "revoke": "撤銷",
     "revokeConfirm": "要撤銷「{{name}}」嗎？使用此權杖的用戶端將立即失去存取權限。",
     "delete": "刪除",
-    "deleteTitle": "刪除權杖",
+    "confirmDelete": "確認刪除",
     "deleteConfirm": "要永久刪除「{{name}}」的權杖紀錄嗎？這項操作無法復原。",
     "state": {
       "active": "有效",

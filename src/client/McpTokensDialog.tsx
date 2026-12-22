@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { ArrowUpRight, BookOpen, Check, ChevronDown, Copy, EyeOff, Folder, Folders, KeyRound, Link2, Plus, ShieldCheck } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -7,7 +7,7 @@ import { api } from "./api";
 import { copyTextToClipboard } from "./clipboard";
 import { ConfirmDialog, Modal } from "./Dialog";
 import { errorMessage } from "./errors";
-import { McpTokenList, type McpTokenAction } from "./McpTokenList";
+import { McpTokenList } from "./McpTokenList";
 import { useSuccessNotice } from "./SuccessNotice";
 import "./mcpTokens.css";
 
@@ -65,12 +65,17 @@ export function McpTokensDialog({ onClose, onCloseAutoFocus }: {
   const [projectPickerOpen, setProjectPickerOpen] = useState(false);
   const [expiresInDays, setExpiresInDays] = useState<number | null>(30);
   const [issued, setIssued] = useState<Issued | null>(null);
-  const [confirmation, setConfirmation] = useState<{ action: McpTokenAction; token: McpTokenInfo } | null>(null);
+  const [revocation, setRevocation] = useState<McpTokenInfo | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState("");
+  const [deleting, setDeleting] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const pending = useRef(false);
   const copySource = useRef<HTMLElement>(null);
   const tokenActionTrigger = useRef<HTMLButtonElement | null>(null);
+  const deleteTrigger = useRef<HTMLButtonElement>(null);
+  const deleteReturnFocus = useRef<HTMLElement>(null);
   const tokenListHeading = useRef<HTMLHeadingElement>(null);
   const copyFeedback = useSuccessNotice();
   const titleId = useId();
@@ -90,11 +95,18 @@ export function McpTokensDialog({ onClose, onCloseAutoFocus }: {
     return () => controller.abort();
   }, []);
 
-  const action = async (fn: () => Promise<void>) => {
+  useLayoutEffect(() => {
+    if (deleteTarget !== null || !deleteReturnFocus.current) return;
+    const target = deleteReturnFocus.current;
+    deleteReturnFocus.current = null;
+    (target.isConnected ? target : tokenListHeading.current)?.focus({ preventScroll: true });
+  }, [deleteTarget]);
+
+  const action = async (fn: () => Promise<void>, onError = setError) => {
     if (pending.current) return;
     pending.current = true; setBusy(true); setError("");
     try { await fn(); }
-    catch (reason) { setError(errorMessage(reason)); }
+    catch (reason) { onError(errorMessage(reason)); }
     finally { pending.current = false; setBusy(false); }
   };
 
@@ -111,19 +123,37 @@ export function McpTokensDialog({ onClose, onCloseAutoFocus }: {
     });
   };
 
-  const confirmTokenAction = () => action(async () => {
-    if (!confirmation) return;
-    const { id } = confirmation.token;
-    const deleting = confirmation.action === "delete";
-    const tokenUrl = tokensUrl + "/" + encodeURIComponent(id);
-    if (deleting) await api(tokenUrl, { method: "DELETE" });
-    else await api(tokenUrl + "/revoke", { method: "POST" });
+  const confirmRevocation = () => action(async () => {
+    if (!revocation) return;
+    const { id } = revocation;
+    await api(tokensUrl + "/" + encodeURIComponent(id) + "/revoke", { method: "POST" });
     if (issued?.info.id === id) setIssued(null);
-    setData(value => value && { ...value, tokens: deleting
-      ? value.tokens.filter(token => token.id !== id)
-      : value.tokens.map(token => token.id === id ? { ...token, state: "revoked" } : token) });
-    setConfirmation(null);
+    setData(value => value && { ...value, tokens: value.tokens.map(token => token.id === id ? { ...token, state: "revoked" } : token) });
+    setRevocation(null);
   });
+
+  const cancelDelete = () => {
+    if (pending.current) return;
+    deleteReturnFocus.current = deleteTrigger.current;
+    deleteTrigger.current = null;
+    setDeleteTarget(null);
+    setDeleteError("");
+  };
+
+  const confirmDelete = () => action(async () => {
+    if (!deleteTarget) return;
+    const id = deleteTarget;
+    setDeleting(true);
+    setDeleteError("");
+    try {
+      await api(tokensUrl + "/" + encodeURIComponent(id), { method: "DELETE" });
+      if (issued?.info.id === id) setIssued(null);
+      deleteReturnFocus.current = tokenListHeading.current;
+      deleteTrigger.current = null;
+      setData(value => value && { ...value, tokens: value.tokens.filter(token => token.id !== id) });
+      setDeleteTarget(null);
+    } finally { setDeleting(false); }
+  }, setDeleteError);
 
   const copy = async (value: string, field: string) => {
     setError("");
@@ -133,15 +163,19 @@ export function McpTokensDialog({ onClose, onCloseAutoFocus }: {
 
   return <Modal open wide title={t("mcp.title")} description={t("mcp.description")} onCloseAutoFocus={onCloseAutoFocus}
     onEscapeKeyDown={event => {
-      if (!projectPickerOpen) return;
-      // Escape dismisses the nested picker before it dismisses this dialog.
-      event.preventDefault();
-      setProjectPickerOpen(false);
+      // Escape dismisses the nested picker or inline confirmation first.
+      if (projectPickerOpen) {
+        event.preventDefault();
+        setProjectPickerOpen(false);
+      } else if (deleteTarget) {
+        event.preventDefault();
+        cancelDelete();
+      }
     }}
     onOpenChange={open => { if (!open && !pending.current) onClose(); }} dismissOnOutsideClick={!issued}
     footer={<button type="button" disabled={busy} onClick={onClose}>{t("common.close")}</button>}>
     <div className="mcp-settings">
-      {error && !confirmation && <p className="error dialog-error" role="alert">{error}</p>}
+      {error && !revocation && <p className="error dialog-error" role="alert">{error}</p>}
       {!data && !error && <p className="mcp-muted" role="status">{t("mcp.loading")}</p>}
       {data && status && <>
         <section className="mcp-service">
@@ -208,17 +242,31 @@ export function McpTokensDialog({ onClose, onCloseAutoFocus }: {
           </form>
         </section>}
         <section><h3 ref={tokenListHeading} tabIndex={-1}>{t("mcp.myTokens")}</h3><McpTokenList tokens={data.tokens} busy={busy}
-          onAction={(action, token, trigger) => { setError(""); tokenActionTrigger.current = trigger; setConfirmation({ action, token }); }} /></section>
+          deletion={deleteTarget ? { id: deleteTarget, pending: deleting, error: deleteError } : null}
+          onCancelDelete={cancelDelete} onConfirmDelete={() => void confirmDelete()}
+          onAction={(action, token, trigger) => {
+            setError("");
+            setDeleteError("");
+            if (action === "delete") {
+              deleteTrigger.current = trigger;
+              setDeleteTarget(token.id);
+            } else {
+              deleteTrigger.current = null;
+              setDeleteTarget(null);
+              tokenActionTrigger.current = trigger;
+              setRevocation(token);
+            }
+          }} /></section>
       </>}
     </div>
-    {confirmation && <ConfirmDialog open title={t(confirmation.action === "delete" ? "mcp.deleteTitle" : "mcp.revoke")}
-      description={t(confirmation.action === "delete" ? "mcp.deleteConfirm" : "mcp.revokeConfirm", { name: confirmation.token.name })}
-      confirmLabel={t(confirmation.action === "delete" ? "mcp.delete" : "mcp.revoke")} danger busy={busy} error={error}
+    {revocation && <ConfirmDialog open title={t("mcp.revoke")}
+      description={t("mcp.revokeConfirm", { name: revocation.name })}
+      confirmLabel={t("mcp.revoke")} danger busy={busy} error={error}
       onCloseAutoFocus={event => {
         const target = tokenActionTrigger.current?.isConnected ? tokenActionTrigger.current : tokenListHeading.current;
         if (target?.isConnected) { event.preventDefault(); target.focus({ preventScroll: true }); }
       }}
-      onCancel={() => { if (!pending.current) { setConfirmation(null); setError(""); } }}
-      onConfirm={() => void confirmTokenAction()} />}
+      onCancel={() => { if (!pending.current) { setRevocation(null); setError(""); } }}
+      onConfirm={() => void confirmRevocation()} />}
   </Modal>;
 }

@@ -19,7 +19,7 @@ let config: McpTokenSettings;
 let host: HTMLDivElement;
 let root: Root;
 
-const buttons = (label: string) => [...document.querySelectorAll<HTMLButtonElement>("button")].filter(node => node.textContent === label);
+const buttons = (label: string) => [...document.querySelectorAll<HTMLButtonElement>("button")].filter(node => !node.hidden && node.textContent === label);
 const click = (control: HTMLElement) => act(async () => control.click());
 const open = (onClose = () => {}) => act(async () => root.render(createElement(McpTokensDialog, { onClose })));
 
@@ -143,18 +143,58 @@ describe("MCP token settings", () => {
     expect(buttons("Delete")).toHaveLength(1);
   });
 
-  it.each(["expired", "revoked"] as const)("requires confirmation to delete a %s token record", async (state) => {
+  it.each(["expired", "revoked"] as const)("confirms deletion of a %s token inline without opening another dialog", async (state) => {
     config.tokens = [{ ...token, state }];
-    await open();
-    await click(buttons("Delete")[0]);
-    expect(document.body.textContent).toContain('Permanently delete the record for “External client”?');
+    const close = vi.fn();
+    await open(close);
+    const trigger = buttons("Delete")[0];
+    await click(trigger);
+    expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(1);
+    const prompt = document.querySelector(".mcp-token-row .mcp-token-delete")!;
+    expect(prompt.textContent).toContain('Permanently delete the record for “External client”?');
+    expect(prompt.contains(buttons("Confirm deletion")[0])).toBe(true);
+    expect(document.activeElement).toBe(buttons("Cancel")[0]);
     expect(vi.mocked(api).mock.calls.some(([, options]) => options?.method === "DELETE")).toBe(false);
     await click(buttons("Cancel")[0]);
     expect(document.querySelector(".mcp-token-row")).not.toBeNull();
-    await click(buttons("Delete")[0]);
-    await click(buttons("Delete").at(-1)!);
+    expect(document.activeElement).toBe(trigger);
+    await click(trigger);
+    await act(async () => buttons("Cancel")[0].dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+    expect(document.querySelector(".mcp-token-delete")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+    expect(close).not.toHaveBeenCalled();
+
+    await click(trigger);
+    await click(buttons("Confirm deletion")[0]);
     expect(vi.mocked(api)).toHaveBeenCalledWith("/api/me/mcp-tokens/one", { method: "DELETE" });
     expect(document.querySelector(".mcp-token-row")).toBeNull();
     expect(document.querySelector(".mcp-empty")?.textContent).toContain("No tokens to show.");
+    expect(document.activeElement?.textContent).toBe("Your tokens");
+  });
+
+  it("keeps delete errors in the selected row and allows retrying", async () => {
+    config.tokens = [{ ...token, state: "revoked" }, { ...token, id: "two", name: "Other client", state: "expired" }];
+    let rejectDelete!: (reason: Error) => void;
+    const pendingDelete = new Promise<never>((_resolve, reject) => { rejectDelete = reject; });
+    const defaultApi = vi.mocked(api).getMockImplementation()!;
+    vi.mocked(api).mockImplementation((...args) => args[1]?.method === "DELETE" ? pendingDelete : defaultApi(...args));
+    await open();
+    await click(buttons("Delete")[0]);
+    await click(buttons("Delete")[0]);
+    expect(document.querySelectorAll(".mcp-token-delete")).toHaveLength(1);
+    expect(document.querySelector(".mcp-token-delete")?.textContent).toContain("Other client");
+    const confirm = buttons("Confirm deletion")[0];
+    await click(confirm);
+    expect(confirm.getAttribute("aria-busy")).toBe("true");
+    expect(buttons("Cancel")[0].disabled).toBe(true);
+    await click(confirm);
+    expect(vi.mocked(api).mock.calls.filter(([, options]) => options?.method === "DELETE")).toHaveLength(1);
+    await act(async () => rejectDelete(new Error("Could not delete the token")));
+    expect(document.querySelector('.mcp-token-delete [role="alert"]')?.textContent).toBe("Could not delete the token");
+    expect(document.querySelectorAll(".mcp-token-row")).toHaveLength(2);
+    vi.mocked(api).mockImplementation(defaultApi);
+    await click(confirm);
+    expect(vi.mocked(api)).toHaveBeenLastCalledWith("/api/me/mcp-tokens/two", { method: "DELETE" });
+    expect([...document.querySelectorAll(".mcp-token-title strong")].map(element => element.textContent)).toEqual(["External client"]);
   });
 });

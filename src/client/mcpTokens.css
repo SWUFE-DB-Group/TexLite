@@ -17,7 +17,10 @@
 .mcp-settings button.mcp-hide-token { border-color: transparent; background: transparent; color: var(--ui-muted); }
 .mcp-settings button.mcp-hide-token:hover:not(:disabled) { color: var(--ui-text); }
 .mcp-settings button.mcp-token-action { color: var(--ui-danger); }
+.mcp-settings button.mcp-token-action[hidden] { display: none; }
 .mcp-settings button.mcp-token-action:hover:not(:disabled) { background: var(--ui-danger-bg); border-color: var(--ui-danger-border); }
+.mcp-settings button.mcp-token-delete-confirm { border-color: var(--ui-danger-border); background: var(--ui-danger-bg); }
+.mcp-settings button.mcp-token-delete-confirm:hover:not(:disabled) { background: var(--ui-danger-solid); border-color: transparent; color: white; }
 .mcp-form { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); align-items: end; gap: 10px 14px; padding: 12px; border: 1px solid var(--ui-border); border-radius: 8px; }
 .mcp-form > label, .mcp-project-choice { display: grid; gap: 4px; min-width: 0; }
 .mcp-form input[maxlength], .mcp-form select, .mcp-form .mcp-project-select {
@@ -54,6 +57,10 @@
 .mcp-create-token { grid-column: 1 / -1; }
 .mcp-token-list { list-style: none; display: grid; gap: 6px; padding: 0; margin: 0; }
 .mcp-token-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 9px; padding: 9px 10px; border: 1px solid var(--ui-border); border-radius: 7px; }
+.mcp-token-row[data-confirming="true"] { border-color: var(--ui-danger-border); }
+.mcp-token-delete { grid-column: 2 / -1; min-width: 0; display: grid; gap: 8px; padding-block-start: 8px; border-block-start: 1px solid var(--ui-border); }
+.mcp-settings .mcp-token-delete p { margin: 0; overflow-wrap: anywhere; font-size: var(--ui-control-font-size); }
+.mcp-token-delete-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
 .mcp-token-icon { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 6px; background: var(--ui-accent-bg); color: var(--ui-accent); }
 .mcp-token-title { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 7px; }
 .mcp-token-meta { min-width: 0; overflow-wrap: anywhere; }
@@ -66,6 +73,7 @@
   .mcp-form { grid-template-columns: minmax(0, 1fr); }
   .mcp-form button { justify-self: start; }
   .mcp-help-link { margin-inline-start: 0; }
+  .mcp-token-delete { grid-column: 1 / -1; }
 }
 @media (pointer: coarse) {
   .mcp-help-link, .mcp-scope-option, .mcp-settings button, .mcp-project-option { min-height: var(--ui-touch-target); }

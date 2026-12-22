@@ -246,7 +246,7 @@
     "revoke": "Revoke",
     "revokeConfirm": "Revoke “{{name}}”? Clients using it will lose access immediately.",
     "delete": "Delete",
-    "deleteTitle": "Delete token",
+    "confirmDelete": "Confirm deletion",
     "deleteConfirm": "Permanently delete the record for “{{name}}”? This cannot be undone.",
     "state": {
       "active": "Active",
