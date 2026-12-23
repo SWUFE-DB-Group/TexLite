@@ -2,13 +2,13 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { api } from "../src/client/api";
+import { api, ApiError } from "../src/client/api";
 import { copyTextToClipboard } from "../src/client/clipboard";
 import i18n from "../src/client/i18n";
 import { McpTokensDialog } from "../src/client/McpTokensDialog";
 import { MCP_GUIDE_URL, type McpTokenInfo, type McpTokenSettings } from "../src/shared/mcp";
 
-vi.mock("../src/client/api", () => ({ api: vi.fn() }));
+vi.mock("../src/client/api", async (original) => ({ ...await original<typeof import("../src/client/api")>(), api: vi.fn() }));
 vi.mock("../src/client/clipboard", () => ({ copyTextToClipboard: vi.fn(async () => {}) }));
 
 const endpointPath = "/texlite/mcp";
@@ -50,8 +50,51 @@ afterEach(async () => {
 });
 
 describe("MCP token settings", () => {
+  it("shows project eligibility and inherited permissions only when the info button is opened", async () => {
+    config.projects = [];
+    await open();
+    const hint = i18n.t("mcp.inheritedAccess");
+    expect(document.querySelector<HTMLButtonElement>(".mcp-project-select")?.disabled).toBe(true);
+    expect(document.querySelector(".mcp-project-select")?.textContent).toContain(i18n.t("mcp.noProjects"));
+    expect(document.body.textContent).not.toContain(hint);
+    const info = document.querySelector<HTMLButtonElement>(".mcp-project-label .info-popover-trigger")!;
+    await click(info);
+    const help = document.querySelector(".info-popover-content");
+    expect(help?.textContent).toContain(i18n.t("mcp.activeProjectsHint"));
+    expect(help?.textContent).toContain(hint);
+    await click(info);
+    expect(document.querySelector(".info-popover-content")).toBeNull();
+    expect(vi.mocked(api).mock.calls.some(([, options]) => options?.method === "POST")).toBe(false);
+  });
+
+  it("requires a new explicit choice if the selected project was archived while the dialog was open", async () => {
+    await open();
+    const field = document.querySelector<HTMLInputElement>(".mcp-form input[maxlength]")!;
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    await act(async () => {
+      setValue.call(field, "External client");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const error = new ApiError("This project is archived.", 409, "MCP_PROJECT_ARCHIVED");
+    vi.mocked(api).mockRejectedValueOnce(error);
+    const create = buttons("Create token")[0];
+    await click(create);
+    expect(document.querySelector(".dialog-error")?.textContent).toBe(error.message);
+    expect(create.disabled).toBe(true);
+    expect(field.value).toBe("External client");
+    const picker = document.querySelector<HTMLButtonElement>(".mcp-project-select")!;
+    expect(picker.textContent).toBe(i18n.t("mcp.chooseProject"));
+    await act(async () => picker.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })));
+    const options = [...document.querySelectorAll<HTMLElement>(".mcp-project-option")];
+    expect(options.map(option => option.querySelector(".mcp-project-name")?.textContent)).toEqual(["Shared"]);
+    await click(options[0]);
+    expect(create.disabled).toBe(false);
+    expect(picker.textContent).toContain("Shared");
+  });
+
   it("defaults to one project and 30 days, copies connection details, and hides the one-time secret on reopening", async () => {
     await open();
+    expect(document.querySelector('.mcp-service-heading h3 > svg.mcp-icon[stroke="currentColor"][aria-hidden="true"]')).not.toBeNull();
     expect(document.querySelector(".mcp-service input")).toBeNull();
     const field = document.querySelector<HTMLInputElement>(".mcp-form input:not([type=checkbox])")!;
     const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
@@ -118,6 +161,7 @@ describe("MCP token settings", () => {
       .dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
     expect(document.querySelector(".mcp-project-option")).toBeNull();
     expect(close).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(document.activeElement).toBe(picker));
     await act(async () => picker.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })));
     const option = [...document.querySelectorAll<HTMLElement>(".mcp-project-option")]
       .find(node => node.querySelector(".mcp-project-name")?.textContent === longName)!;

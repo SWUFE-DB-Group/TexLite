@@ -14,6 +14,44 @@ function migrationConfig(root: string, databasePath: string): Config {
 }
 
 describe("database migrations", () => {
+  it.each([42, 43])("preserves comments when opening a database from schema %i", (version) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "texlite-agent-origin-compat-"));
+    const config = migrationConfig(root, path.join(root, "texlite.db"));
+    let database = openDatabase(config);
+    try {
+      const legacyColumn = () => database.prepare("SELECT name FROM pragma_table_info('comments') WHERE name = 'agent_origin'").get();
+      expect(legacyColumn()).toBeUndefined();
+      database.exec(`INSERT INTO users (id, username, display_name, password_hash, role, created_at) VALUES
+        ('owner', 'owner', 'Owner', 'hash', 'user', '2026-12-22');
+        INSERT INTO projects (id, owner_id, name, created_at, updated_at) VALUES
+        ('paper', 'owner', 'Paper', '2026-12-22', '2026-12-22');
+        INSERT INTO comments (id, project_id, file_path, author_id, content, created_at, updated_at) VALUES
+        ('note', 'paper', 'main.tex', 'owner', 'Keep this comment.', '2026-12-22', '2026-12-22');
+        DELETE FROM texlite_schema_migrations WHERE version = 43;`);
+      if (version === 43) {
+        database.exec(`ALTER TABLE comments ADD COLUMN agent_origin TEXT;
+          UPDATE comments SET agent_origin = 'preserve legacy metadata' WHERE id = 'note';
+          INSERT INTO texlite_schema_migrations VALUES (43, 'add_comment_agent_origin', '2026-12-22');`);
+      }
+      const migration = () => database.prepare("SELECT name, applied_at FROM texlite_schema_migrations WHERE version = 43").get();
+      const existing = migration();
+      database.close(); database = openDatabase(config);
+      expect(database.prepare("SELECT author_id, content FROM comments WHERE id = 'note'").get())
+        .toEqual({ author_id: "owner", content: "Keep this comment." });
+      if (version === 43) {
+        expect(migration()).toEqual(existing);
+        expect(database.prepare("SELECT agent_origin FROM comments WHERE id = 'note'").get())
+          .toEqual({ agent_origin: "preserve legacy metadata" });
+      } else {
+        expect(legacyColumn()).toBeUndefined();
+      }
+      const applied = migration();
+      expect(applied).toMatchObject({ name: "add_comment_agent_origin" });
+      database.close(); database = openDatabase(config);
+      expect(migration()).toEqual(applied);
+    } finally { database.close(); fs.rmSync(root, { recursive: true, force: true }); }
+  });
+
   it("adds collaboration disk overrides on upgrade, preserves rows on reopen and cascades project deletion", () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "texlite-disk-overrides-"));
     const config = migrationConfig(root, path.join(root, "texlite.db"));
@@ -851,7 +889,8 @@ describe("database migrations", () => {
           { version: 39, name: "track_collaboration_disk_overrides" },
           { version: 40, name: "journal_collaboration_moves" },
           { version: 41, name: "embedded_mcp_access" },
-          { version: 42, name: "mcp_account_scope_and_expiry" }
+          { version: 42, name: "mcp_account_scope_and_expiry" },
+          { version: 43, name: "add_comment_agent_origin" }
         ]);
 
       // The old untracked migration copied this tag at every startup. Once
@@ -909,7 +948,8 @@ describe("database migrations", () => {
           { version: 39, name: "track_collaboration_disk_overrides" },
           { version: 40, name: "journal_collaboration_moves" },
           { version: 41, name: "embedded_mcp_access" },
-          { version: 42, name: "mcp_account_scope_and_expiry" }
+          { version: 42, name: "mcp_account_scope_and_expiry" },
+          { version: 43, name: "add_comment_agent_origin" }
         ]);
 
       migrated.prepare("INSERT INTO sessions (id, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)")
@@ -949,7 +989,7 @@ describe("database migrations", () => {
 
       database = openDatabase(config);
       expect(database.prepare("SELECT COUNT(*) AS count FROM user_tags").get()).toEqual({ count: 0 });
-      expect(database.prepare("SELECT version FROM texlite_schema_migrations").all()).toEqual(Array.from({ length: 42 }, (_, i) => ({ version: i + 1 })));
+      expect(database.prepare("SELECT version FROM texlite_schema_migrations").all()).toEqual(Array.from({ length: 43 }, (_, i) => ({ version: i + 1 })));
       expect(database.prepare("SELECT last_modified_by FROM projects WHERE id = 'project-1'").get())
         .toEqual({ last_modified_by: null });
       expect(database.prepare("SELECT main_file FROM compile_runs WHERE id = 'run-1'").get())
@@ -1078,7 +1118,7 @@ describe("database migrations", () => {
 
       const migrated = openDatabase(config);
       try {
-        expect(migrated.prepare("SELECT version FROM texlite_schema_migrations").all()).toEqual(Array.from({ length: 42 }, (_, i) => ({ version: i + 1 })));
+        expect(migrated.prepare("SELECT version FROM texlite_schema_migrations").all()).toEqual(Array.from({ length: 43 }, (_, i) => ({ version: i + 1 })));
       } finally {
         migrated.close();
       }

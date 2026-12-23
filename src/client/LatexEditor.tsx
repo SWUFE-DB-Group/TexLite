@@ -663,8 +663,8 @@ export function LatexEditor({
     const lineNumber = Math.max(1, Math.min(editor.state.doc.lines, jumpTo.line));
     const line = editor.state.doc.line(lineNumber);
     const position = Math.min(line.to, line.from + Math.max(0, jumpTo.column - 1));
-    // Only search jumps have a selection, and only while the exact text is
-    // still here. Line/column also work when the editor normalizes CRLF.
+    // Select only when the caller supplies a quote that still matches here.
+    // Line/column also work when the editor normalizes CRLF.
     const match = jumpTo.matchText?.replace(/\r\n?/g, "\n");
     const end = position + (match?.length ?? 0);
     const matches = match && lineNumber === jumpTo.line && jumpTo.column <= line.length + 1

@@ -4,12 +4,14 @@ import { Check, ChevronDown } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { AgentId, AgentInfo } from "../../shared/agentProtocol";
 import { AgentIcon } from "./AgentIcon";
+import "./agentSelect.css";
 
-export function AgentSelect({ agents, value, onChange, disabled = false }: {
-  agents: readonly AgentInfo[];
+export function AgentSelect({ agents, value, onChange, disabled = false, side = "top" }: {
+  agents: readonly Pick<AgentInfo, "id" | "label" | "installed" | "enabled">[];
   value: AgentId | "";
   onChange: (id: AgentId) => void;
   disabled?: boolean;
+  side?: "top" | "bottom";
 }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
@@ -28,7 +30,7 @@ export function AgentSelect({ agents, value, onChange, disabled = false }: {
       </button>
     </DropdownMenu.Trigger>
     <DropdownMenu.Portal container={trigger.current?.closest<HTMLElement>('[role="dialog"]')}>
-      <DropdownMenu.Content className="agent-select-options" side="top" align="start" sideOffset={5} collisionPadding={8}>
+      <DropdownMenu.Content className="agent-select-options" side={side} align="start" sideOffset={5} collisionPadding={8}>
         <DropdownMenu.RadioGroup value={value} aria-label={t("agents.agent")} onValueChange={(next) => {
           const agent = agents.find((entry) => entry.id === next);
           if (!unavailable && agent?.installed && agent.enabled) onChange(agent.id);

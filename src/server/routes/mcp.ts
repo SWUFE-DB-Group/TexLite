@@ -15,7 +15,7 @@ export function registerMcpRoutes(app: FastifyInstance, db: DatabaseConnection, 
     reply.header("Cache-Control", "no-store");
     const user = requireUser(request, reply, db);
     if (!user) return;
-    return { status: mcp.status(), projects: mcp.tokens.projects(user), tokens: mcp.tokens.list(user) };
+    return { status: mcp.status(), projects: mcp.tokens.activeProjectChoices(user), tokens: mcp.tokens.list(user) };
   });
   app.post("/api/me/mcp-tokens", { bodyLimit: 4096 }, (request, reply) => {
     reply.header("Cache-Control", "no-store");

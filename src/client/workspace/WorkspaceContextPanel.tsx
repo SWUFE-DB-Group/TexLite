@@ -1,8 +1,8 @@
 import { SlidingTabs } from "../SlidingTabs";
-import { lazy, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { lazy, useEffect, useId, useMemo, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { Panel, Separator } from "react-resizable-panels";
-import { ArrowDown, ArrowUp, AtSign, ChevronDown, ChevronLeft, ChevronRight, MessagesSquare, X } from "lucide-react";
+import { ArrowDown, ArrowUp, AtSign, ChevronDown, ChevronLeft, ChevronRight, ListChecks, MessagesSquare, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { Comment, CommentMention, FileEntry, Project, SiteConfig } from "../types";
 import type { EditorPreferences } from "../editorPreferences";
@@ -16,6 +16,9 @@ import { COMMENT_EXIT_DURATION_MS, useCommentReviewTransitions } from "./useComm
 import { useCommentReviewWindow } from "./useCommentReviewWindow";
 import type { CommentDraftStore } from "./commentDrafts";
 import type { CommentOpinionController } from "../agents/useCommentOpinion";
+import type { AgentReviewDraft } from "../../shared/agentCommentReview";
+import { useAgentCommentReview } from "../agents/useAgentCommentReview";
+import { AgentCommentReview } from "./AgentCommentReview";
 import {
   adjacentReviewComment,
   buildVisibleReviewQueue,
@@ -69,6 +72,8 @@ export interface WorkspaceContextPanelProps {
   onEditCommentReply: (comment: Comment, replyId: string, content: string, expectedContent: string) => Promise<boolean>;
   onDeleteCommentReply: (comment: Comment, replyId: string) => Promise<boolean>;
   commentOpinion?: CommentOpinionController;
+  agentReviewFile?: string;
+  onJumpToAgentDraft?: (draft: AgentReviewDraft) => void;
   dictionaryWords: string[];
   onDictionaryChange: (words: string[]) => void;
   editorPreferences: EditorPreferences;
@@ -86,11 +91,16 @@ export function WorkspaceContextPanel({
   onClearFocusComment,
   targetCommentId, targetReplyId, onFocusComment,
   onToggleComment, onReplyComment, onEditComment, onDeleteComment, onEditCommentReply,
-  onDeleteCommentReply, commentOpinion, dictionaryWords, onDictionaryChange, editorPreferences,
+  onDeleteCommentReply, commentOpinion, agentReviewFile, onJumpToAgentDraft, dictionaryWords, onDictionaryChange, editorPreferences,
   onEditorPreferences, writingChecks, harper, onProject
 }: WorkspaceContextPanelProps) {
   const { t } = useTranslation();
   const singleCommentMode = Boolean(singleCommentId);
+  const agentReviewId = useId();
+  const canReviewWithAgent = Boolean(commentOpinion?.enabled && project.permission !== "read");
+  const agentReview = useAgentCommentReview(projectId, currentUserId, canReviewWithAgent, sidePanel === "comments" && !singleCommentMode,
+    agentReviewFile ?? activeFile, onRetryComments);
+  const showAgentReview = !singleCommentMode && agentReview.open;
   const [commentFilter, setCommentFilter] = useState<CommentReviewFilter>("unresolved");
   const [unreadMentionsOnly, setUnreadMentionsOnly] = useState(false);
   const [commentSort, setCommentSort] = useState<CommentReviewSort>("source");
@@ -240,10 +250,16 @@ export function WorkspaceContextPanel({
           <div className="drawer-title">
             <strong>{t(singleCommentMode ? "editor.currentComment" : "editor.sourceComments")}</strong>
             <span className="drawer-title-actions">
-              {!singleCommentMode && unreadMentions.length > 0 && <button className="drawer-mention-read-all" type="button" onClick={() => void markAllReviewMentionsRead()} title={t("editor.markAllMentionsRead")}><AtSign aria-hidden size={13} /><span>{t("editor.markAllMentionsRead")}</span></button>}
+              {!singleCommentMode && !showAgentReview && unreadMentions.length > 0 && <button className="drawer-mention-read-all" type="button" onClick={() => void markAllReviewMentionsRead()} title={t("editor.markAllMentionsRead")}><AtSign aria-hidden size={13} /><span>{t("editor.markAllMentionsRead")}</span></button>}
+              {canReviewWithAgent && !singleCommentMode && <button className="drawer-agent-comment-review" type="button" aria-expanded={showAgentReview}
+                aria-controls={agentReviewId} onClick={agentReview.toggle}><ListChecks aria-hidden size={14} /><span>{t("agents.sourceReview")}</span></button>}
               <button aria-label={t("common.close")} onClick={onClose}><X size={17} /></button>
             </span>
           </div>
+          {canReviewWithAgent && !singleCommentMode && <div hidden={!showAgentReview}>
+            <AgentCommentReview key={currentUserId} id={agentReviewId} userId={currentUserId} controller={agentReview} onJump={onJumpToAgentDraft} />
+          </div>}
+          {!showAgentReview && <>
           {singleCommentMode ? <div className="comment-current-controls">
             <button type="button" onClick={onShowAllComments}><MessagesSquare size={14} aria-hidden />{t("editor.viewAllComments")}</button>
           </div> : <div className="comment-review-controls">
@@ -318,6 +334,7 @@ export function WorkspaceContextPanel({
               <button type="button" onClick={loadMore}>{t("editor.commentLoadMore")}</button>
             </div>}
           </div>
+          </>}
         </>}
         {sidePanel === "settings" && <LazyPanel onClose={onClose}><ProjectSettings key={projectId} onClose={onClose} project={project} projectId={projectId} site={site} files={files} dictionaryWords={dictionaryWords} onDictionaryChange={onDictionaryChange} editorPreferences={editorPreferences} onEditorPreferences={onEditorPreferences} writingChecks={writingChecks} harper={harper} onProject={onProject} /></LazyPanel>}
       </aside>;

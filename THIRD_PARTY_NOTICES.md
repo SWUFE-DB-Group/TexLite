@@ -78,6 +78,15 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
+## Model Context Protocol mark
+
+The standalone MCP mark used in `src/client/McpIcon.tsx` comes from the
+[official MCP documentation favicon](https://github.com/modelcontextprotocol/docs/blob/573dc60c2e7aab2605b29d0bf27194aa7b02e4fb/favicon.svg).
+It is distributed under the [MIT license](https://github.com/modelcontextprotocol/docs/blob/573dc60c2e7aab2605b29d0bf27194aa7b02e4fb/LICENSE),
+copyright (c) 2024–2025 Anthropic, PBC and contributors. The MIT license text
+above applies. The mark identifies the protocol and does not imply
+endorsement of TexLite.
+
 ## Terminal color palettes
 
 The terminal presets in `src/client/terminalTheme.ts` adapt ANSI palette values from:

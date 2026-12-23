@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import { maskLatexComments } from "../shared/latexLiterals.js";
+import type { AgentReviewSection } from "../shared/agentCommentReview.js";
 import { findLatexSourceIncludes } from "../shared/latexDependencies.js";
-import { createLatexArgumentCache, forEachLatexCommand, readLatexMandatoryArguments } from "../shared/latexScanner.js";
+import { createLatexArgumentCache, forEachLatexCommand, readLatexMandatoryArguments, type LatexArgumentCache, type LatexCommand } from "../shared/latexScanner.js";
 import type { Config } from "./config.js";
 import { isStaticLatexInclude, latexPathLookup, resolveLatexInclude, toLatexIncludeDirective, type LatexIncludeDirective } from "./latexDocumentGraph.js";
 import { listProjectFilesAsync, resolveSourcePath, safeRelativePath, type FileEntry } from "./files.js";
@@ -121,11 +122,15 @@ function sourceFilePaths(entries: readonly FileEntry[]): Set<string> {
  * scanner preserves original source offsets while skipping comments and
  * literal TeX forms.
  */
-function scanOutlineSource(source: string): OutlineSourceEvent[] {
+function scanOutlineSource(source: string, include = true,
+  inspectCommand?: (command: LatexCommand, cache: LatexArgumentCache, line: () => number) => void): OutlineSourceEvent[] {
   const lineStarts = sourceLineStarts(source);
   const cache = createLatexArgumentCache(source);
   const events: OutlineSourceEvent[] = [];
   forEachLatexCommand(source, (command) => {
+    if (inspectCommand && (command.name === "begin" || command.name === "end")) {
+      inspectCommand(command, cache, () => lineAtOffset(lineStarts, command.from));
+    }
     const level = levels.get(command.name);
     if (level === undefined) return;
     const argument = readLatexMandatoryArguments(source, command.to, 1, cache)[0];
@@ -139,7 +144,7 @@ function scanOutlineSource(source: string): OutlineSourceEvent[] {
       title: cleanTitle(maskLatexComments(value))
     });
   }, cache);
-  for (const reference of findLatexSourceIncludes(source, cache)) {
+  for (const reference of include ? findLatexSourceIncludes(source, cache) : []) {
     const directive = toLatexIncludeDirective(reference);
     if (!isStaticLatexInclude(directive)) continue;
     events.push({
@@ -153,6 +158,34 @@ function scanOutlineSource(source: string): OutlineSourceEvent[] {
     if (left.type === right.type) return 0;
     return left.type === "heading" ? -1 : 1;
   });
+}
+
+type SourceReviewSection = AgentReviewSection & { to: number };
+
+/** The abstract is a review scope, not a heading in the regular project outline. */
+export function sourceReviewSections(source: string): SourceReviewSection[] {
+  const abstracts: SourceReviewSection[] = [];
+  let abstractStart: { from: number; line: number } | undefined;
+  const headings = scanOutlineSource(source, false, (command, cache, line) => {
+    const argument = readLatexMandatoryArguments(source, command.to, 1, cache)[0];
+    if (!argument || maskLatexComments(source.slice(argument.contentFrom, argument.contentTo)).trim() !== "abstract") return;
+    if (command.name === "begin") {
+      abstractStart = { from: command.from, line: line() };
+    } else if (abstractStart) {
+      abstracts.push({ ...abstractStart, to: argument.to, title: "Abstract", level: 0, kind: "abstract" });
+      abstractStart = undefined;
+    }
+  }).filter(event => event.type === "heading");
+
+  const sections: SourceReviewSection[] = new Array(headings.length);
+  const subsequent: typeof headings = [];
+  for (let index = headings.length - 1; index >= 0; index--) {
+    const { from, line, level, title } = headings[index];
+    while (subsequent.length && subsequent.at(-1)!.level > level) subsequent.pop();
+    sections[index] = { from, line, level, title, to: subsequent.at(-1)?.from ?? source.length };
+    subsequent.push(headings[index]);
+  }
+  return [...abstracts, ...sections];
 }
 
 function sourceLineStarts(source: string): number[] {

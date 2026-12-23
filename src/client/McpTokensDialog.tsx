@@ -1,13 +1,16 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
-import { ArrowUpRight, BookOpen, Check, ChevronDown, Copy, EyeOff, Folder, Folders, KeyRound, Link2, Plus, ShieldCheck } from "lucide-react";
+import { ArrowUpRight, BookOpen, Check, ChevronDown, Copy, EyeOff, Folder, Folders, KeyRound, Plus, ShieldCheck } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { MCP_GUIDE_URL, mcpExpiryDays, type McpProjectChoice, type McpTokenInfo, type McpTokenSettings } from "../shared/mcp";
-import { api } from "./api";
+import { api, ApiError } from "./api";
 import { copyTextToClipboard } from "./clipboard";
 import { ConfirmDialog, Modal } from "./Dialog";
 import { errorMessage } from "./errors";
+import { InfoPopover } from "./InfoPopover";
+import { McpIcon } from "./McpIcon";
 import { McpTokenList } from "./McpTokenList";
+import { ScrollablePickerMenu } from "./ScrollablePickerMenu";
 import { useSuccessNotice } from "./SuccessNotice";
 import "./mcpTokens.css";
 
@@ -19,37 +22,37 @@ function McpProjectSelect({ projects, selected, onChange, disabled, open, onOpen
   open: boolean; onOpenChange: (open: boolean) => void;
 }) {
   const { t } = useTranslation();
-  const trigger = useRef<HTMLButtonElement>(null);
+  const [trigger, setTrigger] = useState<HTMLButtonElement | null>(null);
   const unavailable = disabled || projects.length === 0;
-  const selectedName = selected?.name ?? t("mcp.noProjects");
+  const selectedName = selected?.name ?? t(projects.length ? "mcp.chooseProject" : "mcp.noProjects");
   const selectedPermission = selected && t(selected.permission === "read" ? "mcp.readOnly" : "mcp.readWrite");
   useEffect(() => { if (unavailable) onOpenChange(false); }, [unavailable, onOpenChange]);
-  return <div className="mcp-project-choice">
-    <span>{t("mcp.project")}</span>
+  return <div className="mcp-project-choice form-field">
+    <div className="mcp-project-label"><span>{t("mcp.project")}</span>
+      <InfoPopover label={t("mcp.projectInfo")} content={t("mcp.activeProjectsHint") + "\n" + t("mcp.inheritedAccess")} />
+    </div>
     <DropdownMenu.Root modal={false} open={open && !unavailable} onOpenChange={onOpenChange}>
       <DropdownMenu.Trigger asChild>
-        <button ref={trigger} type="button" className="mcp-project-select" disabled={unavailable}
+        <button ref={setTrigger} type="button" className="mcp-project-select" disabled={unavailable}
           aria-label={`${t("mcp.project")}: ${selectedName}${selectedPermission ? " · " + selectedPermission : ""}`}>
           <span className="mcp-project-name" title={selectedName}>{selectedName}</span>
           {selectedPermission && <small>{selectedPermission}</small>}
           <ChevronDown aria-hidden size={15} />
         </button>
       </DropdownMenu.Trigger>
-      <DropdownMenu.Portal container={trigger.current?.closest<HTMLElement>('[role="dialog"]')}>
-        <DropdownMenu.Content className="mcp-project-options" align="start" sideOffset={4} collisionPadding={8}>
-          <DropdownMenu.RadioGroup value={selected?.id ?? ""} aria-label={t("mcp.project")}
-            onValueChange={id => { if (!unavailable) onChange(id); }}>
-            {projects.map(project => <DropdownMenu.RadioItem key={project.id} value={project.id}
-              textValue={project.name} className="mcp-project-option" disabled={unavailable}>
-              <span className="mcp-project-name" title={project.name}>{project.name}</span>
-              <small>{t(project.permission === "read" ? "mcp.readOnly" : "mcp.readWrite")}</small>
-              <span className="mcp-project-option-check">
-                <DropdownMenu.ItemIndicator><Check aria-hidden size={14} /></DropdownMenu.ItemIndicator>
-              </span>
-            </DropdownMenu.RadioItem>)}
-          </DropdownMenu.RadioGroup>
-        </DropdownMenu.Content>
-      </DropdownMenu.Portal>
+      <ScrollablePickerMenu trigger={trigger} className="mcp-project-options">
+        <DropdownMenu.RadioGroup value={selected?.id ?? ""} aria-label={t("mcp.project")}
+          onValueChange={id => { if (!unavailable) onChange(id); }}>
+          {projects.map(project => <DropdownMenu.RadioItem key={project.id} value={project.id}
+            textValue={project.name} className="mcp-project-option" disabled={unavailable}>
+            <span className="mcp-project-name" title={project.name}>{project.name}</span>
+            <small>{t(project.permission === "read" ? "mcp.readOnly" : "mcp.readWrite")}</small>
+            <span className="mcp-project-option-check">
+              <DropdownMenu.ItemIndicator><Check aria-hidden size={14} /></DropdownMenu.ItemIndicator>
+            </span>
+          </DropdownMenu.RadioItem>)}
+        </DropdownMenu.RadioGroup>
+      </ScrollablePickerMenu>
     </DropdownMenu.Root>
   </div>;
 }
@@ -102,11 +105,11 @@ export function McpTokensDialog({ onClose, onCloseAutoFocus }: {
     (target.isConnected ? target : tokenListHeading.current)?.focus({ preventScroll: true });
   }, [deleteTarget]);
 
-  const action = async (fn: () => Promise<void>, onError = setError) => {
+  const action = async (fn: () => Promise<void>, onError: (reason: unknown) => void = reason => setError(errorMessage(reason))) => {
     if (pending.current) return;
     pending.current = true; setBusy(true); setError("");
     try { await fn(); }
-    catch (reason) { onError(errorMessage(reason)); }
+    catch (reason) { onError(reason); }
     finally { pending.current = false; setBusy(false); }
   };
 
@@ -120,6 +123,14 @@ export function McpTokensDialog({ onClose, onCloseAutoFocus }: {
       setIssued(result);
       setName("");
       setData(value => value && { ...value, tokens: [result.info, ...value.tokens] });
+    }, reason => {
+      if (scope === "project" && reason instanceof ApiError && reason.code === "MCP_PROJECT_ARCHIVED") {
+        // A stale dialog can outlive an archive action from another tab.
+        // Don't silently substitute another project for the one the user chose.
+        setData(value => value && { ...value, projects: value.projects.filter(project => project.id !== projectId) });
+        setProjectId("");
+      }
+      setError(errorMessage(reason));
     });
   };
 
@@ -153,7 +164,7 @@ export function McpTokensDialog({ onClose, onCloseAutoFocus }: {
       setData(value => value && { ...value, tokens: value.tokens.filter(token => token.id !== id) });
       setDeleteTarget(null);
     } finally { setDeleting(false); }
-  }, setDeleteError);
+  }, reason => setDeleteError(errorMessage(reason)));
 
   const copy = async (value: string, field: string) => {
     setError("");
@@ -180,7 +191,7 @@ export function McpTokensDialog({ onClose, onCloseAutoFocus }: {
       {data && status && <>
         <section className="mcp-service">
           <div className="mcp-service-heading">
-            <h3><Link2 aria-hidden size={16} />{t("mcp.connection")}</h3>
+            <h3><McpIcon />{t("mcp.connection")}</h3>
             <span className="mcp-token-status" data-state={available ? "active" : "disabled"}>
               {t(available ? "common.enabled" : "common.disabled")}
             </span>
@@ -213,8 +224,8 @@ export function McpTokensDialog({ onClose, onCloseAutoFocus }: {
         </section> : available && <section aria-labelledby={titleId}>
           <h3 id={titleId}><KeyRound aria-hidden size={16} />{t("mcp.create")}</h3>
           <form className="mcp-form" onSubmit={create}>
-            <label>{t("mcp.name")}<input required maxLength={80} value={name} disabled={busy} onChange={event => setName(event.target.value)} /></label>
-            <label>{t("mcp.expiresIn")}<select value={expiresInDays ?? "never"} disabled={busy}
+            <label className="form-field">{t("mcp.name")}<input required maxLength={80} value={name} disabled={busy} onChange={event => setName(event.target.value)} /></label>
+            <label className="form-field">{t("mcp.expiresIn")}<select value={expiresInDays ?? "never"} disabled={busy}
               onChange={event => setExpiresInDays(event.target.value === "never" ? null : Number(event.target.value))}>
               {mcpExpiryDays.map(days => <option key={days ?? "never"} value={days ?? "never"}>
                 {days === null ? t("mcp.never") : t("mcp.days", { count: days })}
@@ -235,7 +246,7 @@ export function McpTokensDialog({ onClose, onCloseAutoFocus }: {
             </fieldset>
             {scope === "project" && <McpProjectSelect projects={data.projects} selected={selectProject} onChange={setProjectId}
               disabled={busy} open={projectPickerOpen} onOpenChange={setProjectPickerOpen} />}
-            <p className="mcp-muted mcp-scope-hint">{t(scope === "all" ? "mcp.allProjectsHint" : "mcp.inheritedAccess")}</p>
+            {scope === "all" && <p className="mcp-muted mcp-scope-hint">{t("mcp.allProjectsHint")}</p>}
             <button className="dialog-action-button primary mcp-create-token" type="submit" disabled={busy || !name.trim() || (scope === "project" && !selectProject)}>
               <Plus aria-hidden size={15} />{t("mcp.create")}
             </button>

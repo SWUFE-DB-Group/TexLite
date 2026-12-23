@@ -891,8 +891,10 @@ Project editors can ask for a one-off opinion from the sparkles button on a
 comment. TexLite selects the comment by project and thread ID and passes the
 file path, original quote, verified current source excerpt and recent replies
 to the selected CLI. If the anchor has been lost, it does not guess a new
-location. The opinion is shown only in the requesting browser view. TexLite
-does not post a reply, open a terminal, or issue an MCP token.
+location. The opinion follows the language of the target comment, not the
+manuscript or replies. If the comment's language is unclear, the opinion uses
+the interface language. The opinion is shown only in the requesting browser
+view. TexLite does not post a reply, open a terminal, or issue an MCP token.
 
 This uses Codex, Claude Code, OpenCode, or Antigravity's non-interactive mode
 in a temporary working directory, subject to the Coding Agent CLI allowlist.
@@ -902,6 +904,32 @@ incompatible. The provider receives the supplied comment and source context.
 Cancellation or leaving the project ends the request; requests time out after
 two minutes. For follow-up conversations, use a regular terminal and configure
 MCP explicitly if needed.
+
+### Suggest source comments with an agent
+
+Open **Agent review** in the project comments panel. Project editors can
+choose the current source file, a LaTeX heading and its nested headings in that
+file, or the project’s LaTeX sources. Choose a comment language or leave it at
+the default: your last choice in this browser, or the TexLite interface language
+if you have not chosen one. This affects the comment text, not the source
+quotes. Optional focus areas and instructions guide the review. TexLite sends
+bounded excerpts to the selected CLI; it
+reports partial coverage when a scope does not fit. Section reviews do not
+follow included files. A complete `abstract` environment in the current file
+appears first in the section picker and can be reviewed on its own. Choose
+project review or open an included file to review its contents.
+
+Each suggestion shows the exact passage and a proposed comment. Click its
+location to jump to the source; the editor selects the quote if it still
+matches. Suggestions stay private until you choose **Publish comment**. The
+comment is posted under your name through the normal comment flow. **Reject**
+does not change the project. If the file changed in the meantime, start a fresh
+review. Unpublished suggestions are temporary: they do not survive reloading
+the workspace, and the server no longer accepts them after 30 minutes or a
+restart.
+
+This uses the same non-interactive CLIs, allowlist, and timeout as comment
+opinions. It does not create terminal tasks, edit the source, or require MCP.
 
 ### Copying terminal text
 

@@ -40,7 +40,23 @@ const en = {
   opinionReady: "The agent's opinion is ready.",
   opinionLoading: "Checking available agents…", opinionRunning: "{{agent}} is reviewing this comment…",
   opinionChoose: "Choose a coding agent", opinionUnavailable: "No enabled coding agent is available on the server.",
-  opinionAgain: "Ask again", opinionStale: "The discussion or source has changed since this opinion was requested."
+  opinionAgain: "Ask again", opinionStale: "The discussion or source has changed since this opinion was requested.",
+  sourceReview: "Agent review", sourceReviewHint: "The selected agent receives source from this scope. Only you see its suggestions until you publish them.",
+  sourceReviewScope: "Review scope", sourceReviewSection: "LaTeX section", sourceReviewFile: "Current file", sourceReviewProject: "LaTeX project",
+  sourceReviewAbstract: "Abstract",
+  sourceReviewChooseSection: "Select a section",
+  sourceReviewLanguage: "Comment language",
+  sourceReviewFocus: "Focus (optional)", sourceReviewNote: "Additional instructions (optional)", sourceReviewPlaceholder: "For example: check whether the baselines are comparable.",
+  sourceReviewFocus_writing: "Writing", sourceReviewFocus_spelling: "Spelling", sourceReviewFocus_logic: "Logic",
+  sourceReviewFocus_experiments: "Experiments", sourceReviewFocus_methods: "Methods",
+  sourceReviewStart: "Generate suggestions", sourceReviewRunning: "{{agent}} is reviewing the source…",
+  sourceReviewNone: "No suggestions to review.", sourceReviewLocation: "{{path}} · Line {{line}}",
+  sourceReviewJump: "Go to source: {{location}}",
+  sourceReviewResult: "{{agent}} · Files reviewed: {{count}}", sourceReviewPartial: "Only excerpts were reviewed. Choose a narrower scope for more coverage.",
+  sourceReviewOmitted: "Some suggestions were omitted because they could not be anchored reliably or exceeded the review limit.",
+  sourceReviewAgain: "New review", sourceReviewPublish: "Publish comment", sourceReviewReject: "Reject",
+  sourceReviewPublished: "Published as a comment", sourceReviewRejected: "Rejected",
+  sourceReviewProjectHint: "Reviews LaTeX source across the project; large projects are sampled."
 };
 const zh: Record<keyof typeof en, string> = {
   title: "Coding Agent CLI", tasks: "Agent 任务", terminal: "终端", back: "返回项目",
@@ -76,7 +92,23 @@ const zh: Record<keyof typeof en, string> = {
   opinionReady: "Agent 意见已生成。",
   opinionLoading: "正在检查可用 Agent…", opinionRunning: "{{agent}} 正在分析这条批注…",
   opinionChoose: "选择 Coding Agent", opinionUnavailable: "服务器上没有可用且已启用的 Coding Agent。",
-  opinionAgain: "重新询问", opinionStale: "发起询问后，讨论或源码已发生变化。"
+  opinionAgain: "重新询问", opinionStale: "发起询问后，讨论或源码已发生变化。",
+  sourceReview: "Agent 审阅", sourceReviewHint: "所选 Agent 会收到此范围的源码。建议仅自己可见，发布后才成为正式批注。",
+  sourceReviewScope: "审阅范围", sourceReviewSection: "LaTeX 章节", sourceReviewFile: "当前文件", sourceReviewProject: "LaTeX 项目",
+  sourceReviewAbstract: "摘要",
+  sourceReviewChooseSection: "选择章节",
+  sourceReviewLanguage: "批注语言",
+  sourceReviewFocus: "关注点（选填）", sourceReviewNote: "补充要求（选填）", sourceReviewPlaceholder: "例如：检查实验的基线是否具有可比性。",
+  sourceReviewFocus_writing: "写作", sourceReviewFocus_spelling: "拼写", sourceReviewFocus_logic: "逻辑",
+  sourceReviewFocus_experiments: "实验", sourceReviewFocus_methods: "方法",
+  sourceReviewStart: "生成建议", sourceReviewRunning: "{{agent}} 正在审阅源码…",
+  sourceReviewNone: "没有可供审阅的建议。", sourceReviewLocation: "{{path}} · 第 {{line}} 行",
+  sourceReviewJump: "跳转到源码：{{location}}",
+  sourceReviewResult: "{{agent}} · 已审阅 {{count}} 个文件", sourceReviewPartial: "本次只审阅了部分源码。缩小范围可审阅得更完整。",
+  sourceReviewOmitted: "部分建议因无法可靠定位或超过数量上限，未予显示。",
+  sourceReviewAgain: "重新审阅", sourceReviewPublish: "发布为批注", sourceReviewReject: "拒绝",
+  sourceReviewPublished: "已发布为批注", sourceReviewRejected: "已拒绝",
+  sourceReviewProjectHint: "审阅项目中的 LaTeX 源文件；大型项目只审阅部分源码。"
 };
 const zhHant: Record<keyof typeof en, string> = {
   title: "Coding Agent CLI", tasks: "Agent 任務", terminal: "終端機", back: "返回專案",
@@ -112,6 +144,22 @@ const zhHant: Record<keyof typeof en, string> = {
   opinionReady: "Agent 意見已產生。",
   opinionLoading: "正在檢查可用的 Agent…", opinionRunning: "{{agent}} 正在分析這則批註…",
   opinionChoose: "選擇 Coding Agent", opinionUnavailable: "伺服器上沒有可用且已啟用的 Coding Agent。",
-  opinionAgain: "重新詢問", opinionStale: "發出詢問後，討論或原始碼已有變更。"
+  opinionAgain: "重新詢問", opinionStale: "發出詢問後，討論或原始碼已有變更。",
+  sourceReview: "Agent 審閱", sourceReviewHint: "選取的 Agent 會收到這個範圍的原始碼。建議僅自己可見，發布後才會成為正式批註。",
+  sourceReviewScope: "審閱範圍", sourceReviewSection: "LaTeX 章節", sourceReviewFile: "目前檔案", sourceReviewProject: "LaTeX 專案",
+  sourceReviewAbstract: "摘要",
+  sourceReviewChooseSection: "選擇章節",
+  sourceReviewLanguage: "批註語言",
+  sourceReviewFocus: "關注重點（選填）", sourceReviewNote: "補充說明（選填）", sourceReviewPlaceholder: "例如：檢查實驗的基準是否適合拿來比較。",
+  sourceReviewFocus_writing: "寫作", sourceReviewFocus_spelling: "拼字", sourceReviewFocus_logic: "邏輯",
+  sourceReviewFocus_experiments: "實驗", sourceReviewFocus_methods: "方法",
+  sourceReviewStart: "產生建議", sourceReviewRunning: "{{agent}} 正在審閱原始碼…",
+  sourceReviewNone: "沒有可供審閱的建議。", sourceReviewLocation: "{{path}} · 第 {{line}} 行",
+  sourceReviewJump: "跳到原始碼：{{location}}",
+  sourceReviewResult: "{{agent}} · 已審閱 {{count}} 個檔案", sourceReviewPartial: "這次只審閱了部分原始碼。縮小範圍後可以審閱得更完整。",
+  sourceReviewOmitted: "部分建議無法可靠定位或超過數量上限，因此未顯示。",
+  sourceReviewAgain: "重新審閱", sourceReviewPublish: "發布為批註", sourceReviewReject: "拒絕",
+  sourceReviewPublished: "已發布為批註", sourceReviewRejected: "已拒絕",
+  sourceReviewProjectHint: "審閱專案中的 LaTeX 原始碼檔案；大型專案只審閱部分原始碼。"
 };
 export const agentUiMessages = { en, zh, "zh-Hant": zhHant };

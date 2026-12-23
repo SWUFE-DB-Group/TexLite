@@ -46,6 +46,8 @@ describe("project list title layout", () => {
     expect(badge.querySelector(".project-list-unresolved-count")?.textContent).toBe("123");
     expect(badge.closest("button")?.getAttribute("aria-label")).toBe(unresolvedLabel);
     expect(name.getAttribute("title")).toBe(project.name);
+    expect(getComputedStyle(name).textOverflow).toBe("ellipsis");
+    expect(getComputedStyle(name).whiteSpace).toBe("nowrap");
     const owner = host.querySelector<HTMLElement>(".project-list-owner")!;
     expect(owner.textContent).toContain("Author");
     expect(owner.getAttribute("title")).toBe("@author");

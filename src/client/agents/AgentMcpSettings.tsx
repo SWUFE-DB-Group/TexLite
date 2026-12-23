@@ -1,9 +1,10 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { Link2 } from "lucide-react";
+import { ArrowUpRight, BookOpen } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import type { McpStatus } from "../../shared/mcp";
+import { MCP_GUIDE_URL, type McpStatus } from "../../shared/mcp";
 import { api } from "../api";
 import { errorMessage } from "../errors";
+import { McpIcon } from "../McpIcon";
 
 const settingsUrl = "/api/admin/settings/mcp";
 
@@ -39,14 +40,19 @@ export function AgentMcpSettings() {
 
   return <section className="agent-mcp-settings" aria-labelledby={titleId}>
     <div className="agent-mcp-heading">
-      <h2 id={titleId}><Link2 aria-hidden size={16} />{t("mcp.service")}</h2>
+      <div className="agent-mcp-title">
+        <h2 id={titleId}><McpIcon />{t("mcp.service")}</h2>
+        {status && <code className="agent-mcp-endpoint">{new URL(status.endpointPath, window.location.origin).href}</code>}
+        <a className="agent-mcp-guide" href={MCP_GUIDE_URL} target="_blank" rel="noreferrer">
+          <BookOpen aria-hidden size={14} />{t("mcp.guide")}<ArrowUpRight aria-hidden size={12} />
+        </a>
+      </div>
       <label className="agent-mcp-toggle">
         <input type="checkbox" aria-describedby={helpId} checked={status?.enabled ?? false} disabled={!status || busy}
           onChange={event => void toggle(event.target.checked)} />{t("mcp.enable")}
       </label>
     </div>
     <p id={helpId} className="mcp-muted">{t("mcp.serviceDescription")}</p>
-    {status?.enabled && <code>{new URL(status.endpointPath, window.location.origin).href}</code>}
     {!status && !settingsError && <p className="mcp-muted" role="status">{t("mcp.loading")}</p>}
     {settingsError && <div className="agent-mcp-error">
       <p className="error" role="alert">{settingsError}</p>

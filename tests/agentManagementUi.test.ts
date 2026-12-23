@@ -12,7 +12,7 @@ import { formatDateTime } from "../src/client/dateTime";
 import { GlobalTooltip } from "../src/client/GlobalTooltip";
 import { defaultTerminalPreferences, saveTerminalPreferences } from "../src/client/terminalPreferences";
 import { AGENT_IDS, AGENT_LABELS, type AgentCatalog, type AgentTask } from "../src/shared/agentProtocol";
-import type { McpStatus } from "../src/shared/mcp";
+import { MCP_GUIDE_URL, type McpStatus } from "../src/shared/mcp";
 import type { User } from "../src/client/types";
 
 let language: keyof typeof agentUiMessages = "zh-Hant";
@@ -62,7 +62,7 @@ describe("coding agent management presentation", () => {
   it("keeps the MCP service switch admin-only and saves it separately from the CLI allowlist", async () => {
     language = "zh";
     const url = "/api/admin/settings/mcp";
-    const status: McpStatus = { enabled: false, endpointPath: "/mcp" };
+    const status: McpStatus = { enabled: false, endpointPath: "/team/texlite/mcp" };
     let rejectSave!: () => void;
     let attempts = 0;
     vi.mocked(api).mockImplementation(async (route, options) => {
@@ -79,6 +79,13 @@ describe("coding agent management presentation", () => {
     await act(async () => root.render(createElement(AgentManagement, { user, onBack() {} })));
     const section = container.querySelector(".agent-mcp-settings")!;
     const toggle = section.querySelector<HTMLInputElement>("input")!;
+    const title = section.querySelector(".agent-mcp-title")!;
+    expect(title.querySelector('h2 > svg.mcp-icon[aria-hidden="true"]')).not.toBeNull();
+    expect(title.querySelector("h2")?.nextElementSibling?.textContent).toBe(window.location.origin + status.endpointPath);
+    const guide = title.querySelector("a")!;
+    expect(guide.textContent).toBe("配置指南");
+    expect(guide.getAttribute("href")).toBe(MCP_GUIDE_URL);
+    expect(guide.target).toBe("_blank");
     expect(section.querySelector("details, .mcp-token-list")).toBeNull();
     expect(section.querySelector("label")?.textContent).toBe("启用 MCP 服务");
     expect(toggle.checked).toBe(false);

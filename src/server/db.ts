@@ -431,7 +431,11 @@ const databaseMigrations: readonly DatabaseMigration[] = [
       CREATE INDEX mcp_tokens_user ON mcp_tokens(user_id, created_at);
       CREATE INDEX mcp_tokens_project ON mcp_tokens(project_id);
     `);
-  } }
+  } },
+  // A development build already recorded this migration. Keep its exact
+  // identity for those databases, but don't create or remove the unused
+  // column now that Agent model tracking has been dropped.
+  { version: 43, name: "add_comment_agent_origin", apply: () => {} }
 ];
 
 /** Repair duplicate recovery points written before net autosave changes were tracked. */

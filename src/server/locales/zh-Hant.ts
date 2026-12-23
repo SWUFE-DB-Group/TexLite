@@ -140,6 +140,7 @@ export const zhHantMessages: Record<ServerErrorCode, string> = {
   PROJECT_NOT_FOUND: "專案不存在或你已無法存取。",
   MCP_UNAVAILABLE: "目前無法使用 MCP 服務。",
   MCP_SCOPE_FORBIDDEN: "你沒有權限執行此 MCP 操作。",
+  MCP_PROJECT_ARCHIVED: "這個專案已封存，請選擇一個進行中的專案。",
   MCP_TOKEN_LIMIT: "最多可保留 25 個有效的 MCP 權杖。請先撤銷一個再建立。",
   MCP_TOKEN_NOT_FOUND: "MCP 權杖不存在，或你已無法存取。",
   MCP_TOKEN_REVOKE_REQUIRED: "請先撤銷此 MCP 權杖，再刪除紀錄。",

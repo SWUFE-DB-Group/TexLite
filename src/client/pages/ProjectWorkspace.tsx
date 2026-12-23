@@ -1984,6 +1984,16 @@ function ProjectWorkspaceController({ site, user, projectId, preload, mentionId 
         onReplyComment={replyToComment} onEditComment={editComment} onDeleteComment={deleteComment}
         onEditCommentReply={editCommentReply} onDeleteCommentReply={deleteCommentReply}
         commentOpinion={commentOpinion}
+        agentReviewFile={drawioPath ? "" : activeFile}
+        onJumpToAgentDraft={({ path, line, column, quote }) => {
+          if (!files.some(file => file.type === "file" && file.path === path)) {
+            setError(t("errors.codes.SOURCE_FILE_NOT_FOUND"));
+            return;
+          }
+          if (phone) setSidePanel(null);
+          if (workspaceLayoutRef.current === "pdf-only") changeWorkspaceLayout(phone ? "editor-only" : "editor-pdf");
+          jumpToSource(path, line, column, quote);
+        }}
         dictionaryWords={dictionaryWords} onDictionaryChange={setDictionaryWords}
         editorPreferences={editorPreferences} onEditorPreferences={updateEditorPreferences} harper={harper}
         writingChecks={{ ...spellCheck.overview, jumpToIssue: (index) => navigateFromDrawio(() => {

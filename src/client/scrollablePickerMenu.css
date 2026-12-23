@@ -1,0 +1,7 @@
+.scrollable-picker-menu {
+  box-sizing: border-box;
+  max-height: min(14rem, 42dvh, var(--radix-dropdown-menu-content-available-height, 100dvh));
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-width: thin;
+}

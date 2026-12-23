@@ -92,6 +92,34 @@ describe("MCP integration", () => {
     fs.rmSync(root, { recursive: true, force: true });
   });
 
+  it("offers only personally active projects for new bound tokens without changing existing or account-wide access", async () => {
+    await enable();
+    member("read");
+    const retained = await token();
+    const otherProject = await createProject("Other active paper");
+    expect((await web("PUT", "/api/projects/" + projectId + "/archive")).statusCode).toBe(200);
+
+    expect((await web("GET", personal)).json<McpTokenSettings>().projects).toEqual([
+      { id: otherProject, name: "Other active paper", permission: "owner" }
+    ]);
+    expect((await web("GET", personal, "member")).json<McpTokenSettings>().projects).toEqual([
+      { id: projectId, name: "MCP paper", permission: "read" }
+    ]);
+    const staleChoice = await web("POST", personal, "owner", { projectId, name: "Already archived" });
+    expect(staleChoice.statusCode).toBe(409);
+    expect(staleChoice.json().code).toBe("MCP_PROJECT_ARCHIVED");
+    expect((await web("GET", personal)).json<McpTokenSettings>().tokens).toMatchObject([{ id: retained.info.id, state: "active" }]);
+    expect(await call(retained.token, "get_project")).toMatchObject({ id: projectId });
+    const account = await token("owner", "all");
+    expect(await call(account.token, "list_projects")).toMatchObject({
+      projects: expect.arrayContaining([expect.objectContaining({ id: projectId }), expect.objectContaining({ id: otherProject })])
+    });
+    expect((await web("PUT", "/api/projects/" + projectId + "/archive", "member")).statusCode).toBe(200);
+    expect((await web("GET", personal, "member")).json<McpTokenSettings>().projects).toEqual([]);
+    expect((await web("DELETE", "/api/projects/" + projectId + "/archive")).statusCode).toBe(200);
+    await token();
+  });
+
   it("shares the web port and can be toggled without stopping the web server", async () => {
     expect((await web("GET", settings)).json()).toEqual({ enabled: false, endpointPath });
     expect((await rpc(null, "ping")).status).toBe(404);
@@ -694,7 +722,7 @@ describe("MCP integration", () => {
     await app.close();
     db.exec(`
       ALTER TABLE mcp_tokens ADD COLUMN writable INTEGER NOT NULL DEFAULT 0;
-      DELETE FROM texlite_schema_migrations WHERE version = 42;
+      DELETE FROM texlite_schema_migrations WHERE version >= 42;
       INSERT INTO mcp_settings (id, enabled) VALUES (1, 1);
     `);
     const insert = db.prepare(`

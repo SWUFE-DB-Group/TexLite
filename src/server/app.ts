@@ -56,6 +56,8 @@ import { registerWordCountRoutes } from "./routes/wordCount.js";
 import { registerTikzGalleryRoutes } from "./routes/tikzGallery.js";
 import { registerAgentRoutes } from "./routes/agents.js";
 import { registerAgentConsultationRoutes } from "./routes/agentConsultation.js";
+import { registerAgentCommentReviewRoutes } from "./routes/agentCommentReview.js";
+import { createAgentBatchGate } from "./routes/agentBatchGate.js";
 import type { runAgentConsultation } from "./agents/adapters/consultation.js";
 import { registerMcpRoutes } from "./routes/mcp.js";
 import { AgentService, type AgentServiceOptions } from "./agents/sessions.js";
@@ -368,8 +370,11 @@ export async function buildApp(
     });
     registerCollaborationRoutes(routes, { db, collaboration, metrics });
     registerAgentRoutes(routes, { db, agents });
-    const closeConsultations = registerAgentConsultationRoutes(routes, { config, db, collaboration, projectMutations }, agents, options.agentConsultation);
-    routes.addHook("preClose", closeConsultations);
+    const commentContext = { config, db, collaboration, projectMutations };
+    const agentBatchGate = createAgentBatchGate();
+    registerAgentConsultationRoutes(routes, commentContext, agents, agentBatchGate, options.agentConsultation);
+    registerAgentCommentReviewRoutes(routes, commentContext, agents, agentBatchGate, options.agentConsultation);
+    routes.addHook("preClose", agentBatchGate.close);
     registerAuthRoutes(routes, { config, db, loginLimiter, collaboration });
     mcp.registerTransport(routes);
     registerMcpRoutes(routes, db, mcp);
@@ -381,7 +386,7 @@ export async function buildApp(
       projectMutations,
       projectDeletionCleanup
     });
-    registerCommentRoutes(routes, { config, db, collaboration, projectMutations });
+    registerCommentRoutes(routes, commentContext);
     registerProjectMemberRoutes(routes, { db, collaboration, projectMutations });
     registerProjectViewLinkRoutes(routes, { db, config, projectMutations, projectOutlines });
     registerProjectFileRoutes(routes, {

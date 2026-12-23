@@ -1,6 +1,7 @@
 import type { AgentId } from "../../shared/agentProtocol";
 import antigravityIcon from "./icons/antigravity.svg";
 import codexIcon from "./icons/codex.svg";
+import "./agentIcon.css";
 
 // Attribution and trademark notice: THIRD_PARTY_NOTICES.md.
 const solidIcons = {

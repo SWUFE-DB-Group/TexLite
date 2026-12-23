@@ -41,8 +41,9 @@ accepts only MCP bearer tokens, not Web cookies or GitHub credentials.
 
 ## Project access
 
-- **One project:** Only the selected project is accessible. Project tools
-  use that project automatically; do not pass a `projectId`.
+- **One project:** Choose a project from your Active list. Project tools
+  use that project automatically; do not pass a `projectId`. Archiving a
+  project later does not revoke any existing tokens.
 - **All my projects:** The token can access projects currently available to its
   owner, including projects added or shared later. Call `list_projects` for
   project IDs, then pass a `projectId` to each project or file tool.

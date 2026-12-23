@@ -36,9 +36,11 @@ const projectChoicesSql = `
 export class McpTokens {
   constructor(private readonly db: DatabaseConnection, private readonly available: () => boolean) {}
 
-  projects(user: UserRow): McpProjectChoice[] {
+  activeProjectChoices(user: UserRow): McpProjectChoice[] {
     return this.db.prepare<{ userId: string }, McpProjectChoice>(
-      projectChoicesSql + " ORDER BY p.name COLLATE NOCASE, p.id"
+      projectChoicesSql + ` AND NOT EXISTS (
+        SELECT 1 FROM user_project_archives archive WHERE archive.user_id = @userId AND archive.project_id = p.id
+      ) ORDER BY p.name COLLATE NOCASE, p.id`
     ).all({ userId: user.id });
   }
 
@@ -69,7 +71,13 @@ export class McpTokens {
       || !mcpExpiryDays.some(day => day === expiresInDays)) {
       throw httpError(400, "REQUEST_INVALID");
     }
-    if (input.projectId !== null && !accessibleProject(this.db, input.projectId, user)) throw httpError(404, "PROJECT_NOT_FOUND");
+    if (input.projectId !== null) {
+      if (!accessibleProject(this.db, input.projectId, user)) throw httpError(404, "PROJECT_NOT_FOUND");
+      // Archiving is personal and only affects selection for a new token.
+      if (this.db.prepare("SELECT 1 FROM user_project_archives WHERE user_id = ? AND project_id = ?").get(user.id, input.projectId)) {
+        throw httpError(409, "MCP_PROJECT_ARCHIVED");
+      }
+    }
     this.prune();
     const count = this.db.prepare<[string, string], { count: number }>(
       "SELECT count(*) AS count FROM mcp_tokens WHERE user_id = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)"

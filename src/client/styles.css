@@ -274,14 +274,14 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 .project-paper-lines span:nth-child(3) { width: 84%; }
 .project-paper-lines span:last-child { width: 57%; }
 .project-card-caption { min-width: 0; padding: 13px 44px 14px 14px; }
-.project-card-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; min-height: 2.6em; min-width: 0; overflow: hidden; overflow-wrap: anywhere; white-space: normal; color: var(--ui-text, #22372d); font-size: 15px; font-weight: 600; line-height: 20px; }
+.project-card-title { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ui-text, #22372d); font-size: 15px; font-weight: 600; line-height: 20px; }
 .project-card-metadata { min-width: 0; display: flex; align-items: center; gap: 5px; margin-top: 3px; color: var(--ui-muted, #6a756d); font-size: 12px; font-weight: 400; line-height: 18px; white-space: nowrap; }
 .project-card-metadata time { display: inline-flex; align-items: center; gap: 4px; flex: none; max-width: 60%; height: 18px; overflow: hidden; }
 .project-card-metadata time > svg { flex: none; opacity: .8; }
 .project-card-metadata time > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .project-card-modifier { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .project-details-tooltip { width: 260px; max-width: 100%; padding: 3px 2px; white-space: normal; font-weight: 400; }
-.project-name-tooltip { width: auto; line-height: 1.45; }
+.project-name-tooltip { width: auto; line-height: 1.45; overflow-wrap: anywhere; }
 .project-name-tooltip > strong { font-size: 12px; }
 .project-details-tooltip ul { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
 .project-details-tooltip li { display: grid; grid-template-columns: 14px minmax(0, 1fr); align-items: start; gap: 7px; }
@@ -394,6 +394,7 @@ button.project-icon-avatar.editable:hover, button.project-icon-avatar.editable:f
 }
 .project-list-summary-open {
   min-width: 0;
+  max-width: 100%;
   flex: 0 1 auto;
   gap: 7px;
 }
