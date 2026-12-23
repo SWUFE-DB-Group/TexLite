@@ -15,7 +15,7 @@ import { commentReplyVisibility } from "./commentReplyVisibility";
 import { prepareCommentDeletionEffect } from "./commentDeletionEffect";
 import { UserAvatar } from "../UserAvatar";
 import { ShareUserPicker, type ShareUser } from "./ShareUserPicker";
-import { ViewLinkManager } from "./ViewLinkManager";
+import { ViewLinkManager, type ViewLinkManagerHandle } from "./ViewLinkManager";
 import { commentMentionTokens } from "../../shared/commentMentionTokens";
 import type { CommentOpinionController } from "../agents/useCommentOpinion";
 import { CommentAgentOpinion } from "./CommentAgentOpinion";
@@ -275,6 +275,8 @@ export function ShareDialog({ open, onOpenChange, project, projectId, onMemberCo
   const view = useRef<AbortController | null>(null);
   const pending = useRef<AbortController | null>(null);
   const shareRef = useRef<HTMLDivElement>(null);
+  const viewLinksRef = useRef<ViewLinkManagerHandle>(null);
+  const membersHeadingId = useId();
   const canManage = project.permission === "owner";
   const load = useCallback(async (signal: AbortSignal) => {
     const [memberResult, userResult] = await Promise.all([
@@ -329,17 +331,17 @@ export function ShareDialog({ open, onOpenChange, project, projectId, onMemberCo
       if (!signal.aborted) setRemoveTarget(null);
     });
   };
-  return <><Modal open={open} wide className="share-dialog-modal" title={t("projectSettings.share")} onOpenChange={(next) => { if (!busy && !linkBusy) onOpenChange(next); }}
+  return <><Modal open={open} wide className="share-dialog-modal dialog-with-scroll-body" title={t("projectSettings.share")} onOpenChange={(next) => { if (!busy && !linkBusy) onOpenChange(next); }}
     onEscapeKeyDown={(event) => {
-      // The first Escape dismisses the user list, not the owning share dialog.
-      if (shareRef.current?.querySelector('[role="combobox"][aria-expanded="true"]')) event.preventDefault();
+      // Dismiss the inline prompt or user list before closing Share.
+      if (viewLinksRef.current?.dismissDeleteConfirmation() || shareRef.current?.querySelector('[role="combobox"][aria-expanded="true"]')) event.preventDefault();
     }} footer={<button disabled={busy || linkBusy} onClick={() => onOpenChange(false)}>{t("common.close")}</button>}>
-    <div className="share-dialog" ref={shareRef} aria-busy={loading || busy}>
+    <div className="share-dialog dialog-scroll-stack" ref={shareRef} aria-busy={loading || busy}>
       {canManage && <div className="share-scope-tabs" role="tablist" aria-label={t("projectSettings.share")}>
         <button role="tab" aria-selected={shareTab === "members"} disabled={busy || linkBusy} onClick={() => setShareTab("members")}>{t("projectSettings.members")}</button>
         <button role="tab" aria-selected={shareTab === "links"} disabled={busy || linkBusy} onClick={() => setShareTab("links")}>{t("viewLinks.tab")}</button>
       </div>}
-      {shareTab === "links" && canManage ? <ViewLinkManager key={projectId} projectId={projectId} onBusyChange={setLinkBusy} /> : <>
+      {shareTab === "links" && canManage ? <ViewLinkManager key={projectId} ref={viewLinksRef} projectId={projectId} onBusyChange={setLinkBusy} /> : <>
       {error && !removeTarget && <p className="error" role="alert">{error}</p>}
       <div className="share-owner"><Users size={17} /><span><small>{t("projects.owner")}</small><strong>{project.ownerDisplayName ?? project.ownerUsername}</strong></span></div>
       {canManage && <div className="share-add">
@@ -347,8 +349,14 @@ export function ShareDialog({ open, onOpenChange, project, projectId, onMemberCo
         <label className="form-field">{t("common.permission")}<select disabled={loading || busy} value={permission} onChange={(event) => setPermission(event.target.value as "read" | "edit")}><option value="read">{t("common.readOnly")}</option><option value="edit">{t("common.readWrite")}</option></select></label>
         <button className="primary icon-button" disabled={loading || busy || !availableUsers.some((candidate) => candidate.id === userId)} onClick={() => void addMember()}>{busy ? <LoaderCircle className="spin" size={15} /> : <UserPlus size={15} />}{t("projectSettings.addMember")}</button>
       </div>}
-      <div className="shared-members-heading"><strong>{t("projectSettings.members")}</strong><span>{members.length}</span></div>
-      <div className="shared-members">{members.map((member) => <div className="shared-member" key={member.id}><span className="member-identity"><UserAvatar userId={member.id} name={member.displayName} username={member.username} avatarStyle={member.avatarStyle} className="member-avatar" /><span><strong>{member.displayName ?? member.username}</strong><small>@{member.username}</small></span></span><span className="member-controls"><select aria-label={t("common.permission")} disabled={!canManage || busy} value={member.permission} onChange={(event) => void changePermission(member, event.target.value as "read" | "edit")}><option value="read">{t("common.readOnly")}</option><option value="edit">{t("common.readWrite")}</option></select>{canManage && <button disabled={busy} className="icon-only danger-text" title={t("common.remove")} aria-label={t("common.remove")} onClick={() => { setError(""); setRemoveTarget(member); }}><Trash2 size={15} /></button>}</span></div>)}{loading ? <div className="share-empty" role="status"><LoaderCircle className="spin" size={20} /><span>{t("common.loading")}</span></div> : members.length === 0 && <div className="share-empty"><Users size={24} /><span>{t("projectSettings.noMembers")}</span></div>}</div>
+      <section className="dialog-list-section" data-scrollable={members.length > 1 || undefined}>
+        <div className="shared-members-heading"><strong id={membersHeadingId}>{t("projectSettings.members")}</strong><span>{members.length}</span></div>
+        <div className="shared-members dialog-scroll-list" role="region" aria-labelledby={membersHeadingId} tabIndex={members.length ? 0 : undefined}>
+          {members.map((member) => <div className="shared-member" key={member.id}><span className="member-identity"><UserAvatar userId={member.id} name={member.displayName} username={member.username} avatarStyle={member.avatarStyle} className="member-avatar" /><span><strong>{member.displayName ?? member.username}</strong><small>@{member.username}</small></span></span><span className="member-controls"><select aria-label={t("common.permission")} disabled={!canManage || busy} value={member.permission} onChange={(event) => void changePermission(member, event.target.value as "read" | "edit")}><option value="read">{t("common.readOnly")}</option><option value="edit">{t("common.readWrite")}</option></select>{canManage && <button disabled={busy} className="icon-only danger-text" title={t("common.remove")} aria-label={t("common.remove")} onClick={() => { setError(""); setRemoveTarget(member); }}><Trash2 size={15} /></button>}</span></div>)}
+          {loading ? <div className="share-empty" role="status"><LoaderCircle className="spin" size={20} /><span>{t("common.loading")}</span></div>
+            : members.length === 0 && <div className="share-empty"><Users size={24} /><span>{t("projectSettings.noMembers")}</span></div>}
+        </div>
+      </section>
       </>}
     </div>
   </Modal><ConfirmDialog open={Boolean(removeTarget)} title={t("projectSettings.removeTitle")} description={t("projectSettings.removeDescription", { username: removeTarget?.username ?? "" })} confirmLabel={t("common.remove")} danger busy={busy} error={error} onCancel={() => { if (!busy) { setRemoveTarget(null); setError(""); } }} onConfirm={() => void removeMember()} /></>;

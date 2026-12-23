@@ -26,21 +26,12 @@ export function registerMcpRoutes(app: FastifyInstance, db: DatabaseConnection, 
     request.log.info({ userId: user.id, tokenId: result.info.id }, "MCP token issued");
     return reply.code(201).send({ ...result, endpointPath: mcp.status().endpointPath });
   });
-  app.post<{ Params: { id: string } }>("/api/me/mcp-tokens/:id/revoke", (request, reply) => {
-    reply.header("Cache-Control", "no-store");
-    const user = requireUser(request, reply, db);
-    if (!user) return;
-    requireSameOrigin(request);
-    if (!mcp.tokens.revoke(request.params.id, user)) throw httpError(404, "MCP_TOKEN_NOT_FOUND");
-    request.log.info({ userId: user.id, tokenId: request.params.id }, "MCP token revoked");
-    return { revoked: true };
-  });
   app.delete<{ Params: { id: string } }>("/api/me/mcp-tokens/:id", (request, reply) => {
     reply.header("Cache-Control", "no-store");
     const user = requireUser(request, reply, db);
     if (!user) return;
     requireSameOrigin(request);
-    if (!mcp.tokens.deleteInactive(request.params.id, user)) throw httpError(404, "MCP_TOKEN_NOT_FOUND");
+    if (!mcp.tokens.delete(request.params.id, user)) throw httpError(404, "MCP_TOKEN_NOT_FOUND");
     request.log.info({ userId: user.id, tokenId: request.params.id }, "MCP token deleted");
     return { deleted: true };
   });
@@ -70,8 +61,8 @@ export function registerMcpRoutes(app: FastifyInstance, db: DatabaseConnection, 
     const admin = requireAdmin(request, reply, db);
     if (!admin) return;
     requireSameOrigin(request);
-    if (!mcp.tokens.revoke(request.params.id)) throw httpError(404, "MCP_TOKEN_NOT_FOUND");
-    request.log.info({ userId: admin.id, tokenId: request.params.id }, "MCP token revoked by administrator");
-    return { revoked: true };
+    if (!mcp.tokens.delete(request.params.id)) throw httpError(404, "MCP_TOKEN_NOT_FOUND");
+    request.log.info({ userId: admin.id, tokenId: request.params.id }, "MCP token deleted by administrator");
+    return { deleted: true };
   });
 }

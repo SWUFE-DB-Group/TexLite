@@ -1,0 +1,15 @@
+.inline-delete-confirmation {
+  display: grid; gap: 8px; min-width: 0; padding-block-start: 8px;
+  border-block-start: 1px solid var(--ui-border);
+}
+div.inline-delete-confirmation > p { margin: 0; overflow-wrap: anywhere; font-size: var(--ui-control-font-size); }
+.inline-delete-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.inline-delete-confirmation button.inline-delete-confirm {
+  border-color: var(--ui-danger-border); background: var(--ui-danger-bg); color: var(--ui-danger);
+}
+.inline-delete-confirmation button.inline-delete-confirm:hover:not(:disabled) {
+  border-color: transparent; background: var(--ui-danger-solid); color: white;
+}
+@media (pointer: coarse) {
+  .inline-delete-confirmation .dialog-action-button { min-height: var(--ui-touch-target); }
+}

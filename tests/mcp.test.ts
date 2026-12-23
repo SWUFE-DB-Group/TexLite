@@ -97,13 +97,15 @@ describe("MCP integration", () => {
     member("read");
     const retained = await token();
     const otherProject = await createProject("Other active paper");
+    const appearance = { icon: "book-open", iconColor: "#4158c6" };
+    expect((await web("PATCH", "/api/projects/" + projectId + "/icon", "owner", appearance)).statusCode).toBe(200);
     expect((await web("PUT", "/api/projects/" + projectId + "/archive")).statusCode).toBe(200);
 
     expect((await web("GET", personal)).json<McpTokenSettings>().projects).toEqual([
-      { id: otherProject, name: "Other active paper", permission: "owner" }
+      { id: otherProject, name: "Other active paper", permission: "owner", icon: null, iconColor: expect.any(String) }
     ]);
     expect((await web("GET", personal, "member")).json<McpTokenSettings>().projects).toEqual([
-      { id: projectId, name: "MCP paper", permission: "read" }
+      { id: projectId, name: "MCP paper", permission: "read", ...appearance }
     ]);
     const staleChoice = await web("POST", personal, "owner", { projectId, name: "Already archived" });
     expect(staleChoice.statusCode).toBe(409);
@@ -128,12 +130,12 @@ describe("MCP integration", () => {
     expect((await web("POST", personal, "owner", { projectId, name: "Disabled" })).json().code).toBe("MCP_UNAVAILABLE");
     await enable();
     const first = await token();
-    const revoked = await token();
+    const deleted = await token();
     expect(first.endpointPath).toBe(endpointPath);
     expect((await web("PATCH", settings, "owner", { enabled: false })).json()).toEqual({ enabled: false, endpointPath });
     expect((await rpc(first.token, "ping")).status).toBe(404);
     expect((await fetch(webOrigin + basePath + "/api/health")).status).toBe(200);
-    expect((await web("POST", personal + "/" + revoked.info.id + "/revoke")).statusCode).toBe(200);
+    expect((await web("DELETE", personal + "/" + deleted.info.id)).statusCode).toBe(200);
     await app.close();
     db.close();
     db = openDatabase(config);
@@ -141,7 +143,7 @@ describe("MCP integration", () => {
     expect((await web("GET", settings)).json()).toEqual({ enabled: false, endpointPath });
     await enable();
     expect((await rpc(first.token, "ping")).status).toBe(200);
-    expect((await rpc(revoked.token, "ping")).status).toBe(401);
+    expect((await rpc(deleted.token, "ping")).status).toBe(401);
     await app.close();
     await open();
     expect((await web("GET", settings)).json()).toEqual({ enabled: true, endpointPath });
@@ -330,7 +332,7 @@ describe("MCP integration", () => {
     const rebuilt = await call(owner, "compile_project");
     expect(rebuilt.runId).not.toBe(compiled.runId);
     expect((await fetch(webOrigin + preview.downloadPath, { headers })).status).toBe(409);
-    expect((await web("POST", personal + "/" + reader.info.id + "/revoke", "member")).statusCode).toBe(200);
+    expect((await web("DELETE", personal + "/" + reader.info.id, "member")).statusCode).toBe(200);
     expect((await fetch(webOrigin + preview.downloadPath, { headers })).status).toBe(401);
   });
 
@@ -382,7 +384,8 @@ describe("MCP integration", () => {
     const adminList = await web("GET", "/api/admin/mcp-tokens");
     expect(adminList.json().tokens).toMatchObject([{ id: writer.info.id, username: "member" }]);
     expect(adminList.body).not.toContain(writer.token);
-    expect((await web("DELETE", "/api/admin/mcp-tokens/" + writer.info.id)).statusCode).toBe(200);
+    expect((await web("DELETE", "/api/admin/mcp-tokens/" + writer.info.id)).json()).toEqual({ deleted: true });
+    expect((await web("GET", "/api/admin/mcp-tokens")).json().tokens).toEqual([]);
     expect((await rpc(writer.token, "ping")).status).toBe(401);
     const expired = await token();
     db.prepare("UPDATE mcp_tokens SET expires_at = '2000-01-01' WHERE id = ?").run(expired.info.id);
@@ -436,38 +439,43 @@ describe("MCP integration", () => {
     await app.close();
     await open();
     expect((await rpc(permanent.token, "ping")).status).toBe(200);
-    expect((await web("POST", personal + "/" + permanent.info.id + "/revoke")).statusCode).toBe(200);
+    expect((await web("DELETE", personal + "/" + permanent.info.id)).statusCode).toBe(200);
     expect((await rpc(permanent.token, "ping")).status).toBe(401);
   });
 
-  it("permanently deletes only owned revoked or expired tokens, even with MCP turned off", async () => {
+  it("deletes active tokens directly, enforces ownership, and cleans up older tokens even with MCP off", async () => {
     await enable();
     const permanent = await token("owner", "all", null);
     const expired = await token();
-    const revokedPath = personal + "/" + permanent.info.id;
+    const paused = await token();
+    const legacy = await token();
+    const activePath = personal + "/" + permanent.info.id;
     const expiredPath = personal + "/" + expired.info.id;
-    expect((await web("DELETE", revokedPath)).json().code).toBe("MCP_TOKEN_REVOKE_REQUIRED");
     expect((await rpc(permanent.token, "ping")).status).toBe(200);
+    expect((await web("DELETE", activePath, "outsider")).statusCode).toBe(404);
+    expect((await web("DELETE", activePath, "owner", undefined, { origin: "https://other.invalid" })).statusCode).toBe(403);
+    expect((await rpc(permanent.token, "ping")).status).toBe(200);
+    db.prepare("INSERT INTO mcp_write_receipts (token_id, key, request_digest) VALUES (?, 'write', 'digest')").run(permanent.info.id);
+    expect((await web("DELETE", activePath)).json()).toEqual({ deleted: true });
+    expect((await rpc(permanent.token, "ping")).status).toBe(401);
+    expect(db.prepare("SELECT 1 FROM mcp_tokens WHERE id = ?").get(permanent.info.id)).toBeUndefined();
+    expect(db.prepare("SELECT 1 FROM mcp_write_receipts WHERE token_id = ?").get(permanent.info.id)).toBeUndefined();
 
     await web("PATCH", settings, "owner", { enabled: false });
-    expect((await web("DELETE", revokedPath)).statusCode).toBe(409);
-    expect((await web("POST", revokedPath + "/revoke", "outsider")).statusCode).toBe(404);
-    expect((await web("POST", revokedPath + "/revoke")).json()).toEqual({ revoked: true });
-    expect((await web("DELETE", revokedPath, "outsider")).statusCode).toBe(404);
-    expect((await web("DELETE", revokedPath, "owner", undefined, { origin: "https://other.invalid" })).statusCode).toBe(403);
+    const recentPast = new Date(Date.now() - 60_000).toISOString();
+    db.prepare("UPDATE mcp_tokens SET revoked_at = ? WHERE id = ?").run(recentPast, legacy.info.id);
+    db.prepare("UPDATE mcp_tokens SET expires_at = ? WHERE id = ?").run(recentPast, expired.info.id);
     expect((await web("GET", personal)).json().tokens).toEqual(expect.arrayContaining([
-      expect.objectContaining({ id: permanent.info.id, state: "revoked" })
+      expect.objectContaining({ id: legacy.info.id, state: "revoked" }),
+      expect.objectContaining({ id: paused.info.id, state: "disabled" }),
+      expect.objectContaining({ id: expired.info.id, state: "expired" })
     ]));
-
-    db.prepare("INSERT INTO mcp_write_receipts (token_id, key, request_digest) VALUES (?, 'write', 'digest')").run(expired.info.id);
-    db.prepare("UPDATE mcp_tokens SET expires_at = ? WHERE id = ?").run(new Date(Date.now() - 60_000).toISOString(), expired.info.id);
     expect((await web("DELETE", expiredPath)).json()).toEqual({ deleted: true });
-    expect(db.prepare("SELECT token_id FROM mcp_write_receipts WHERE token_id = ?").get(expired.info.id)).toBeUndefined();
-    expect((await web("DELETE", revokedPath)).json()).toEqual({ deleted: true });
+    expect((await web("DELETE", personal + "/" + legacy.info.id)).json()).toEqual({ deleted: true });
+    expect((await web("DELETE", personal + "/" + paused.info.id)).json()).toEqual({ deleted: true });
     expect((await web("GET", personal)).json().tokens).toEqual([]);
     await enable();
-    expect((await rpc(permanent.token, "ping")).status).toBe(401);
-    expect((await rpc(expired.token, "ping")).status).toBe(401);
+    expect((await rpc(paused.token, "ping")).status).toBe(401);
   });
 
   it("does not serve an HTML guide on the protocol endpoint", async () => {
@@ -651,7 +659,7 @@ describe("MCP integration", () => {
     });
   });
 
-  it.each(["revoke", "toggle", "downgrade"] as const)("rechecks queued writes when access changes (%s)", async (change) => {
+  it.each(["delete", "toggle", "downgrade"] as const)("rechecks queued writes when access changes (%s)", async (change) => {
     await enable();
     if (change === "downgrade") member("edit");
     const { token: write, info } = change === "downgrade" ? await token("member", "all") : await token();
@@ -669,7 +677,7 @@ describe("MCP integration", () => {
       edits: [{ oldText: before.content, newText: "must not be saved" }] });
     try {
       await vi.waitFor(() => expect(queued).toHaveBeenCalledTimes(3));
-      if (change === "revoke") expect((await web("POST", personal + "/" + info.id + "/revoke")).statusCode).toBe(200);
+      if (change === "delete") expect((await web("DELETE", personal + "/" + info.id)).statusCode).toBe(200);
       else if (change === "downgrade") member("read");
       else {
         expect((await web("PATCH", settings, "owner", { enabled: false })).statusCode).toBe(200);

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
-import { ArrowUpRight, Check, ChevronDown, LoaderCircle, LockKeyhole, Sparkles, X } from "lucide-react";
+import { ArrowUpRight, Check, ChevronDown, FileText, FolderOpen, ListTree, LoaderCircle, LockKeyhole, Sparkles, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { agentReviewFocus, agentReviewLanguages, agentReviewNoteLimit, defaultAgentReviewLanguage, isAgentReviewLanguage, type AgentReviewDraft, type AgentReviewFocus, type AgentReviewLanguage, type AgentReviewOptions, type AgentReviewScope, type AgentReviewSection } from "../../shared/agentCommentReview";
 import { AGENT_LABELS, type AgentId } from "../../shared/agentProtocol";
@@ -14,6 +14,50 @@ import { ScrollablePickerMenu } from "../ScrollablePickerMenu";
 import "./agentCommentReview.css";
 
 const reviewLanguages = Object.keys(agentReviewLanguages).filter(isAgentReviewLanguage);
+type ReviewScopeKind = AgentReviewScope["kind"];
+const reviewScopes = {
+  file: { Icon: FileText, label: "agents.sourceReviewFile" },
+  section: { Icon: ListTree, label: "agents.sourceReviewSection" },
+  project: { Icon: FolderOpen, label: "agents.sourceReviewProject" }
+} as const;
+
+function ReviewScopeSelect({ file, value, onChange }: {
+  file: AgentReviewOptions["file"] | undefined; value: ReviewScopeKind; onChange: (scope: ReviewScopeKind) => void;
+}) {
+  const { t } = useTranslation();
+  const [trigger, setTrigger] = useState<HTMLButtonElement | null>(null);
+  const label = t("agents.sourceReviewScope");
+  const { Icon, label: selectedLabel } = reviewScopes[value];
+  const selected = t(selectedLabel);
+  return <div className="agent-comment-review-picker-field">
+    <span>{label}</span>
+    <DropdownMenu.Root modal={false}>
+      <DropdownMenu.Trigger asChild>
+        <button ref={setTrigger} className="review-scope-select" type="button" aria-label={`${label}: ${selected}`}>
+          <Icon size={14} aria-hidden />
+          <span className="review-picker-title" title={selected}>{selected}</span>
+          <ChevronDown size={13} aria-hidden />
+        </button>
+      </DropdownMenu.Trigger>
+      <ScrollablePickerMenu trigger={trigger} className="review-picker-options review-scope-options">
+        <DropdownMenu.RadioGroup value={value} aria-label={label}>
+          {(["file", "section", "project"] as const).map(scope => {
+            const { Icon: ScopeIcon, label: scopeLabel } = reviewScopes[scope];
+            const title = t(scopeLabel);
+            return <DropdownMenu.RadioItem key={scope} value={scope} textValue={title} className="review-scope-option"
+              disabled={scope === "file" ? !file : scope === "section" && !file?.sections.length} onSelect={() => onChange(scope)}>
+              <ScopeIcon size={14} aria-hidden />
+              <span className="review-picker-title" title={title}>{title}</span>
+              <span className="review-picker-check">
+                <DropdownMenu.ItemIndicator><Check size={13} aria-hidden /></DropdownMenu.ItemIndicator>
+              </span>
+            </DropdownMenu.RadioItem>;
+          })}
+        </DropdownMenu.RadioGroup>
+      </ScrollablePickerMenu>
+    </DropdownMenu.Root>
+  </div>;
+}
 
 function ReviewSectionSelect({ file, value, onChange }: { file: AgentReviewOptions["file"] | undefined;
   value: number | undefined; onChange: (from: number) => void }) {
@@ -86,7 +130,7 @@ export function AgentCommentReview({ id, userId, controller, onJump }: { id: str
   onJump?: (draft: AgentReviewDraft) => void }) {
   const { t, i18n } = useTranslation();
   const [agentId, setAgent] = useState<AgentId | "">("");
-  const [kind, setKind] = useState<AgentReviewScope["kind"] | null>(null);
+  const [kind, setKind] = useState<ReviewScopeKind | null>(null);
   const [section, setSection] = useState<{ path: string; version: string; from: number } | null>(null);
   const [focus, setFocus] = useState<AgentReviewFocus[]>([]);
   const [note, setNote] = useState("");
@@ -155,11 +199,7 @@ export function AgentCommentReview({ id, userId, controller, onJump }: { id: str
                 <AgentSelect agents={choices.map(id => ({ id, label: AGENT_LABELS[id], installed: true, enabled: true }))}
                   value={selectedAgent ?? ""} onChange={setAgent} side="bottom" />
               </div>
-              <label>{t("agents.sourceReviewScope")}<select value={selectedKind} onChange={event => setKind(event.target.value as AgentReviewScope["kind"])}>
-                <option value="file" disabled={!file}>{t("agents.sourceReviewFile")}</option>
-                <option value="section" disabled={!file?.sections.length}>{t("agents.sourceReviewSection")}</option>
-                <option value="project">{t("agents.sourceReviewProject")}</option>
-              </select></label>
+              <ReviewScopeSelect file={file} value={selectedKind} onChange={setKind} />
             </div>
             {selectedKind === "file" && file && <p className="agent-comment-review-note">{file.path}</p>}
             {selectedKind === "project" && <p className="agent-comment-review-note">{t("agents.sourceReviewProjectHint")}</p>}
@@ -171,16 +211,20 @@ export function AgentCommentReview({ id, userId, controller, onJump }: { id: str
             }} />
             <fieldset><legend>{t("agents.sourceReviewFocus")}</legend>
               <div className="agent-comment-review-focus">
-                {agentReviewFocus.map(item => <button type="button" key={item} aria-pressed={focus.includes(item)}
-                  onClick={() => setFocus(value => value.includes(item) ? value.filter(active => active !== item) : [...value, item])}>
-                  {t(`agents.sourceReviewFocus_${item}`)}
-                </button>)}
+                {agentReviewFocus.map(item => {
+                  const selected = focus.includes(item);
+                  return <button type="button" key={item} aria-pressed={selected}
+                    onClick={() => setFocus(value => value.includes(item) ? value.filter(active => active !== item) : [...value, item])}>
+                    {selected && <Check className="review-focus-check" size={13} aria-hidden />}
+                    {t(`agents.sourceReviewFocus_${item}`)}
+                  </button>;
+                })}
               </div>
             </fieldset>
             <label>{t("agents.sourceReviewNote")}<textarea value={note} rows={3} maxLength={agentReviewNoteLimit}
               placeholder={t("agents.sourceReviewPlaceholder")} onChange={event => setNote(event.target.value)} /></label>
-            <div className="agent-comment-review-actions">
-              <button className="agent-comment-review-primary" type="submit" disabled={!scope}><Sparkles size={14} aria-hidden />{t("agents.sourceReviewStart")}</button>
+            <div className="agent-comment-review-actions agent-comment-review-submit">
+              <button className="agent-comment-review-generate" type="submit" disabled={!scope}><Sparkles size={14} aria-hidden />{t("agents.sourceReviewStart")}</button>
             </div>
           </form>}
     </>}

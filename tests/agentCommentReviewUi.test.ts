@@ -46,12 +46,8 @@ afterEach(async () => {
 const render = (file?: string, userId?: string) => act(async () => root.render(createElement(Fixture, { file, userId })));
 const button = (label: string, scope: ParentNode = host) => [...scope.querySelectorAll("button")].find(item => item.textContent === label)!;
 const click = (item: HTMLElement) => act(async () => item.click());
-const select = (item: HTMLSelectElement, value: string) => act(async () => {
-  item.value = value;
-  item.dispatchEvent(new Event("change", { bubbles: true }));
-});
 const key = (item: Element, value: string) => act(async () => {
-  item.dispatchEvent(new KeyboardEvent("keydown", { key: value, bubbles: true }));
+  item.dispatchEvent(new KeyboardEvent("keydown", { key: value, bubbles: true, cancelable: true }));
   await new Promise(resolve => setTimeout(resolve, 10));
 });
 
@@ -72,8 +68,18 @@ it("starts with explicit scope and focus, navigates to an exact quote, and publi
   expect(document.activeElement).toBe(trigger);
   expect(api).toHaveBeenCalledTimes(1);
 
-  const scope = host.querySelectorAll("select")[0];
-  await select(scope, "section");
+  const scopePicker = host.querySelector<HTMLButtonElement>(".review-scope-select")!;
+  expect(scopePicker.querySelector("svg.lucide-file-text")).not.toBeNull();
+  await key(scopePicker, "ArrowDown");
+  const scopes = [...document.querySelectorAll(".review-scope-option")];
+  expect(scopes.map(option => option.textContent)).toEqual(["Current file", "LaTeX section", "LaTeX project"]);
+  expect(scopes.map(option => option.querySelector("svg")?.getAttribute("class"))).toEqual([
+    expect.stringContaining("lucide-file-text"), expect.stringContaining("lucide-list-tree"), expect.stringContaining("lucide-folder-open")
+  ]);
+  await key(document.activeElement!, "ArrowDown");
+  await key(document.activeElement!, "Enter");
+  expect(scopePicker.querySelector("svg.lucide-list-tree")).not.toBeNull();
+  expect(document.activeElement).toBe(scopePicker);
   expect(button("Generate suggestions").disabled).toBe(true);
   const sectionPicker = host.querySelector<HTMLButtonElement>(".review-section-select")!;
   await key(sectionPicker, "ArrowDown");
@@ -93,7 +99,11 @@ it("starts with explicit scope and focus, navigates to an exact quote, and publi
   await key(document.activeElement!, "Enter");
   expect(languagePicker.textContent).toBe("Tiếng Việt");
   expect(document.activeElement).toBe(languagePicker);
-  await click(button("Methods"));
+  const methods = button("Methods");
+  expect(methods.querySelector(".review-focus-check")).toBeNull();
+  await click(methods);
+  expect(methods.getAttribute("aria-pressed")).toBe("true");
+  expect(methods.querySelector(".review-focus-check")).not.toBeNull();
   await click(button("Generate suggestions"));
   expect(api).toHaveBeenLastCalledWith("/api/projects/project/agent-comment-reviews",
     expect.objectContaining({ method: "POST", body: JSON.stringify({ agentId: "claude", scope: { kind: "section", path: "paper.tex", version: "revision", from: 20 }, focus: ["methods"], note: "", language: "vi" }) }));
@@ -115,6 +125,28 @@ it("starts with explicit scope and focus, navigates to an exact quote, and publi
   expect(api).toHaveBeenLastCalledWith("/api/projects/project/agent-comment-reviews/review/a", expect.objectContaining({ body: '{"decision":"publish"}' }));
   expect(first.textContent).toContain("Published as a comment");
   expect(onPublished).toHaveBeenCalledOnce();
+});
+
+it("keeps unavailable scopes disabled and removes the check when a focus is deselected", async () => {
+  vi.mocked(api).mockResolvedValueOnce({ ...options, file: null });
+  await render();
+  await click(button("Toggle review"));
+  const scopePicker = host.querySelector<HTMLButtonElement>(".review-scope-select")!;
+  expect(scopePicker.querySelector("svg.lucide-folder-open")).not.toBeNull();
+  await key(scopePicker, "ArrowDown");
+  const scopes = [...document.querySelectorAll(".review-scope-option")];
+  expect(scopes.map(option => option.hasAttribute("data-disabled"))).toEqual([true, true, false]);
+  expect(document.activeElement).toBe(scopes[2]);
+  await key(document.activeElement!, "Escape");
+  expect(document.querySelector(".review-scope-options")).toBeNull();
+  await vi.waitFor(() => expect(document.activeElement).toBe(scopePicker));
+  const writing = button("Writing");
+  await click(writing);
+  expect(writing.querySelector(".review-focus-check")).not.toBeNull();
+  await click(writing);
+  expect(writing.getAttribute("aria-pressed")).toBe("false");
+  expect(writing.querySelector(".review-focus-check")).toBeNull();
+  expect(api).toHaveBeenCalledTimes(1);
 });
 
 it("defaults to the interface language until a choice is made, then remembers that choice only for the current account", async () => {

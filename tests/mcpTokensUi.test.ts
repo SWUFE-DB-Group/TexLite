@@ -30,11 +30,13 @@ beforeEach(async () => {
   document.body.append(host);
   root = createRoot(host);
   config = { status: { enabled: true, endpointPath }, tokens: [],
-    projects: [{ id: "paper", name: "Paper", permission: "owner" }, { id: "shared", name: "Shared", permission: "read" }] };
+    projects: [
+      { id: "paper", name: "Paper", permission: "owner", icon: "book-open", iconColor: "#4158c6" },
+      { id: "shared", name: "Shared", permission: "read", icon: null, iconColor: "teal" }
+    ] };
   vi.mocked(api).mockReset().mockImplementation(async (url, options) => {
-    if (options?.method === "POST" && url.endsWith("/revoke")) return { revoked: true } as never;
     if (options?.method === "POST") {
-      config.tokens = [token];
+      config = { ...config, tokens: [token, ...config.tokens] };
       return { info: token, token: secret, endpointPath } as never;
     }
     if (options?.method === "DELETE") return { deleted: true } as never;
@@ -93,7 +95,8 @@ describe("MCP token settings", () => {
   });
 
   it("defaults to one project and 30 days, copies connection details, and hides the one-time secret on reopening", async () => {
-    await open();
+    const close = vi.fn();
+    await open(close);
     expect(document.querySelector('.mcp-service-heading h3 > svg.mcp-icon[stroke="currentColor"][aria-hidden="true"]')).not.toBeNull();
     expect(document.querySelector(".mcp-service input")).toBeNull();
     const field = document.querySelector<HTMLInputElement>(".mcp-form input:not([type=checkbox])")!;
@@ -110,13 +113,49 @@ describe("MCP token settings", () => {
     await click(copyToken);
     expect(vi.mocked(copyTextToClipboard)).toHaveBeenLastCalledWith(secret, expect.any(Function));
     expect(copyToken.querySelector('[role="status"]')?.textContent).toBe("Copied");
-    await click(buttons("Copy Claude Code config")[0]);
-    const [copied] = vi.mocked(copyTextToClipboard).mock.calls.at(-1)!;
-    expect(JSON.parse(copied).mcpServers.texlite).toMatchObject({
-      url: window.location.origin + endpointPath, headers: { Authorization: "Bearer " + secret }
-    });
+    const copyConfig = document.querySelector<HTMLButtonElement>('button[aria-label="Copy config"]')!;
+    const openMenu = async () => {
+      await act(async () => copyConfig.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })));
+      await vi.waitFor(() => expect(document.querySelector(".mcp-config-options")?.contains(document.activeElement)).toBe(true));
+    };
+    await openMenu();
+    expect(document.querySelector(".mcp-config-options")?.closest('[role="dialog"]')).toBe(copyConfig.closest('[role="dialog"]'));
+    await act(async () => document.querySelector(".mcp-config-option")!
+      .dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+    expect(document.querySelector(".mcp-config-options")).toBeNull();
+    expect(close).not.toHaveBeenCalled();
+    expect(copyTextToClipboard).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(document.activeElement).toBe(copyConfig));
+
+    const url = window.location.origin + endpointPath;
+    const templates = {
+      "Claude Code": { mcpServers: { texlite: {
+        type: "http", url, headers: { Authorization: "Bearer ${TEXLITE_MCP_TOKEN}" }
+      } } },
+      Codex: `[mcp_servers.texlite]\nurl = "${url}"\nbearer_token_env_var = "TEXLITE_MCP_TOKEN"\n`,
+      "OpenCode 2.x": { mcp: { servers: { texlite: {
+        type: "remote", url, oauth: false, protocol: "legacy",
+        headers: { Authorization: "Bearer {env:TEXLITE_MCP_TOKEN}" }
+      } } } },
+      Antigravity: { mcpServers: { texlite: {
+        serverUrl: url, headers: { Authorization: "Bearer YOUR_TEXLITE_MCP_TOKEN" }
+      } } }
+    };
+    for (const [label, template] of Object.entries(templates)) {
+      await openMenu();
+      const options = [...document.querySelectorAll<HTMLElement>(".mcp-config-option")];
+      expect(options.map(option => option.textContent)).toEqual(Object.keys(templates));
+      await click(options.find(option => option.textContent === label)!);
+      const [copied] = vi.mocked(copyTextToClipboard).mock.calls.at(-1)!;
+      expect(typeof template === "string" ? copied : JSON.parse(copied)).toEqual(template);
+      expect(copied).not.toContain(secret);
+      expect(copyConfig.querySelector('[role="status"]')?.textContent).toBe("Copied");
+      expect(document.querySelector(".mcp-config-options")).toBeNull();
+      await vi.waitFor(() => expect(document.activeElement).toBe(copyConfig));
+    }
     await click(buttons("Hide token")[0]);
     expect(document.querySelector(".mcp-secret")).toBeNull();
+    expect(document.querySelector('button[aria-label="Copy config"]')).toBeNull();
     expect(document.querySelector(".mcp-form")).not.toBeNull();
     await act(async () => root.unmount());
     root = createRoot(host);
@@ -146,13 +185,17 @@ describe("MCP token settings", () => {
     expect(JSON.parse(String(request?.[1]?.body))).toEqual({ name: "External client", projectId: null, expiresInDays: null });
   });
 
-  it("keeps full names accessible in the width-constrained project picker and the saved-token list", async () => {
+  it("shows the project's icon and falls back to its initial without hiding the full name", async () => {
     const longName = "VeryLongProjectName".repeat(8);
     config.projects[1].name = longName;
     config.tokens = [{ ...token, projectName: longName }];
     const close = vi.fn();
     await open(close);
     const picker = document.querySelector<HTMLButtonElement>(".mcp-project-select")!;
+    const avatar = (root: Element) => root.querySelector<HTMLElement>(".project-icon-avatar")!;
+    expect(avatar(picker).getAttribute("aria-hidden")).toBe("true");
+    expect(avatar(picker).querySelector("svg.lucide-book-open")).not.toBeNull();
+    expect(avatar(picker).style.getPropertyValue("--project-icon-bg")).toBe("#4158c6");
     const projectRow = document.querySelector(".mcp-token-project .mcp-project-name")!;
     expect(projectRow.textContent).toBe(longName);
     expect(projectRow.getAttribute("title")).toBe(longName);
@@ -163,39 +206,44 @@ describe("MCP token settings", () => {
     expect(close).not.toHaveBeenCalled();
     await vi.waitFor(() => expect(document.activeElement).toBe(picker));
     await act(async () => picker.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })));
-    const option = [...document.querySelectorAll<HTMLElement>(".mcp-project-option")]
-      .find(node => node.querySelector(".mcp-project-name")?.textContent === longName)!;
+    const [paperOption, option] = document.querySelectorAll<HTMLElement>(".mcp-project-option");
+    expect(avatar(paperOption).querySelector("svg.lucide-book-open")).not.toBeNull();
+    expect(avatar(option).textContent).toBe("V");
+    expect(avatar(option).style.getPropertyValue("--project-icon-bg")).toBe("#17645e");
     expect(option.querySelector(".mcp-project-name")?.getAttribute("title")).toBe(longName);
     await click(option);
     expect(picker.getAttribute("aria-label")).toContain(longName);
     expect(picker.querySelector(".mcp-project-name")?.getAttribute("title")).toBe(longName);
+    expect(avatar(picker).textContent).toBe("V");
+    expect(avatar(picker).style.getPropertyValue("--project-icon-bg")).toBe("#17645e");
   });
 
-  it("permits personal revocation while the service is off, without exposing admin controls", async () => {
+  it("permits direct deletion while the service is off, without exposing admin controls", async () => {
     config.status = { ...config.status, enabled: false };
     config.tokens = [{ ...token, state: "disabled" }];
     await open();
     expect(document.querySelector(".mcp-service input")).toBeNull();
     expect(document.querySelector(".mcp-settings summary")).toBeNull();
     expect(buttons("Create token")).toHaveLength(0);
-    await click(buttons("Revoke")[0]);
-    await click(buttons("Revoke").at(-1)!);
-    expect(vi.mocked(api)).toHaveBeenCalledWith("/api/me/mcp-tokens/one/revoke", { method: "POST" });
+    await click(buttons("Delete")[0]);
+    await click(buttons("Confirm deletion")[0]);
+    expect(vi.mocked(api)).toHaveBeenCalledWith("/api/me/mcp-tokens/one", { method: "DELETE" });
     expect(vi.mocked(api).mock.calls.every(([url]) => url.startsWith("/api/me/mcp-tokens"))).toBe(true);
-    expect(document.querySelector(".mcp-token-row .mcp-token-status")?.textContent).toBe("Revoked");
-    expect(buttons("Revoke")).toHaveLength(0);
-    expect(buttons("Delete")).toHaveLength(1);
+    expect(document.querySelector(".mcp-token-row")).toBeNull();
+    expect(buttons("Delete")).toHaveLength(0);
   });
 
-  it.each(["expired", "revoked"] as const)("confirms deletion of a %s token inline without opening another dialog", async (state) => {
+  it.each(["active", "expired", "revoked"] as const)("confirms deletion of a %s token inline without opening another dialog", async (state) => {
     config.tokens = [{ ...token, state }];
     const close = vi.fn();
     await open(close);
     const trigger = buttons("Delete")[0];
     await click(trigger);
     expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(1);
-    const prompt = document.querySelector(".mcp-token-row .mcp-token-delete")!;
-    expect(prompt.textContent).toContain('Permanently delete the record for “External client”?');
+    const prompt = document.querySelector(".mcp-token-row .inline-delete-confirmation")!;
+    expect(prompt.textContent).toContain('Permanently delete “External client”?');
+    expect(prompt.textContent).toContain("lose access immediately");
+    expect(buttons("Revoke")).toHaveLength(0);
     expect(prompt.contains(buttons("Confirm deletion")[0])).toBe(true);
     expect(document.activeElement).toBe(buttons("Cancel")[0]);
     expect(vi.mocked(api).mock.calls.some(([, options]) => options?.method === "DELETE")).toBe(false);
@@ -204,7 +252,7 @@ describe("MCP token settings", () => {
     expect(document.activeElement).toBe(trigger);
     await click(trigger);
     await act(async () => buttons("Cancel")[0].dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
-    expect(document.querySelector(".mcp-token-delete")).toBeNull();
+    expect(document.querySelector(".inline-delete-confirmation")).toBeNull();
     expect(document.activeElement).toBe(trigger);
     expect(close).not.toHaveBeenCalled();
 
@@ -225,8 +273,8 @@ describe("MCP token settings", () => {
     await open();
     await click(buttons("Delete")[0]);
     await click(buttons("Delete")[0]);
-    expect(document.querySelectorAll(".mcp-token-delete")).toHaveLength(1);
-    expect(document.querySelector(".mcp-token-delete")?.textContent).toContain("Other client");
+    expect(document.querySelectorAll(".inline-delete-confirmation")).toHaveLength(1);
+    expect(document.querySelector(".inline-delete-confirmation")?.textContent).toContain("Other client");
     const confirm = buttons("Confirm deletion")[0];
     await click(confirm);
     expect(confirm.getAttribute("aria-busy")).toBe("true");
@@ -234,7 +282,7 @@ describe("MCP token settings", () => {
     await click(confirm);
     expect(vi.mocked(api).mock.calls.filter(([, options]) => options?.method === "DELETE")).toHaveLength(1);
     await act(async () => rejectDelete(new Error("Could not delete the token")));
-    expect(document.querySelector('.mcp-token-delete [role="alert"]')?.textContent).toBe("Could not delete the token");
+    expect(document.querySelector('.inline-delete-confirmation [role="alert"]')?.textContent).toBe("Could not delete the token");
     expect(document.querySelectorAll(".mcp-token-row")).toHaveLength(2);
     vi.mocked(api).mockImplementation(defaultApi);
     await click(confirm);

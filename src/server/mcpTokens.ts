@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { mcpExpiryDays, type McpAdminTokenInfo, type McpProjectChoice, type McpTokenInfo } from "../shared/mcp.js";
+import { mcpExpiryDays, type McpAdminTokenInfo, type McpProjectChoice, type McpProjectSummary, type McpTokenInfo } from "../shared/mcp.js";
 import type { DatabaseConnection, UserRow } from "./db.js";
 import { httpError } from "./http.js";
 import { accessibleProject, canEdit, type AccessibleProject } from "./projects.js";
@@ -28,8 +28,8 @@ export class McpToolError extends Error {
 const tokenPattern = /^Bearer (tlmcp_[\w-]{43})$/i;
 const tokenColumns = "id, user_id, project_id, name, created_at, expires_at, revoked_at";
 const now = () => new Date().toISOString();
-const projectChoicesSql = `
-  SELECT p.id, p.name, CASE WHEN p.owner_id = @userId THEN 'owner' ELSE pm.permission END AS permission
+const projectSummaryColumns = "p.id, p.name, CASE WHEN p.owner_id = @userId THEN 'owner' ELSE pm.permission END AS permission";
+const accessibleProjectsSql = `
   FROM projects p LEFT JOIN project_members pm ON pm.project_id = p.id AND pm.user_id = @userId
   WHERE (p.owner_id = @userId OR pm.user_id IS NOT NULL)`;
 
@@ -38,17 +38,17 @@ export class McpTokens {
 
   activeProjectChoices(user: UserRow): McpProjectChoice[] {
     return this.db.prepare<{ userId: string }, McpProjectChoice>(
-      projectChoicesSql + ` AND NOT EXISTS (
+      `SELECT ${projectSummaryColumns}, p.icon, p.icon_color AS iconColor ${accessibleProjectsSql} AND NOT EXISTS (
         SELECT 1 FROM user_project_archives archive WHERE archive.user_id = @userId AND archive.project_id = p.id
       ) ORDER BY p.name COLLATE NOCASE, p.id`
     ).all({ userId: user.id });
   }
 
-  listProjects(identity: McpIdentity, cursor: string, limit: number): { projects: McpProjectChoice[]; nextCursor: string | null } {
+  listProjects(identity: McpIdentity, cursor: string, limit: number): { projects: McpProjectSummary[]; nextCursor: string | null } {
     const user = this.authorize(identity);
     if (identity.boundProjectId !== null) throw new McpToolError("FORBIDDEN", "This token is bound to a single project.");
-    const page = this.db.prepare<{ userId: string; cursor: string; limit: number }, McpProjectChoice>(
-      projectChoicesSql + " AND p.id > @cursor ORDER BY p.id LIMIT @limit"
+    const page = this.db.prepare<{ userId: string; cursor: string; limit: number }, McpProjectSummary>(
+      `SELECT ${projectSummaryColumns} ${accessibleProjectsSql} AND p.id > @cursor ORDER BY p.id LIMIT @limit`
     ).all({ userId: user.id, cursor, limit: limit + 1 });
     const projects = page.slice(0, limit);
     return { projects, nextCursor: page.length > limit ? projects.at(-1)!.id : null };
@@ -96,29 +96,13 @@ export class McpTokens {
     return { token, info: this.info(row, user) };
   }
 
-  revoke(id: string, owner?: UserRow): boolean {
-    return this.db.transaction(() => {
-      const row = owner
-        ? this.db.prepare("SELECT id FROM mcp_tokens WHERE id = ? AND user_id = ?").get(id, owner.id)
-        : this.db.prepare("SELECT id FROM mcp_tokens WHERE id = ?").get(id);
-      if (!row) return false;
-      this.db.prepare("UPDATE mcp_tokens SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL").run(now(), id);
-      this.db.prepare("DELETE FROM mcp_write_receipts WHERE token_id = ?").run(id);
-      return true;
-    })();
-  }
-
-  deleteInactive(id: string, user: UserRow): boolean {
-    return this.db.transaction(() => {
-      const deleted = this.db.prepare(`
-        DELETE FROM mcp_tokens WHERE id = ? AND user_id = ? AND (revoked_at IS NOT NULL OR expires_at <= ?)
-      `).run(id, user.id, now());
-      if (deleted.changes) return true;
-      if (this.db.prepare("SELECT 1 FROM mcp_tokens WHERE id = ? AND user_id = ?").get(id, user.id)) {
-        throw httpError(409, "MCP_TOKEN_REVOKE_REQUIRED");
-      }
-      return false;
-    })();
+  delete(id: string, owner?: UserRow): boolean {
+    // The credential and its write receipts are removed in the same SQLite
+    // statement (the receipts use ON DELETE CASCADE).
+    const deleted = owner
+      ? this.db.prepare("DELETE FROM mcp_tokens WHERE id = ? AND user_id = ?").run(id, owner.id)
+      : this.db.prepare("DELETE FROM mcp_tokens WHERE id = ?").run(id);
+    return deleted.changes > 0;
   }
 
   adminTokens(): McpAdminTokenInfo[] {

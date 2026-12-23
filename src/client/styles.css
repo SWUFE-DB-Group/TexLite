@@ -1906,7 +1906,7 @@ button.pdf-outline-item:hover, .pdf-outline-close:hover { background: var(--ui-h
 .dictionary-word button:hover { color: var(--ui-danger, #a7312a); }
 .dictionary-empty { color: var(--ui-muted, #7b837e); font-size: 11px; }
 .dictionary-error { margin: -6px 0 0; font-size: 11px; }
-.share-dialog { display: flex; flex-direction: column; gap: 16px; }
+.share-dialog { gap: 16px; }
 .share-scope-tabs { display: flex; gap: 4px; padding-bottom: 12px; border-bottom: 1px solid var(--ui-border, #dce3dd); }
 .share-scope-tabs button { border: 0; border-radius: 6px; padding: 7px 12px; color: var(--ui-muted, #727b75); background: transparent; font-size: 12px; }
 .share-scope-tabs button[aria-selected="true"] { background: var(--ui-accent-bg, #e6f1e9); color: var(--ui-accent, #216345); font-weight: 600; }
@@ -1955,6 +1955,7 @@ button.pdf-outline-item:hover, .pdf-outline-close:hover { background: var(--ui-h
 .view-link-item:not(.active) .view-link-identity strong { color: var(--ui-muted, #727b75); }
 .view-link-actions { display: flex; gap: 5px; }
 .view-link-actions button { width: 28px; height: 28px; border: 0; border-radius: 5px; background: transparent; }
+.view-link-actions button[hidden] { display: none; }
 .view-link-actions button:hover { background: var(--ui-hover, #f3f6f3); }
 @media (max-width: 550px) { .view-link-create { grid-template-columns: minmax(100px, 1fr) 110px; } .view-link-create > button { grid-column: 1 / -1; justify-content: center; } }
 .share-dialog-modal .dialog-footer button { min-height: 32px; padding: 6px 10px; font-size: 12px; }
@@ -1983,8 +1984,9 @@ button.pdf-outline-item:hover, .pdf-outline-close:hover { background: var(--ui-h
 .share-user-no-results { margin: 0; padding: 14px 10px; color: var(--ui-muted, #737e76); font-size: 12px; text-align: center; }
 .shared-members-heading { display: flex; align-items: center; justify-content: space-between; color: var(--ui-text, #48524b); font-size: 13px; }
 .shared-members-heading span { min-width: 22px; padding: 2px 6px; border-radius: 999px; background: var(--ui-subtle, #e8ece9); color: var(--ui-muted, #6a746d); font-size: 11px; text-align: center; }
+.share-dialog .dialog-list-section { gap: 12px; }
 .shared-members { display: flex; flex-direction: column; gap: 7px; }
-.shared-member { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 10px; border: 1px solid var(--ui-border, #dfe3df); border-radius: 8px; }
+.shared-member { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 14px; padding: 10px; border: 1px solid var(--ui-border, #dfe3df); border-radius: 8px; }
 .member-identity { min-width: 0; display: flex; align-items: center; gap: 9px; }
 .member-identity > span:last-child { min-width: 0; display: flex; flex-direction: column; }
 .member-identity strong, .member-identity small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -2028,6 +2030,29 @@ button.pdf-outline-item:hover, .pdf-outline-close:hover { background: var(--ui-h
 .dialog-close:hover { background: var(--ui-hover, #e5ece7); color: var(--ui-text, #1f2b24); }
 .dialog-close:focus-visible { outline: 2px solid var(--ui-accent, #176b44); outline-offset: 2px; }
 .dialog-body { padding: 20px 22px; }
+.dialog-content.dialog-with-scroll-body {
+  display: flex; flex-direction: column; overflow: visible;
+  max-height: min(760px, calc(var(--workspace-height, 100dvh) - 24px));
+}
+.dialog-with-scroll-body > :is(.dialog-header, .dialog-footer) { flex: none; }
+.dialog-with-scroll-body > .dialog-footer { border-end-start-radius: inherit; border-end-end-radius: inherit; }
+.dialog-with-scroll-body > .dialog-body {
+  display: flex; flex-direction: column; min-height: 0; overflow-y: auto;
+  overscroll-behavior-y: contain; scrollbar-width: thin;
+}
+.dialog-scroll-stack { display: flex; flex-direction: column; min-height: 0; }
+.dialog-scroll-stack > :not(.dialog-list-section) { flex: none; }
+.dialog-list-section { display: flex; flex-direction: column; flex: none; }
+.dialog-list-section > :not(.dialog-scroll-list) { flex: none; }
+.dialog-list-section[data-scrollable="true"] {
+  /* Shrink the list first; allow the body to scroll if the viewport is too short. */
+  flex: 0 1 auto; min-height: min(9rem, 24dvh);
+}
+.dialog-scroll-list {
+  min-height: 0; max-height: 24rem; overflow-y: auto;
+  padding: 4px; margin: -4px; scroll-padding-block: 4px; scrollbar-width: thin;
+}
+.dialog-scroll-list:focus-visible { outline: 2px solid var(--ui-accent); border-radius: 7px; }
 .new-file-fields { display: grid; gap: 10px; }
 .new-file-types { display: flex; flex-wrap: wrap; gap: 6px; }
 .new-file-types button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: 44px; min-height: var(--ui-control-height); padding: 4px 8px; border: 1px solid var(--ui-border); border-radius: var(--ui-control-radius); background: var(--ui-surface); color: var(--ui-text); font-size: var(--ui-control-font-size); }

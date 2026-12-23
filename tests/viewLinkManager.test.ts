@@ -1,14 +1,15 @@
 // @vitest-environment happy-dom
-import { act, createElement } from "react";
+import { act, createElement, createRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import { api, ApiError } from "../src/client/api";
-import { ViewLinkManager } from "../src/client/workspace/ViewLinkManager";
+import { ViewLinkManager, type ViewLinkManagerHandle } from "../src/client/workspace/ViewLinkManager";
 import type { ProjectViewLink } from "../src/shared/projectViewLinks";
 import i18n from "../src/client/i18n";
 
 vi.mock("../src/client/api", async (original) => ({ ...await original<typeof import("../src/client/api")>(), api: vi.fn() }));
 let host: HTMLDivElement, root: Root;
+const manager = createRef<ViewLinkManagerHandle>();
 const busy = vi.fn(), writeText = vi.fn();
 const link: ProjectViewLink = { id: "link", label: "Reviewer", createdAt: new Date().toISOString(), expiresAt: null, path: "/share/link#original" };
 let saved: ProjectViewLink[];
@@ -17,7 +18,7 @@ const button = (label: string) => [...document.querySelectorAll<HTMLButtonElemen
 const addressText = () => host.querySelector(".view-link-value")?.textContent;
 const reopen = async () => {
   await act(async () => root.unmount()); root = createRoot(host);
-  await act(async () => root.render(createElement(ViewLinkManager, { projectId: "paper", onBusyChange: busy })));
+  await act(async () => root.render(createElement(ViewLinkManager, { projectId: "paper", onBusyChange: busy, ref: manager })));
 };
 beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); await i18n.changeLanguage("en"); busy.mockReset(); writeText.mockReset().mockResolvedValue(undefined);
@@ -30,7 +31,7 @@ beforeEach(async () => {
     return { link: created, path: created.path } as never;
   });
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
-  await act(async () => root.render(createElement(ViewLinkManager, { projectId: "paper", onBusyChange: busy })));
+  await act(async () => root.render(createElement(ViewLinkManager, { projectId: "paper", onBusyChange: busy, ref: manager })));
 });
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
@@ -104,23 +105,35 @@ describe("owner read-only link management", () => {
     expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining("#original"));
   });
 
-  it("removes the revoked row and its displayed URL without rendering a revoked status", async () => {
-    await click(button("Delete link"));
+  it("confirms deletion inline, lets Share dismiss the prompt first, and removes the URL only after success", async () => {
+    const trigger = button("Delete link");
+    await click(trigger);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    const prompt = host.querySelector(".view-link-item .inline-delete-confirmation")!;
+    expect(prompt.textContent).toContain("Anyone using it will lose access.");
+    expect(document.activeElement).toBe(button("Cancel"));
+    expect(vi.mocked(api).mock.calls.every(([, options]) => options?.method !== "DELETE")).toBe(true);
+    await act(async () => { expect(manager.current?.dismissDeleteConfirmation()).toBe(true); });
+    expect(manager.current?.dismissDeleteConfirmation()).toBe(false);
+    expect(host.querySelector(".inline-delete-confirmation")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+    await click(trigger);
     expect(host.querySelectorAll(".view-link-item")).toHaveLength(1);
     const normalApi = vi.mocked(api).getMockImplementation()!;
     vi.mocked(api).mockImplementationOnce(async () => { throw new Error("Connection interrupted"); });
-    await click(document.querySelector<HTMLButtonElement>(".dialog-footer .danger")!);
+    await click(button("Confirm deletion"));
     expect(host.querySelectorAll(".view-link-item")).toHaveLength(1);
     expect(addressText()).toContain("#original");
-    expect(document.body.textContent).toContain("Connection interrupted");
+    expect(host.querySelector('.inline-delete-confirmation [role="alert"]')?.textContent).toBe("Connection interrupted");
     vi.mocked(api).mockImplementation(normalApi);
-    await click(document.querySelector<HTMLButtonElement>(".dialog-footer .danger")!);
+    await click(button("Confirm deletion"));
     expect(vi.mocked(api)).toHaveBeenCalledWith("/api/projects/paper/view-links/link", expect.objectContaining({ method: "DELETE" }));
     expect(host.querySelectorAll(".view-link-item")).toHaveLength(0);
     expect(host.querySelector(".view-link-address")).toBeNull();
     expect(host.textContent).toContain("No read-only links yet");
     expect(host.textContent).not.toContain("Revoked");
     expect(host.querySelector(".view-link-create")).not.toBeNull();
+    expect(document.activeElement).toBe(button("Create link"));
     await click(button("Create link"));
     expect(addressText()).toContain("/share/created#secret");
     expect(host.querySelector(".view-link-create")).toBeNull();

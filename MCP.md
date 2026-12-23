@@ -17,9 +17,22 @@ agent, connect to a model provider, or require a separate process.
    `http://127.0.0.1:3000/mcp` locally or `https://paper.example.com/texlite/mcp`
    on a remote deployment. Supply the token in the `Authorization: Bearer …` header.
 
-The dialog can copy a Claude Code configuration. For a configuration you plan
-to keep, put the token in the client's `TEXLITE_MCP_TOKEN` environment variable
-and use the following [Claude Code configuration format](https://code.claude.com/docs/en/mcp):
+While the new token is visible, **Copy config** offers templates for Claude
+Code, Codex, OpenCode 2.x, and Antigravity CLI. The templates use your actual
+TexLite URL, including any base path, but never include the token itself.
+Merge the `texlite` entry into your existing configuration rather than
+replacing the whole file. Set `TEXLITE_MCP_TOKEN` in the environment that
+launches the client, except for Antigravity, which uses a token placeholder.
+
+Do not put a secret in a URL, a shared configuration, or version control. The
+**Configuration guide** link opens this page on GitHub. The MCP endpoint
+accepts only MCP bearer tokens, not Web cookies or GitHub credentials.
+
+### Claude Code
+
+For personal use, add the entry to `~/.claude.json`. Claude Code also supports
+a project-level `.mcp.json` with the same structure.
+[Claude Code MCP documentation](https://code.claude.com/docs/en/mcp).
 
 ```json
 {
@@ -35,9 +48,63 @@ and use the following [Claude Code configuration format](https://code.claude.com
 }
 ```
 
-Do not put a secret in a URL, a shared configuration, or version control. The
-**Configuration guide** link opens this page on GitHub. The MCP endpoint
-accepts only MCP bearer tokens, not Web cookies or GitHub credentials.
+### Codex
+
+Add this TOML table to `~/.codex/config.toml` (or `$CODEX_HOME/config.toml`
+if you set `CODEX_HOME`).
+[Codex MCP documentation](https://learn.chatgpt.com/docs/extend/mcp?surface=cli).
+
+```toml
+[mcp_servers.texlite]
+url = "http://127.0.0.1:3000/mcp"
+bearer_token_env_var = "TEXLITE_MCP_TOKEN"
+```
+
+### OpenCode 2.x
+
+Add the entry under `mcp.servers` in `~/.config/opencode/opencode.json`
+or `opencode.jsonc`. This template targets OpenCode **2.x**. It disables
+OAuth and uses the classic MCP initialization handshake over Streamable
+HTTP.
+[OpenCode MCP documentation](https://opencode.ai/docs/mcp-servers/).
+
+```json
+{
+  "mcp": {
+    "servers": {
+      "texlite": {
+        "type": "remote",
+        "url": "http://127.0.0.1:3000/mcp",
+        "oauth": false,
+        "protocol": "legacy",
+        "headers": {
+          "Authorization": "Bearer {env:TEXLITE_MCP_TOKEN}"
+        }
+      }
+    }
+  }
+}
+```
+
+### Antigravity CLI
+
+Add the entry to `~/.gemini/config/mcp_config.json`. Replace
+`YOUR_TEXLITE_MCP_TOKEN` with the copied token in your private user
+configuration.
+[Antigravity MCP documentation](https://antigravity.google/docs/mcp/).
+
+```json
+{
+  "mcpServers": {
+    "texlite": {
+      "serverUrl": "http://127.0.0.1:3000/mcp",
+      "headers": {
+        "Authorization": "Bearer YOUR_TEXLITE_MCP_TOKEN"
+      }
+    }
+  }
+}
+```
 
 ## Project access
 
@@ -54,10 +121,9 @@ Editors and owners can also compile and modify supported files. Only the project
 the configured main document. Changing or revoking project access also changes
 what the token can do. There is no separate token write setting.
 
-You can revoke any of your tokens, including permanent tokens, from **MCP
-tokens**. Revoking a token immediately blocks it but keeps its record in
-the list. You can permanently delete your expired or revoked token records.
-Turning the service off pauses credentials without revoking them.
+You can delete any of your tokens, including active and permanent tokens,
+from **MCP tokens**. Deleting a token immediately blocks it and removes it
+from the list. Turning the service off only pauses still-valid credentials.
 If you used a pre-release token with its own read-only setting, create a new
 token: old read-only credentials are revoked on upgrade rather than gaining
 write access automatically.

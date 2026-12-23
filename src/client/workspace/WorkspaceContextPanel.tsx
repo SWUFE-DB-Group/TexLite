@@ -2,7 +2,7 @@ import { SlidingTabs } from "../SlidingTabs";
 import { lazy, useEffect, useId, useMemo, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { Panel, Separator } from "react-resizable-panels";
-import { ArrowDown, ArrowUp, AtSign, ChevronDown, ChevronLeft, ChevronRight, ListChecks, MessagesSquare, X } from "lucide-react";
+import { ArrowDown, ArrowUp, AtSign, Bot, ChevronDown, ChevronLeft, ChevronRight, MessagesSquare, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { Comment, CommentMention, FileEntry, Project, SiteConfig } from "../types";
 import type { EditorPreferences } from "../editorPreferences";
@@ -252,7 +252,7 @@ export function WorkspaceContextPanel({
             <span className="drawer-title-actions">
               {!singleCommentMode && !showAgentReview && unreadMentions.length > 0 && <button className="drawer-mention-read-all" type="button" onClick={() => void markAllReviewMentionsRead()} title={t("editor.markAllMentionsRead")}><AtSign aria-hidden size={13} /><span>{t("editor.markAllMentionsRead")}</span></button>}
               {canReviewWithAgent && !singleCommentMode && <button className="drawer-agent-comment-review" type="button" aria-expanded={showAgentReview}
-                aria-controls={agentReviewId} onClick={agentReview.toggle}><ListChecks aria-hidden size={14} /><span>{t("agents.sourceReview")}</span></button>}
+                aria-controls={agentReviewId} onClick={agentReview.toggle}><Bot aria-hidden size={14} /><span>{t("agents.sourceReview")}</span></button>}
               <button aria-label={t("common.close")} onClick={onClose}><X size={17} /></button>
             </span>
           </div>

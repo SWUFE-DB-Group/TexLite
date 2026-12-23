@@ -1,3 +1,5 @@
+import type { ProjectIconColor } from "./projectIcons.js";
+
 export interface McpStatus {
   enabled: boolean;
   /** Mount-aware path on the same origin as the TexLite site. */
@@ -9,10 +11,15 @@ export const MCP_DOWNLOAD_PATH = MCP_PATH + "/downloads";
 export const MCP_GUIDE_URL = "https://github.com/SWUFE-DB-Group/TexLite/blob/main/MCP.md";
 export type McpProjectPermission = "owner" | "edit" | "read";
 
-export interface McpProjectChoice {
+export interface McpProjectSummary {
   id: string;
   name: string;
   permission: McpProjectPermission;
+}
+
+export interface McpProjectChoice extends McpProjectSummary {
+  icon: string | null;
+  iconColor: ProjectIconColor;
 }
 
 export interface McpTokenInfo {
