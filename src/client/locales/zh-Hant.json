@@ -1,4 +1,11 @@
 {
+  "integrations": {
+    "title": "整合",
+    "description": "管理 TexLite 與外部服務及工具的連線。",
+    "github": "GitHub",
+    "notifications": "通知",
+    "manageGitHub": "開啟 GitHub 設定（新分頁）"
+  },
   "ui": {
     "count_one": "共 {{count}} 則",
     "count_other": "共 {{count}} 則",
@@ -315,10 +322,7 @@
     "avatarDefault": "姓名首字母",
     "avatarStyles": "檢視 DiceBear Characters 風格",
     "menu": "{{name}} 的使用者選單",
-    "openGithubSettings": "開啟帳號設定和 GitHub 整合",
     "githubTitle": "GitHub 整合",
-    "githubConnected": "已連結 GitHub",
-    "githubDisconnected": "未連結 GitHub",
     "githubDescription": "連結 GitHub，並設定專案備份所使用的提交作者身分。",
     "githubEncryption": "存取權杖經 GitHub 驗證後會加密儲存，不再顯示明文。"
   },
@@ -1596,8 +1600,8 @@
     "ownerOnly": "只有專案擁有者可以使用 Git 備份。",
     "authentication": "GitHub 身分驗證",
     "authenticationHint": "先在帳號選單中連結 GitHub，再建立或推送儲存庫。",
-    "accountTokenManaged": "備份使用專案擁有者（@{{login}}）的 GitHub 存取權杖，可在專案清單的帳號選單中管理。",
-    "accountTokenMissing": "本機提交不需要存取權杖。如要推送，請在專案清單的帳號選單中連結 GitHub。",
+    "accountTokenManaged": "此備份使用專案擁有者的 GitHub 存取權杖（@{{login}}）。",
+    "accountTokenMissing": "本機提交不需要存取權杖。連結 GitHub 後即可推送備份。",
     "recommendedAccessTitle": "建議的儲存庫存取範圍",
     "recommendedAccessBeforeAll": "TexLite 適合彼此信任的使用者。請選擇 ",
     "recommendedAccessBeforeAdministration": "，讓權杖可建立儲存庫並存取日後新增的儲存庫。另請為 ",

@@ -12,6 +12,7 @@ import { GitHubIcon } from "./GitHubIcon";
 import { InfoPopover } from "./InfoPopover";
 import { formatDateTime } from "./dateTime";
 import { GitTagDiffDialog } from "./GitTagDiffDialog";
+import { integrationPath } from "./routes";
 
 type GitDiffResult = ProjectGitDiff & { revision?: string };
 
@@ -50,6 +51,7 @@ export function GitDialog({ open, project, onOpenChange, onBeforeMutation }: {
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const openedAccountSettings = useRef(false);
   const [diffFullscreen, setDiffFullscreen] = useState(false);
   const [diffFontSize, setDiffFontSize] = useState(10);
   const diffSectionRef = useRef<HTMLElement>(null);
@@ -99,6 +101,20 @@ export function GitDialog({ open, project, onOpenChange, onBeforeMutation }: {
     });
     return () => controller.abort();
   }, [open, project.id]);
+
+  useEffect(() => {
+    if (!open || busy) return;
+    let controller: AbortController | undefined;
+    const refreshOnReturn = () => {
+      if (!openedAccountSettings.current) return;
+      controller?.abort();
+      controller = new AbortController();
+      // Refresh without resetting the current tab, commit draft, or diff.
+      void load(false, controller.signal).catch(() => undefined);
+    };
+    window.addEventListener("focus", refreshOnReturn);
+    return () => { window.removeEventListener("focus", refreshOnReturn); controller?.abort(); };
+  }, [open, busy, project.id]);
 
   const canLoadHistory = Boolean(status?.initialized && status.latestCommit);
   useEffect(() => {
@@ -329,6 +345,10 @@ export function GitDialog({ open, project, onOpenChange, onBeforeMutation }: {
           <button className="git-section-toggle" type="button" aria-expanded={authenticationExpanded} onClick={() => setAuthenticationExpanded((current) => !current)}><span className="git-section-heading"><GitHubIcon size={16} /><span><strong>{t("git.authentication")}</strong><small>{status.tokenConfigured ? t("git.connectedAs", { login: status.githubLogin }) : t("git.authenticationHint")}</small></span></span>{authenticationExpanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}</button>
           {authenticationExpanded && <div className="git-section-content">
             <p className="git-account-guidance">{status.tokenConfigured ? t("git.accountTokenManaged", { login: status.githubLogin }) : t("git.accountTokenMissing")}</p>
+            <a className="git-account-settings-link" href={integrationPath("github")} target="_blank" rel="noopener noreferrer"
+              onClick={() => { openedAccountSettings.current = true; }}>
+              {t("integrations.manageGitHub")}<ExternalLink size={13} aria-hidden />
+            </a>
           </div>}
         </section>
 

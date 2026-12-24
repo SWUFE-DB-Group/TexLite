@@ -25,7 +25,7 @@ describe("user menu", () => {
   });
 
   it("uses a single named avatar trigger and keeps controls inside a closed popover", () => {
-    const html = renderToStaticMarkup(createElement(UserMenu, { user, onGitHub: () => {}, onSignOut: async () => {} }));
+    const html = renderToStaticMarkup(createElement(UserMenu, { user, onSignOut: async () => {} }));
     expect(html).toContain(i18n.t("account.menu", { name: "Alice" }));
     expect(html).toContain('aria-expanded="false"');
     expect(html).toContain('class="user-avatar user-menu-avatar" aria-hidden="true">A</span>');
@@ -34,7 +34,7 @@ describe("user menu", () => {
   });
 
   it("supports Chinese display names and a username fallback", () => {
-    const render = (displayName: string) => renderToStaticMarkup(createElement(UserMenu, { user: { ...user, displayName }, onGitHub: () => {}, onSignOut: async () => {} }));
+    const render = (displayName: string) => renderToStaticMarkup(createElement(UserMenu, { user: { ...user, displayName }, onSignOut: async () => {} }));
     expect(render("陈老师")).toContain('aria-hidden="true">陈</span>');
     expect(render("")).toContain('class="user-menu-name">alice</span>');
   });

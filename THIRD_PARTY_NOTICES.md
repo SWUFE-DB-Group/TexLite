@@ -87,6 +87,16 @@ copyright (c) 2024–2025 Anthropic, PBC and contributors. The MIT license text
 above applies. The mark identifies the protocol and does not imply
 endorsement of TexLite.
 
+## Notification channel brand icons
+
+The Discord SVG path used by `src/client/NotificationChannelIcon.tsx` comes from
+theSVG: [Discord](https://thesvg.org/icon/discord) (distributed under the theSVG
+MIT license reproduced above). The full-color Feishu SVG paths come from the
+[Feishu Flathub package](https://github.com/flathub/cn.feishu.Feishu/blob/master/cn.feishu.Feishu.svg),
+with the outer background removed and the view box cropped to the mark.
+Brand names and marks belong to their respective owners. Their use identifies
+the configured notification services and does not imply endorsement of TexLite.
+
 ## Terminal color palettes
 
 The terminal presets in `src/client/terminalTheme.ts` adapt ANSI palette values from:

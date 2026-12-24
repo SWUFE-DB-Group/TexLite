@@ -435,7 +435,83 @@ const databaseMigrations: readonly DatabaseMigration[] = [
   // A development build already recorded this migration. Keep its exact
   // identity for those databases, but don't create or remove the unused
   // column now that Agent model tracking has been dropped.
-  { version: 43, name: "add_comment_agent_origin", apply: () => {} }
+  { version: 43, name: "add_comment_agent_origin", apply: () => {} },
+  { version: 44, name: "feishu_comment_notifications", apply: (db) => {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS feishu_notification_settings (
+        user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        connection TEXT NOT NULL,
+        preferences TEXT NOT NULL,
+        locale TEXT NOT NULL,
+        signs_requests INTEGER NOT NULL DEFAULT 0,
+        last_sent_at TEXT,
+        last_error TEXT
+      );
+      CREATE TABLE IF NOT EXISTS feishu_notification_jobs (
+        user_id TEXT NOT NULL REFERENCES feishu_notification_settings(user_id) ON DELETE CASCADE,
+        event_key TEXT NOT NULL,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        comment_id TEXT NOT NULL REFERENCES comments(id) ON DELETE CASCADE,
+        reply_id TEXT REFERENCES comment_replies(id) ON DELETE CASCADE,
+        mention_id TEXT,
+        kind TEXT NOT NULL CHECK (kind IN ('mention', 'comment', 'reply')),
+        attempts INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        next_attempt_at INTEGER NOT NULL,
+        PRIMARY KEY (user_id, event_key)
+      ) WITHOUT ROWID;
+      CREATE INDEX IF NOT EXISTS feishu_notification_jobs_due ON feishu_notification_jobs(next_attempt_at);
+    `);
+  } },
+  { version: 45, name: "add_discord_comment_notifications", apply: (db) => {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS notification_settings (
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        channel TEXT NOT NULL CHECK (channel IN ('discord', 'feishu')),
+        connection TEXT NOT NULL,
+        preferences TEXT NOT NULL,
+        signs_requests INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (user_id, channel)
+      ) WITHOUT ROWID;
+    `);
+    const targetColumns = ["user_id", "channel", "connection", "preferences", "signs_requests"];
+    const selectColumns = ["user_id", "'feishu'", "connection", "preferences", "signs_requests"];
+    if (!missingColumn(db, "notification_settings", "locale")) {
+      targetColumns.push("locale");
+      selectColumns.push(missingColumn(db, "feishu_notification_settings", "locale") ? "'en'" : "locale");
+    }
+    if (!missingColumn(db, "notification_settings", "last_sent_at")) {
+      targetColumns.push("last_sent_at");
+      selectColumns.push(missingColumn(db, "feishu_notification_settings", "last_sent_at") ? "NULL" : "last_sent_at");
+    }
+    if (!missingColumn(db, "notification_settings", "last_error")) {
+      targetColumns.push("last_error");
+      selectColumns.push(missingColumn(db, "feishu_notification_settings", "last_error") ? "NULL" : "last_error");
+    }
+    db.exec(`
+      INSERT OR IGNORE INTO notification_settings (${targetColumns.join(", ")})
+        SELECT ${selectColumns.join(", ")} FROM feishu_notification_settings;
+      DROP TABLE IF EXISTS feishu_notification_jobs;
+      DROP TABLE IF EXISTS feishu_notification_settings;
+    `);
+  } },
+  { version: 46, name: "add_notification_share_details", apply: (db) => {
+    if (!missingColumn(db, "notification_settings", "share_details")) return;
+    db.exec("ALTER TABLE notification_settings ADD COLUMN share_details INTEGER NOT NULL DEFAULT 0 CHECK (share_details IN (0, 1))");
+  } },
+  { version: 47, name: "drop_notification_locale", apply: (db) => {
+    if (missingColumn(db, "notification_settings", "locale")) return;
+    db.exec("ALTER TABLE notification_settings DROP COLUMN locale");
+  } },
+  { version: 48, name: "drop_notification_delivery_records", apply: (db) => {
+    db.exec("DROP TABLE IF EXISTS notification_jobs;");
+    if (!missingColumn(db, "notification_settings", "last_sent_at")) {
+      db.exec("ALTER TABLE notification_settings DROP COLUMN last_sent_at");
+    }
+    if (!missingColumn(db, "notification_settings", "last_error")) {
+      db.exec("ALTER TABLE notification_settings DROP COLUMN last_error");
+    }
+  } }
 ];
 
 /** Repair duplicate recovery points written before net autosave changes were tracked. */

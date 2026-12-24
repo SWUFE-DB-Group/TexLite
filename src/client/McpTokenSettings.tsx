@@ -5,7 +5,6 @@ import { useTranslation } from "react-i18next";
 import { MCP_GUIDE_URL, mcpExpiryDays, type McpProjectChoice, type McpTokenInfo, type McpTokenSettings } from "../shared/mcp";
 import { api, ApiError } from "./api";
 import { copyTextToClipboard } from "./clipboard";
-import { Modal } from "./Dialog";
 import { errorMessage } from "./errors";
 import { InfoPopover } from "./InfoPopover";
 import { McpConfigCopyMenu } from "./McpConfigCopyMenu";
@@ -66,9 +65,7 @@ function McpProjectSelect({ projects, selected, onChange, disabled, open, onOpen
   </div>;
 }
 
-export function McpTokensDialog({ onClose, onCloseAutoFocus }: {
-  onClose: () => void; onCloseAutoFocus?: (event: Event) => void;
-}) {
+export function McpTokenSettingsPanel() {
   const { t } = useTranslation();
   const [data, setData] = useState<McpTokenSettings | null>(null);
   const [name, setName] = useState("");
@@ -135,7 +132,7 @@ export function McpTokensDialog({ onClose, onCloseAutoFocus }: {
       setData(value => value && { ...value, tokens: [result.info, ...value.tokens] });
     }, reason => {
       if (scope === "project" && reason instanceof ApiError && reason.code === "MCP_PROJECT_ARCHIVED") {
-        // A stale dialog can outlive an archive action from another tab.
+        // The settings page can outlive an archive action from another tab.
         // Don't silently substitute another project for the one the user chose.
         setData(value => value && { ...value, projects: value.projects.filter(project => project.id !== projectId) });
         setProjectId("");
@@ -177,23 +174,12 @@ export function McpTokensDialog({ onClose, onCloseAutoFocus }: {
     catch { setError(t(field === "config" ? "mcp.copyConfigFailed" : "mcp.copyFailed")); }
   };
 
-  return <Modal open wide className="dialog-with-scroll-body" title={t("mcp.title")} description={t("mcp.description")} onCloseAutoFocus={onCloseAutoFocus}
-    onEscapeKeyDown={event => {
-      // Escape dismisses the nested picker or inline confirmation first.
-      if (configMenuOpen) {
-        event.preventDefault();
-        setConfigMenuOpen(false);
-      } else if (projectPickerOpen) {
-        event.preventDefault();
-        setProjectPickerOpen(false);
-      } else if (deleteTarget) {
+  return <div className="mcp-settings" onKeyDown={event => {
+      if (event.key === "Escape" && !event.defaultPrevented && !configMenuOpen && !projectPickerOpen && deleteTarget) {
         event.preventDefault();
         cancelDelete();
       }
-    }}
-    onOpenChange={open => { if (!open && !pending.current) onClose(); }} dismissOnOutsideClick={!issued}
-    footer={<button type="button" disabled={busy} onClick={onClose}>{t("common.close")}</button>}>
-    <div className="mcp-settings dialog-scroll-stack">
+    }}>
       {error && <p className="error dialog-error" role="alert">{error}</p>}
       {!data && !error && <p className="mcp-muted" role="status">{t("mcp.loading")}</p>}
       {data && status && <>
@@ -259,7 +245,7 @@ export function McpTokensDialog({ onClose, onCloseAutoFocus }: {
             </button>
           </form>
         </section>}
-        <section className="dialog-list-section" data-scrollable={data.tokens.length > 1 || undefined}>
+        <section>
           <h3 id={tokenListHeadingId} ref={tokenListHeading} tabIndex={-1}>{t("mcp.myTokens")}</h3>
           <McpTokenList tokens={data.tokens} labelledBy={tokenListHeadingId} busy={busy}
             deletion={deleteTarget ? { id: deleteTarget, pending: deleting, error: deleteError } : null}
@@ -272,6 +258,5 @@ export function McpTokensDialog({ onClose, onCloseAutoFocus }: {
             }} />
         </section>
       </>}
-    </div>
-  </Modal>;
+  </div>;
 }

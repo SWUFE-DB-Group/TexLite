@@ -78,7 +78,9 @@ describe("shared save controls", () => {
         },
         createElement(SaveButton, { feedback: "Saved" }, "Save"))),
         createElement("div", { className: "management-dialog" }, createElement("div", { className: "dialog-footer" },
-          createElement(SaveButton, { feedback: "Saved" }, "Save")))
+          createElement(SaveButton, { feedback: "Saved" }, "Save"))),
+        createElement("section", { className: "integration-panel" },
+          createElement(SaveButton, { className: "dialog-action-button primary", feedback: "Saved" }, "Save"))
       )));
       const reference = host.querySelector<HTMLElement>("#save-reference")!;
       const expectedStyle = getComputedStyle(reference);
@@ -91,6 +93,8 @@ describe("shared save controls", () => {
         }
         expect(getComputedStyle(element.querySelector(".save-button-confirmation")!).color).toBe(expectedConfirmationColor);
       }
+      const primarySave = host.querySelector<HTMLElement>(".integration-panel .save-button.primary")!;
+      expect(getComputedStyle(primarySave.querySelector(".save-button-confirmation")!).color).toBe(getComputedStyle(primarySave).color);
     }
   );
 });

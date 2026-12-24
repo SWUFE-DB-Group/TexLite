@@ -34,7 +34,7 @@ function parseScope(value: unknown): AgentReviewScope {
   throw httpError(400, "REQUEST_INVALID");
 }
 
-export function registerAgentCommentReviewRoutes(app: FastifyInstance, { db, config, collaboration, projectMutations }: CommentRouteContext,
+export function registerAgentCommentReviewRoutes(app: FastifyInstance, { db, config, collaboration, projectMutations, notifications }: CommentRouteContext,
   agents: AgentService, gate: AgentBatchGate, runner = runAgentConsultation) {
   const reviews = new Map<string, StoredReview>();
   const url = "/api/projects/:id/agent-comment-reviews";
@@ -154,11 +154,13 @@ export function registerAgentCommentReviewRoutes(app: FastifyInstance, { db, con
         throw httpError(409, "AGENT_REVIEW_SOURCE_CHANGED");
       }
       const anchor = createSourceAnchor(source, draft.from, draft.from + draft.quote.length);
-      draft.commentId = db.transaction(() => insertSourceComment(db, {
+      const { id: commentId, mentions } = db.transaction(() => insertSourceComment(db, {
         projectId: id, filePath: draft.path, authorId: user.id, source, anchor, content: draft.content, createdAt: now()
       }))();
+      draft.commentId = commentId;
       draft.decision = "published";
       collaboration.signalComments(id);
+      notifications?.notifyComment({ projectId: id, commentId, authorId: user.id, mentions });
       return { decision: draft.decision, commentId: draft.commentId };
     }, { preflight, flush: decision === "publish" });
   });

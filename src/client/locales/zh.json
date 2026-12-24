@@ -1,4 +1,11 @@
 {
+  "integrations": {
+    "title": "集成",
+    "description": "管理 TexLite 与外部服务和工具的连接。",
+    "github": "GitHub",
+    "notifications": "通知",
+    "manageGitHub": "打开 GitHub 设置（新标签页）"
+  },
   "ui": {
     "count_one": "共 {{count}} 条",
     "count_other": "共 {{count}} 条",
@@ -275,10 +282,7 @@
     "avatarDefault": "姓名首字",
     "avatarStyles": "查看 DiceBear Characters 风格",
     "menu": "{{name}} 的用户菜单",
-    "openGithubSettings": "打开账户设置和 GitHub 集成",
     "githubTitle": "GitHub 集成",
-    "githubConnected": "已连接 GitHub",
-    "githubDisconnected": "未连接 GitHub",
     "githubDescription": "连接 GitHub，并设置项目备份所使用的提交作者身份。",
     "githubEncryption": "token 经 GitHub 验证后加密保存，不再显示明文。"
   },
@@ -746,8 +750,8 @@
     "diffPdf": {"description":"使用 <tool>latexdiff</tool> 比较两个 Git 标签。","infoLabel":"比较来源","info":"按标签对应的提交时间确定新旧，并使用项目当前的 LaTeX 引擎。同路径的图片以新版为准，缺失时尝试从旧版补齐。不读取当前工作区的文件。","tagA":"标签 A","tagB":"标签 B","chooseTag":"请选择 Git 标签","notEnoughTags":"请先为两个不同的提交添加标签。"},
     "title": "Git 备份", "description": "本地 Git 历史与 GitHub 备份，仅项目所有者可操作。", "ownerOnly": "只有项目所有者可以使用 Git 备份。",
     "authentication": "GitHub 身份验证", "authenticationHint": "先在账户菜单中连接 GitHub，再创建或推送仓库。",
-    "accountTokenManaged": "使用所有者的 GitHub token（@{{login}}），可在项目列表的账户菜单中管理。",
-    "accountTokenMissing": "本地提交无需 token。如需推送，请在项目列表的账户菜单中连接 GitHub。",
+    "accountTokenManaged": "此备份使用项目所有者的 GitHub 令牌（@{{login}}）。",
+    "accountTokenMissing": "本地提交不需要令牌。连接 GitHub 后即可推送备份。",
     "recommendedAccessTitle": "建议的仓库访问范围",
     "recommendedAccessBeforeAll": "texLite 面向相互信任的用户。请选择 ",
     "recommendedAccessBeforeAdministration": "，使该 token 能创建仓库，并访问之后新建的仓库；同时授予 ",

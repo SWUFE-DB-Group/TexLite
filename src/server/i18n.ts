@@ -14,12 +14,14 @@ import { projectSearchMessages } from "../shared/projectSearch.js";
 import { projectImportMessages } from "../shared/projectImport.js";
 import { pdfFontMessages } from "../shared/pdfFonts.js";
 import { drawioMessages } from "../shared/drawio.js";
+import { notificationErrors } from "../shared/commentNotificationMessages.js";
 
 export type ServerLocale = AppLocale;
 
 type MessageParams = Record<string, unknown>;
 
 const enMessages = {
+    ...notificationErrors.en,
     ...drawioMessages.en.errors,
     ...pdfFontMessages.en,
     ...projectImportMessages.en,
@@ -215,6 +217,7 @@ const enMessages = {
 export type ServerErrorCode = keyof typeof enMessages;
 
 const zhMessages: Record<ServerErrorCode, string> = {
+    ...notificationErrors.zh,
     ...drawioMessages.zh.errors,
     ...pdfFontMessages.zh,
     ...projectImportMessages.zh,

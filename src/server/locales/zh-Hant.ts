@@ -7,9 +7,11 @@ import { projectSearchMessages } from "../../shared/projectSearch.js";
 import { projectImportMessages } from "../../shared/projectImport.js";
 import { pdfFontMessages } from "../../shared/pdfFonts.js";
 import { drawioMessages } from "../../shared/drawio.js";
+import { notificationErrors } from "../../shared/commentNotificationMessages.js";
 
 /** Traditional Chinese API messages, using the same stable error codes. */
 export const zhHantMessages: Record<ServerErrorCode, string> = {
+  ...notificationErrors["zh-Hant"],
   ...drawioMessages["zh-Hant"].errors,
   ...pdfFontMessages["zh-Hant"],
   ...projectImportMessages["zh-Hant"],

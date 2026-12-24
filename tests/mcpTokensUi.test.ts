@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, ApiError } from "../src/client/api";
 import { copyTextToClipboard } from "../src/client/clipboard";
 import i18n from "../src/client/i18n";
-import { McpTokensDialog } from "../src/client/McpTokensDialog";
+import { McpTokenSettingsPanel } from "../src/client/McpTokenSettings";
 import { MCP_GUIDE_URL, type McpTokenInfo, type McpTokenSettings } from "../src/shared/mcp";
 
 vi.mock("../src/client/api", async (original) => ({ ...await original<typeof import("../src/client/api")>(), api: vi.fn() }));
@@ -21,7 +21,7 @@ let root: Root;
 
 const buttons = (label: string) => [...document.querySelectorAll<HTMLButtonElement>("button")].filter(node => !node.hidden && node.textContent === label);
 const click = (control: HTMLElement) => act(async () => control.click());
-const open = (onClose = () => {}) => act(async () => root.render(createElement(McpTokensDialog, { onClose })));
+const open = () => act(async () => root.render(createElement(McpTokenSettingsPanel)));
 
 beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -69,7 +69,7 @@ describe("MCP token settings", () => {
     expect(vi.mocked(api).mock.calls.some(([, options]) => options?.method === "POST")).toBe(false);
   });
 
-  it("requires a new explicit choice if the selected project was archived while the dialog was open", async () => {
+  it("requires a new explicit choice if the selected project was archived while the page was open", async () => {
     await open();
     const field = document.querySelector<HTMLInputElement>(".mcp-form input[maxlength]")!;
     const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
@@ -95,8 +95,7 @@ describe("MCP token settings", () => {
   });
 
   it("defaults to one project and 30 days, copies connection details, and hides the one-time secret on reopening", async () => {
-    const close = vi.fn();
-    await open(close);
+    await open();
     expect(document.querySelector('.mcp-service-heading h3 > svg.mcp-icon[stroke="currentColor"][aria-hidden="true"]')).not.toBeNull();
     expect(document.querySelector(".mcp-service input")).toBeNull();
     const field = document.querySelector<HTMLInputElement>(".mcp-form input:not([type=checkbox])")!;
@@ -119,11 +118,11 @@ describe("MCP token settings", () => {
       await vi.waitFor(() => expect(document.querySelector(".mcp-config-options")?.contains(document.activeElement)).toBe(true));
     };
     await openMenu();
-    expect(document.querySelector(".mcp-config-options")?.closest('[role="dialog"]')).toBe(copyConfig.closest('[role="dialog"]'));
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
     await act(async () => document.querySelector(".mcp-config-option")!
       .dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
     expect(document.querySelector(".mcp-config-options")).toBeNull();
-    expect(close).not.toHaveBeenCalled();
+    expect(document.querySelector(".mcp-secret")?.textContent).toBe(secret);
     expect(copyTextToClipboard).toHaveBeenCalledTimes(1);
     await vi.waitFor(() => expect(document.activeElement).toBe(copyConfig));
 
@@ -189,8 +188,7 @@ describe("MCP token settings", () => {
     const longName = "VeryLongProjectName".repeat(8);
     config.projects[1].name = longName;
     config.tokens = [{ ...token, projectName: longName }];
-    const close = vi.fn();
-    await open(close);
+    await open();
     const picker = document.querySelector<HTMLButtonElement>(".mcp-project-select")!;
     const avatar = (root: Element) => root.querySelector<HTMLElement>(".project-icon-avatar")!;
     expect(avatar(picker).getAttribute("aria-hidden")).toBe("true");
@@ -203,7 +201,6 @@ describe("MCP token settings", () => {
     await act(async () => document.querySelector(".mcp-project-option")!
       .dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
     expect(document.querySelector(".mcp-project-option")).toBeNull();
-    expect(close).not.toHaveBeenCalled();
     await vi.waitFor(() => expect(document.activeElement).toBe(picker));
     await act(async () => picker.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })));
     const [paperOption, option] = document.querySelectorAll<HTMLElement>(".mcp-project-option");
@@ -235,11 +232,10 @@ describe("MCP token settings", () => {
 
   it.each(["active", "expired", "revoked"] as const)("confirms deletion of a %s token inline without opening another dialog", async (state) => {
     config.tokens = [{ ...token, state }];
-    const close = vi.fn();
-    await open(close);
+    await open();
     const trigger = buttons("Delete")[0];
     await click(trigger);
-    expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(1);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
     const prompt = document.querySelector(".mcp-token-row .inline-delete-confirmation")!;
     expect(prompt.textContent).toContain('Permanently delete “External client”?');
     expect(prompt.textContent).toContain("lose access immediately");
@@ -254,7 +250,6 @@ describe("MCP token settings", () => {
     await act(async () => buttons("Cancel")[0].dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
     expect(document.querySelector(".inline-delete-confirmation")).toBeNull();
     expect(document.activeElement).toBe(trigger);
-    expect(close).not.toHaveBeenCalled();
 
     await click(trigger);
     await click(buttons("Confirm deletion")[0]);

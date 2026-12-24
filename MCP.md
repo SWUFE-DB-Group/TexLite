@@ -9,10 +9,10 @@ agent, connect to a model provider, or require a separate process.
 
 1. As an administrator, open **Coding Agent CLI → Enable MCP service**. This
    switch is independent of the CLI allowlist and takes effect without a restart.
-2. Open **Avatar → MCP tokens** and choose one project or **All my projects**.
+2. Open **Avatar → Integrations → MCP tokens** and choose one project or **All my projects**.
    Select a lifetime of 30, 90, or 180 days, or **Never**. Copy the token while
    it is shown; TexLite does not display an existing token again.
-3. Set the endpoint shown in the dialog in your agent's Streamable HTTP
+3. Set the endpoint shown on the page in your agent's Streamable HTTP
    client. It follows the site's origin and base path: for example
    `http://127.0.0.1:3000/mcp` locally or `https://paper.example.com/texlite/mcp`
    on a remote deployment. Supply the token in the `Authorization: Bearer …` header.

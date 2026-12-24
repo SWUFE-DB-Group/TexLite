@@ -3,8 +3,8 @@ import { useTranslation } from "react-i18next";
 import { api } from "./api";
 import type { DashboardData, SiteConfig, User } from "./types";
 import {
-  isProjectHistoryState, mentionIdFromReturn, mentionIdFromSearch, projectIdFromPath, projectIdFromReturn, projectLoginPath, projectPath, sharedLinkIdFromPath,
-  type TexLiteHistoryState
+  dashboardSectionFromHistory, integrationPath, integrationTabFromPath, isProjectHistoryState, mentionIdFromReturn, mentionIdFromSearch, projectIdFromPath,
+  projectIdFromReturn, projectLoginPath, projectPath, sharedLinkIdFromPath, type DashboardSection, type IntegrationTab, type TexLiteHistoryState
 } from "./routes";
 import { loadPdfPreview, loadProjectWorkspace, preloadWorkspace, type WorkspacePreload } from "./workspacePreload";
 import { ChangePassword, Login } from "./pages/AuthPages";
@@ -15,6 +15,8 @@ const loadDashboard = () => import("./pages/Dashboard");
 const Dashboard = lazy(() => loadDashboard().then((module) => ({ default: module.Dashboard })));
 const ProjectWorkspace = lazy(() => loadProjectWorkspace().then((module) => ({ default: module.ProjectWorkspace })));
 const SharedProjectPage = lazy(() => import("./pages/SharedProjectPage").then((module) => ({ default: module.SharedProjectPage })));
+const loadIntegrations = () => import("./pages/Integrations");
+const Integrations = lazy(() => loadIntegrations().then((module) => ({ default: module.Integrations })));
 
 function preloadRoute(loader: () => Promise<unknown>): void {
   void loader().catch(() => undefined);
@@ -38,6 +40,8 @@ function AuthenticatedApp() {
   const userRef = useRef<User | null | undefined>(user);
   userRef.current = user;
   const [projectId, setProjectId] = useState<string | null>(() => typeof window === "undefined" ? null : projectIdFromPath(window.location.pathname));
+  const [integrationTab, setIntegrationTab] = useState<IntegrationTab | null>(() =>
+    typeof window === "undefined" ? null : integrationTabFromPath(window.location.pathname));
   const [projectMentionId, setProjectMentionId] = useState<string | null>(() => typeof window === "undefined" ? null : mentionIdFromSearch(window.location.search));
   // Do not start project or PDF runtime work before /api/me confirms that the
   // current browser session may access the requested project.
@@ -61,9 +65,10 @@ function AuthenticatedApp() {
       const state: TexLiteHistoryState = { texliteRoute: "project", projectId: returnProjectId, fromDashboard: false };
       window.history.replaceState(state, "", projectPath(returnProjectId, returnMentionId));
       setProjectId(returnProjectId);
+      setIntegrationTab(null);
       setProjectMentionId(returnMentionId);
       targetProjectId = returnProjectId;
-    } else if (new URLSearchParams(window.location.search).has("return")) {
+    } else if (!integrationTabFromPath(window.location.pathname) && new URLSearchParams(window.location.search).has("return")) {
       const state: TexLiteHistoryState = { texliteRoute: "dashboard" };
       window.history.replaceState(state, "", appPath("/"));
       setProjectId(null);
@@ -76,7 +81,7 @@ function AuthenticatedApp() {
       preloadRoute(loadProjectWorkspace);
       setWorkspacePreload(preloadWorkspace(targetProjectId));
     } else if (canOpenWorkspace) {
-      preloadRoute(loadDashboard);
+      preloadRoute(integrationTabFromPath(window.location.pathname) ? loadIntegrations : loadDashboard);
     } else {
       setWorkspacePreload(null);
     }
@@ -93,6 +98,7 @@ function AuthenticatedApp() {
     const handlePopState = () => {
       const nextProjectId = projectIdFromPath(window.location.pathname);
       setProjectId(nextProjectId);
+      setIntegrationTab(integrationTabFromPath(window.location.pathname));
       setProjectMentionId(nextProjectId ? mentionIdFromSearch(window.location.search) : null);
       const currentUser = userRef.current;
       if (nextProjectId && currentUser && !currentUser.mustChangePassword) {
@@ -124,6 +130,7 @@ function AuthenticatedApp() {
     preloadRoute(loadProjectWorkspace);
     setWorkspacePreload(preloadWorkspace(id));
     setProjectId(id);
+    setIntegrationTab(null);
     setProjectMentionId(mentionId ?? null);
   };
   const leaveProject = () => {
@@ -135,8 +142,45 @@ function AuthenticatedApp() {
     const dashboardState: TexLiteHistoryState = { texliteRoute: "dashboard" };
     window.history.replaceState(dashboardState, "", appPath("/"));
     setProjectId(null);
+    setIntegrationTab(null);
     setProjectMentionId(null);
     setWorkspacePreload(null);
+  };
+  const openIntegrations = (tab: IntegrationTab) => {
+    if (integrationTab === tab) return;
+    const previous = window.history.state as TexLiteHistoryState | null;
+    const state: TexLiteHistoryState = {
+      texliteRoute: "integrations", fromDashboard: integrationTab ? previous?.texliteRoute === "integrations" && previous.fromDashboard : true
+    };
+    if (integrationTab) window.history.replaceState(state, "", integrationPath(tab));
+    else {
+      window.history.pushState(state, "", integrationPath(tab));
+      window.scrollTo(0, 0);
+    }
+    setIntegrationTab(tab);
+  };
+  const leaveIntegrations = () => {
+    const state = window.history.state as TexLiteHistoryState | null;
+    if (state?.texliteRoute === "integrations" && state.fromDashboard === true) window.history.back();
+    else leaveProject();
+  };
+  const openDashboardSection = (section: DashboardSection) => {
+    const state: TexLiteHistoryState = { texliteRoute: "dashboard", section };
+    window.history.pushState(state, "", appPath("/"));
+    setIntegrationTab(null);
+    window.scrollTo(0, 0);
+  };
+  const updateDashboardSection = (section?: DashboardSection) => {
+    const state: TexLiteHistoryState = { texliteRoute: "dashboard", section };
+    window.history.replaceState(state, "", appPath("/"));
+  };
+  const updateUser = (next: User | null) => {
+    if (!next || next.id !== user?.id) setDashboardCache(null);
+    setUser(next);
+    if (!next) leaveProject();
+  };
+  const updateProjectCounts = (showProjectCounts: boolean) => {
+    setUser(current => current && current.id === user?.id ? { ...current, showProjectCounts } : current);
   };
 
   useEffect(() => {
@@ -154,7 +198,7 @@ function AuthenticatedApp() {
     // PDF preview is a core authenticated feature. Warm only the PDF.js
     // module and worker while the dashboard is idle; no project PDF is
     // fetched until the user actually opens a project.
-    if (!user || user.mustChangePassword || projectId) return;
+    if (!user || user.mustChangePassword || projectId || integrationTab) return;
     let cancelled = false;
     let timer: number | null = null;
     let idleHandle: number | null = null;
@@ -175,11 +219,15 @@ function AuthenticatedApp() {
       if (timer !== null) window.clearTimeout(timer);
       if (idleHandle !== null) idleWindow.cancelIdleCallback?.(idleHandle);
     };
-  }, [user?.id, user?.mustChangePassword, projectId]);
+  }, [user?.id, user?.mustChangePassword, projectId, integrationTab]);
 
   if (user === undefined || !site) return <div className="center-card">{t("common.loading")}</div>;
   if (!user) return <Login site={site} onLogin={completeAuthentication} />;
   if (user.mustChangePassword) return <ChangePassword site={site} user={user} onChanged={(updated) => setUser(updated)} />;
+  if (integrationTab) return <LazyPage key={`integrations:${user.id}`} onClose={leaveIntegrations}>
+    <Integrations site={site} user={user} tab={integrationTab} onTabChange={openIntegrations} onBack={leaveIntegrations}
+      onDashboardSection={openDashboardSection} onUser={updateUser} onProjectCountsChange={updateProjectCounts} />
+  </LazyPage>;
   if (projectId) {
     return <LazyPage key={`project:${projectId}`} onClose={leaveProject}><ProjectWorkspace key={projectId} site={site} user={user} projectId={projectId}
       preload={workspacePreload?.projectId === projectId ? workspacePreload : null} mentionId={projectMentionId}
@@ -201,9 +249,8 @@ function AuthenticatedApp() {
   }
   const cachedDashboard = dashboardCache?.userId === user.id ? dashboardCache : null;
   return <LazyPage key="dashboard"><Dashboard site={site} user={user}
-    initialData={cachedDashboard}
+    initialData={cachedDashboard} initialSection={dashboardSectionFromHistory(window.history.state)} onSectionChange={updateDashboardSection}
     onDataChange={(data) => setDashboardCache({ userId: user.id, ...data })}
-    onUser={(next) => { if (!next || next.id !== user.id) setDashboardCache(null); setUser(next); if (!next) leaveProject(); }}
-    onProjectCountsChange={(showProjectCounts) => setUser((current) => current?.id === user.id ? { ...current, showProjectCounts } : current)}
-    onOpenProject={openProject} /></LazyPage>;
+    onUser={updateUser} onProjectCountsChange={updateProjectCounts}
+    onOpenProject={openProject} onOpenIntegrations={() => openIntegrations("github")} /></LazyPage>;
 }

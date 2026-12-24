@@ -629,10 +629,50 @@ See [Testing TexLite locally](NPM_TESTING.md) for source checks, isolated
 browser testing, native TeX Live checks, and testing the installed npm artifact
 without using the deployed service's configuration or data.
 
+## Account integrations
+
+Open **Avatar → Integrations** to manage your GitHub token and Git commit
+identity, comment notifications, or MCP tokens. A project's Git backup panel
+also links directly to the GitHub settings in a separate tab.
+
+### Discord and Feishu comment notifications
+
+Open **Avatar → Integrations → Notifications** and select **Discord** or **Feishu**. Each
+destination has separate connection and subscription settings.
+
+For Discord, use a text channel. In **Edit Channel → Integrations → Webhooks**
+(requires permission to manage webhooks), create a webhook and copy its URL.
+See the [Discord webhook setup guide](https://support.discord.com/hc/en-us/articles/228383668-Intro-to-Webhooks).
+
+In a Feishu test group, open **Settings → Group bots → Add bot → Custom bot**.
+Copy its webhook URL. Under security settings, enable signature verification
+and copy the signing secret; if the bot checks a message keyword, use
+`TexLite`. Keep the webhook and signing secret private.
+
+In the matching TexLite tab, enter the webhook and any Feishu signing secret,
+save, and choose **Send test message**. It uses the saved connection even if
+both notification types are off. No inbound callback or public TexLite address
+is needed: the TexLite server only needs outbound HTTPS access to
+`discord.com` or `open.feishu.cn`.
+
+Set separate scopes for direct mentions and new project comments: **Off**,
+**All accessible projects** (including archived projects and projects you gain
+access to later), or **Selected active projects** (select one or more). Replies
+that explicitly mention you follow the mention scope. For other replies,
+enable **Include replies**. TexLite skips your own activity and sends just the
+mention to that destination if the same comment matches both scopes. An edit only notifies newly
+added mentions. Agent review drafts are private until published.
+
+Messages go to the configured channel or group, not to a private chat. Use a
+destination appropriate for the projects you follow: its members can see the
+project name, author, and first 50 characters of the comment or reply. TexLite
+does not send the selected source passage. Existing Feishu connections keep
+their previous message format until you save the settings in the new dialog.
+
 ## MCP access for external agents
 
 MCP is off by default. Administrators can enable it under **Coding Agent CLI**;
-users manage their own tokens from the avatar menu. See the
+users manage their own tokens under **Avatar → Integrations → MCP tokens**. See the
 [MCP configuration guide](MCP.md) for connection settings, permissions, and tools.
 
 When enabled, MCP is reachable on the same site as the Web interface. For
@@ -952,7 +992,8 @@ installation, configuration and use.
 ## Backup and security
 
 Back up the entire configured data directory, including `texlite.db`, its WAL
-files, `git-token.key`, `view-link-token.key`, and `projects/`. Saved GitHub tokens
+files, `git-token.key`, `view-link-token.key`, `feishu-notification.key` and `discord-notification.key` (if configured),
+and `projects/`. Saved GitHub tokens
 and copying existing read-only links require their corresponding encryption
 keys. Losing `view-link-token.key` does not invalidate distributed reader links,
 but the owner must delete the link and create a new one to regain copying.

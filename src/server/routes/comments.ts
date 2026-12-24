@@ -4,6 +4,7 @@ import type { FastifyInstance } from "fastify";
 import { requireUser } from "../auth.js";
 import { createSourceAnchor } from "../anchors.js";
 import { insertSourceComment } from "../commentCreation.js";
+import type { CommentNotifications } from "../commentNotifications.js";
 import type { CollaborationService } from "../collaboration.js";
 import type { Config } from "../config.js";
 import type { DatabaseConnection } from "../db.js";
@@ -33,6 +34,7 @@ export interface CommentRouteContext {
   db: DatabaseConnection;
   collaboration: CollaborationService;
   projectMutations: ProjectMutationCoordinator;
+  notifications?: CommentNotifications;
 }
 
 function shouldWriteDiscussionText(current: string, content: string, expectedContent: unknown): boolean {
@@ -45,7 +47,7 @@ function shouldWriteDiscussionText(current: string, content: string, expectedCon
 
 /** Register source-anchored comments and reply routes. */
 export function registerCommentRoutes(app: FastifyInstance, context: CommentRouteContext): void {
-  const { config, db, collaboration, projectMutations } = context;
+  const { config, db, collaboration, projectMutations, notifications } = context;
   registerSuggestionRoutes(app, context);
 
   app.get("/api/projects/mention-counts", async (request, reply) => {
@@ -167,13 +169,14 @@ export function registerCommentRoutes(app: FastifyInstance, context: CommentRout
         || Number(body.startOffset) < 0 || Number(body.endOffset) > source.length || Number(body.endOffset) <= Number(body.startOffset))) throw httpError(400, "SUGGESTION_INVALID");
       const content = text(body.suggestion !== undefined && (body.content === undefined || typeof body.content === "string" && !body.content.trim())
         ? defaultSuggestionComments[serverLocale(request.headers)] : body.content, 5000);
-      const commentId = db.transaction(() => {
-        const commentId = insertSourceComment(db, { projectId: id, filePath, authorId: user.id, source, anchor, content, createdAt });
-        if (body.suggestion !== undefined) attachSuggestion(db, id, commentId, user.id, anchor.selectedText, body.suggestion);
-        return commentId;
+      const { id: commentId, mentions } = db.transaction(() => {
+        const inserted = insertSourceComment(db, { projectId: id, filePath, authorId: user.id, source, anchor, content, createdAt });
+        if (body.suggestion !== undefined) attachSuggestion(db, id, inserted.id, user.id, anchor.selectedText, body.suggestion);
+        return inserted;
       })();
       const created = commentsForFile(db, config, id, filePath, snapshot.raw).find((item) => item.id === commentId);
       collaboration.signalComments(id);
+      notifications?.notifyComment({ projectId: id, commentId, authorId: user.id, mentions });
       const result: CommentMutationResult = { change: { kind: "created", comment: created! }, summary: commentsSummaryForProject(db, id) };
       return reply.code(201).send({ comment: created, ...result });
     }, { preflight: () => {
@@ -207,18 +210,19 @@ export function registerCommentRoutes(app: FastifyInstance, context: CommentRout
     }
     const createdAt = now();
     const replyId = randomUUID();
-    db.transaction(() => {
+    const mentions = db.transaction(() => {
       db.prepare(`INSERT INTO comment_replies (id, comment_id, author_id, content, created_at, updated_at)
         VALUES (?, ?, ?, ?, ?, ?)`)
         .run(replyId, commentId, user.id, content, createdAt, createdAt);
       if (submissionId) db.prepare(`INSERT INTO comment_reply_submissions (comment_id, author_id, submission_id, reply_id)
         VALUES (?, ?, ?, ?)`).run(commentId, user.id, submissionId, replyId);
-      createCommentMentions(db, {
+      return createCommentMentions(db, {
         projectId: id, commentId, replyId, authorId: user.id, content, createdAt
       });
     })();
     const created = repliesForComment(db, commentId).find((item) => item.id === replyId);
     collaboration.signalComments(id);
+    notifications?.notifyComment({ projectId: id, commentId, replyId, authorId: user.id, mentions });
     const result: CommentMutationResult = { change: { kind: "reply-saved", commentId, filePath: parent.file_path, reply: created! }, summary: commentsSummaryForProject(db, id) };
     return reply.code(201).send({ reply: created, ...result });
   });
@@ -252,11 +256,12 @@ export function registerCommentRoutes(app: FastifyInstance, context: CommentRout
     const textChanged = content !== null && shouldWriteDiscussionText(comment.content, content, body.expectedContent);
     const resolutionChanged = typeof body.resolved === "boolean" && body.resolved !== Boolean(comment.resolved);
     if (textChanged || resolutionChanged) {
-      db.transaction(() => {
+      const mentions = db.transaction(() => {
+        let createdMentions: ReturnType<typeof createCommentMentions> = [];
         if (textChanged) {
           db.prepare("UPDATE comments SET content = ?, updated_at = ?, edited_at = ? WHERE id = ?")
             .run(content, changedAt, changedAt, commentId);
-          createCommentMentions(db, {
+          createdMentions = createCommentMentions(db, {
             projectId: id, commentId, authorId: user.id, content, previousContent: comment.content, createdAt: changedAt
           });
         }
@@ -265,8 +270,10 @@ export function registerCommentRoutes(app: FastifyInstance, context: CommentRout
             .run(body.resolved ? 1 : 0, body.resolved ? user.id : null, body.resolved ? changedAt : null, changedAt, commentId);
           if (body.resolved) markCommentMentionsResolved(db, commentId, changedAt);
         }
+        return createdMentions;
       })();
       collaboration.signalComments(id);
+      if (mentions.length) notifications?.notifyMentions({ projectId: id, commentId, authorId: user.id, mentions });
     }
     // Acknowledge the persisted state independently of a subsequent list GET.
     // Do not return source anchors here: their live positions belong to the
@@ -323,14 +330,15 @@ export function registerCommentRoutes(app: FastifyInstance, context: CommentRout
     const content = text(body.content, 5000);
     if (shouldWriteDiscussionText(commentReply.content, content, body.expectedContent)) {
       const changedAt = now();
-      db.transaction(() => {
+      const mentions = db.transaction(() => {
         db.prepare("UPDATE comment_replies SET content = ?, updated_at = ?, edited_at = ? WHERE id = ?")
           .run(content, changedAt, changedAt, replyId);
-        createCommentMentions(db, {
+        return createCommentMentions(db, {
           projectId: id, commentId, replyId, authorId: user.id, content, previousContent: commentReply.content, createdAt: changedAt
         });
       })();
       collaboration.signalComments(id);
+      if (mentions.length) notifications?.notifyMentions({ projectId: id, commentId, replyId, authorId: user.id, mentions });
     }
     const updated = repliesForComment(db, commentId).find((item) => item.id === replyId);
     const result: CommentMutationResult = { change: { kind: "reply-saved", commentId, filePath: commentReply.file_path, reply: updated! }, summary: commentsSummaryForProject(db, id) };

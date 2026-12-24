@@ -1,15 +1,15 @@
 import type { ProjectCatalogFilters } from "../types";
 import { formatBytes } from "../formatBytes";
-import { lazy, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { lazy, useEffect, useRef, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { api, apiUpload, isAbortError } from "../api";
 import { ConfirmDialog, Modal } from "../Dialog";
 import type { DashboardData, Project, ProjectCatalogCounts, ProjectListPagination, ProjectOwnershipScope, ProjectTag, SiteConfig, TagColor, User } from "../types";
 import i18n from "../i18n";
 import { errorMessage } from "../errors";
-import { SlidersHorizontal, Activity, AlertTriangle, Archive, ArrowDownUp, ArrowLeft, ArrowRightLeft, BookMarked, ChevronLeft, ChevronRight, FileArchive, FolderKanban, FolderOpen, FolderPlus, Folders, LayoutGrid, List, LoaderCircle, SearchX, Sparkles, Tags, TerminalSquare, Upload, Users, X } from "lucide-react";
-import { UserMenu } from "../UserMenu";
-import { SiteFooter, SiteLogo } from "./SiteChrome";
+import { SlidersHorizontal, AlertTriangle, Archive, ArrowDownUp, ArrowLeft, ArrowRightLeft, ChevronLeft, ChevronRight, FileArchive, FolderKanban, FolderOpen, FolderPlus, Folders, LayoutGrid, List, LoaderCircle, SearchX, Sparkles, Tags, Upload, Users, X } from "lucide-react";
+import { DashboardTopbar, useDashboardActionTooltips } from "./DashboardTopbar";
+import { SiteFooter } from "./SiteChrome";
 import { UpdateNotification } from "../UpdateNotification";
 import { ProjectListRow } from "./ProjectListRow";
 import { ProjectOwnershipTabs } from "./ProjectOwnershipTabs";
@@ -17,11 +17,11 @@ import { ProjectGridCard } from "./ProjectGridCard";
 import { NewProjectDialog } from "./NewProjectDialog";
 import { ProjectImportActivity } from "./ProjectImportActivity";
 import { LazyModal, LazyPage } from "../LazyLoadBoundary";
-import { appPath, scopedStorageKey } from "../basePath";
+import { scopedStorageKey } from "../basePath";
 import { formatRelativeTime, useRelativeTimeNow } from "../relativeTime";
 import { formatDateTime } from "../dateTime";
 import { PROJECT_DELETION_DURATION_MS, useDeletionTransitions } from "../useDeletionTransitions";
-import { useAgentAccess } from "../agents/useAgentAccess";
+import type { DashboardSection } from "../routes";
 import { DEFAULT_PROJECT_PAGE_SIZE, type ProjectActivityScope } from "../../shared/projectCatalog";
 import type { ProjectIconUpdate } from "../../shared/projectIcons";
 import { readStorage, writeStorage } from "../browserStorage";
@@ -29,14 +29,6 @@ import { readStorage, writeStorage } from "../browserStorage";
 const projectKey = (project: Project) => project.id;
 const emptyProjects: Project[] = [];
 const zeroProjectCounts: ProjectCatalogCounts = { all: 0, owned: 0, shared: 0 };
-// Match the breakpoint hiding top-action-label and project-action-label in CSS.
-const compactActionsQuery = "(max-width: 1250px)";
-const compactActionsSnapshot = () => window.matchMedia?.(compactActionsQuery).matches ?? false;
-const subscribeCompactActions = (notify: () => void) => {
-  const query = window.matchMedia?.(compactActionsQuery);
-  query?.addEventListener("change", notify);
-  return () => query?.removeEventListener("change", notify);
-};
 const FAVORITES = "@favorites";
 type ProjectSort = ProjectCatalogFilters["sort"];
 
@@ -49,28 +41,28 @@ function initialProjectView() {
 const requestKey = (ownership: ProjectOwnershipScope, activity: ProjectActivityScope, page: number, search: string, tag: string, sort: ProjectSort) =>
   JSON.stringify([ownership, activity, page, search, tag, sort]);
 
-const SystemMetricsDialog = lazy(() => import("../SystemMetricsDialog").then((module) => ({ default: module.SystemMetricsDialog })));
 const CitationLibraryDialog = lazy(() => import("../CitationLibraryDialog").then((module) => ({ default: module.CitationLibraryDialog })));
 const AdminUsers = lazy(() => import("./AdminUsers").then((module) => ({ default: module.AdminUsers })));
 const AgentManagement = lazy(() => import("./AgentManagement").then((module) => ({ default: module.AgentManagement })));
 const TagManagementDialog = lazy(() => import("./TagManagementDialog").then((module) => ({ default: module.TagManagementDialog })));
 const ProjectIconPickerDialog = lazy(() => import("./ProjectIconPickerDialog").then((module) => ({ default: module.ProjectIconPickerDialog })));
-const GitHubAccountDialog = lazy(() => import("../GitHubAccountDialog").then((module) => ({ default: module.GitHubAccountDialog })));
 
 
-export function Dashboard({ site, user, initialData, onDataChange, onUser, onProjectCountsChange, onOpenProject }: {
+export function Dashboard({ site, user, initialData, initialSection, onSectionChange, onDataChange, onUser, onProjectCountsChange, onOpenProject, onOpenIntegrations }: {
   site: SiteConfig;
   user: User;
   initialData: DashboardData | null;
+  initialSection?: DashboardSection;
+  onSectionChange?: (section?: DashboardSection) => void;
   onDataChange: (data: DashboardData) => void;
   onUser: (user: User | null) => void;
   onProjectCountsChange: (show: boolean) => void;
   onOpenProject: (id: string, mentionId?: string) => void;
+  onOpenIntegrations?: () => void;
 }) {
   const { t } = useTranslation();
   const showProjectCounts = user.showProjectCounts !== false;
-  const compactActions = useSyncExternalStore(subscribeCompactActions, compactActionsSnapshot, () => false);
-  const actionTooltipProps = { "data-texlite-tooltips": compactActions ? undefined : "off" };
+  const actionTooltipProps = useDashboardActionTooltips();
   const [projects, setProjects] = useState<Project[]>(() => initialData?.projects ?? []);
   const [tags, setTags] = useState<ProjectTag[]>(() => initialData?.tags ?? []);
   const [pagination, setPagination] = useState<ProjectListPagination>(() => initialData?.pagination ?? {
@@ -80,12 +72,10 @@ export function Dashboard({ site, user, initialData, onDataChange, onUser, onPro
   const [activeCounts, setActiveCounts] = useState(() => initialData?.activeCounts ?? zeroProjectCounts);
   const [archivedCounts, setArchivedCounts] = useState(() => initialData?.archivedCounts ?? zeroProjectCounts);
   const [ownership, setOwnership] = useState<ProjectOwnershipScope>(() => initialData?.filters.ownership ?? "all");
-  const [adminOpen, setAdminOpen] = useState(false);
-  const [agentsOpen, setAgentsOpen] = useState(false);
-  const agentAccess = useAgentAccess(user.id);
-  const [metricsOpen, setMetricsOpen] = useState(false);
-  const [citationLibraryOpen, setCitationLibraryOpen] = useState(false);
-  const [githubAccountOpen, setGitHubAccountOpen] = useState(false);
+  const [section, setSection] = useState(initialSection);
+  const adminOpen = section === "users" && user.role === "admin";
+  const agentsOpen = section === "agents";
+  const citationLibraryOpen = section === "citations";
   const [error, setError] = useState("");
   const [tagAssignmentError, setTagAssignmentError] = useState("");
   const [renameError, setRenameError] = useState("");
@@ -146,12 +136,12 @@ export function Dashboard({ site, user, initialData, onDataChange, onUser, onPro
   const loadController = useRef<AbortController | null>(null);
   const mentionOpenRequest = useRef<AbortController | null>(null);
   useEffect(() => () => mentionOpenRequest.current?.abort(), []);
-  const switchDashboardPage = (next: "agents" | "users" | "citations") => {
+  const navigateDashboard = (next?: DashboardSection) => {
     mentionOpenRequest.current?.abort();
-    setAgentsOpen(!agentsOpen && next === "agents");
-    setAdminOpen(!adminOpen && next === "users");
-    setCitationLibraryOpen(!citationLibraryOpen && next === "citations");
+    setSection(next);
+    onSectionChange?.(next);
   };
+  const showProjects = () => navigateDashboard();
   const openProject = (id: string, mentionId?: string) => {
     mentionOpenRequest.current?.abort();
     if (mentionId) onOpenProject(id, mentionId);
@@ -298,11 +288,6 @@ export function Dashboard({ site, user, initialData, onDataChange, onUser, onPro
     setImportFile(file);
     if (file && !importName) setImportName(file.name.replace(/\.zip$/i, ""));
   };
-  const logout = async () => {
-    await api("/api/auth/logout", { method: "POST" });
-    onUser(null);
-  };
-
   const toggleProjectTag = async (tag: ProjectTag) => {
     if (!tagProject) return;
     const assigned = tagProject.tags.some((item) => item.id === tag.id);
@@ -510,20 +495,11 @@ export function Dashboard({ site, user, initialData, onDataChange, onUser, onPro
   const tagFilterDescription = filterName ? `${tagFilterLabel}: ${filterName}` : tagFilterLabel;
 
   return <div className="page">
-    <header className="topbar">
-      <a className="brand-link" href={appPath("/")} aria-label={site.siteName}><SiteLogo siteName={site.siteName} /><span className="site-title">{site.siteName}</span></a>
-      <div className="top-actions">
-        {user.role === "admin" && <><button {...actionTooltipProps} className="ghost" aria-label={t("metrics.title")} data-tooltip={t("metrics.title")} onClick={() => setMetricsOpen(true)}><Activity aria-hidden size={14} /><span className="top-action-label">{t("metrics.title")}</span></button><button {...actionTooltipProps} className={`ghost${adminOpen ? " top-return-action" : ""}`} aria-label={adminOpen ? t("users.back") : t("users.manage")} data-tooltip={adminOpen ? t("users.back") : t("users.manage")} onClick={() => switchDashboardPage("users")}>{adminOpen ? <ArrowLeft aria-hidden size={14} /> : <Users aria-hidden size={14} />}<span className="top-action-label">{adminOpen ? t("users.back") : t("users.manage")}</span></button></>}
-        <button {...actionTooltipProps} className={`ghost${citationLibraryOpen ? " top-return-action" : ""}`} aria-label={citationLibraryOpen ? t("users.back") : t("citationLibrary.title")} data-tooltip={citationLibraryOpen ? t("users.back") : t("citationLibrary.title")} onClick={() => switchDashboardPage("citations")}>{citationLibraryOpen ? <ArrowLeft aria-hidden size={14} /> : <BookMarked aria-hidden size={14} />}<span className="top-action-label">{citationLibraryOpen ? t("users.back") : t("citationLibrary.title")}</span></button>
-        {(user.role === "admin" || agentAccess.visible) && <button {...actionTooltipProps} className={`ghost${agentsOpen ? " top-return-action" : ""}`} aria-label={t(agentsOpen ? "agents.back" : user.role === "admin" ? "agents.title" : "agents.tasks")} data-tooltip={t(agentsOpen ? "agents.back" : user.role === "admin" ? "agents.title" : "agents.tasks")} onClick={() => switchDashboardPage("agents")}>{agentsOpen ? <ArrowLeft aria-hidden size={14} /> : <TerminalSquare aria-hidden size={14} />}<span className="top-action-label">{t(agentsOpen ? "agents.back" : user.role === "admin" ? "agents.title" : "agents.tasks")}</span>
-          {!agentsOpen && agentAccess.activeCount > 0 && <sup className="agent-active-count" aria-label={t("agents.activeCount", { count: agentAccess.activeCount })}>{agentAccess.activeCount}</sup>}
-        </button>}
-        <UserMenu user={user} onGitHub={() => setGitHubAccountOpen(true)} onSignOut={logout} onUserChange={onUser} onProjectCountsChange={onProjectCountsChange} />
-      </div>
-    </header>
+    <DashboardTopbar site={site} user={user} section={section} onSection={next => navigateDashboard(section === next ? undefined : next)} onUser={onUser}
+      onProjectCountsChange={onProjectCountsChange} onOpenIntegrations={onOpenIntegrations} tooltipProps={actionTooltipProps} />
     {user.role === "admin" && <div className="dashboard-update"><UpdateNotification key={user.id} userId={user.id} /></div>}
-    {agentsOpen ? <main className="dashboard"><LazyPage onClose={() => setAgentsOpen(false)}><AgentManagement user={user} onBack={() => setAgentsOpen(false)} /></LazyPage></main> : adminOpen ? <main className="dashboard"><LazyPage onClose={() => setAdminOpen(false)}><AdminUsers currentUser={user} minPasswordLength={site.minPasswordLength} onBack={() => setAdminOpen(false)} /></LazyPage></main> : citationLibraryOpen ? <main className="dashboard">
-      <LazyPage onClose={() => setCitationLibraryOpen(false)}><CitationLibraryDialog page open onOpenChange={setCitationLibraryOpen} onBack={() => setCitationLibraryOpen(false)} currentUserId={user.id} maxBibtexBytes={site.maxCitationBibtexBytes} /></LazyPage>
+    {agentsOpen ? <main className="dashboard"><LazyPage onClose={showProjects}><AgentManagement user={user} onBack={showProjects} /></LazyPage></main> : adminOpen ? <main className="dashboard"><LazyPage onClose={showProjects}><AdminUsers currentUser={user} minPasswordLength={site.minPasswordLength} onBack={showProjects} /></LazyPage></main> : citationLibraryOpen ? <main className="dashboard">
+      <LazyPage onClose={showProjects}><CitationLibraryDialog page open onOpenChange={open => { if (!open) showProjects(); }} onBack={showProjects} currentUserId={user.id} maxBibtexBytes={site.maxCitationBibtexBytes} /></LazyPage>
     </main> : <main className="dashboard">
       <div className="section-title project-catalog-heading"><div><h1><FolderKanban aria-hidden size={25} />{t("projects.title")}</h1><p className="muted">{user.canCreateProjects ? t("projects.subtitle") : t("projects.restricted")}</p></div><div className="section-actions"><button {...actionTooltipProps} aria-label={t("tags.manage")} data-tooltip={t("tags.manage")} onClick={() => setTagManagerOpen(true)}><Tags aria-hidden size={15} /><span className="project-action-label">{t("tags.manage")}</span></button>{user.canCreateProjects && <><button {...actionTooltipProps} aria-label={t("projects.upload")} data-tooltip={t("projects.upload")} onClick={() => { setImportError(""); setImportOpen(true); }}><Upload aria-hidden size={15} /><span className="project-action-label">{t("projects.upload")}</span></button><button {...actionTooltipProps} className="primary" aria-label={t("projects.new")} data-tooltip={t("projects.new")} onClick={() => setCreateOpen(true)}><FolderPlus aria-hidden size={15} /><span className="project-action-label">{t("projects.new")}</span></button></>}</div></div>
       <ProjectOwnershipTabs value={ownership} counts={counts} showCounts={showProjectCounts} onChange={changeOwnership} />
@@ -722,11 +698,7 @@ export function Dashboard({ site, user, initialData, onDataChange, onUser, onPro
       <Modal open={Boolean(duplicateProject)} title={t("projects.duplicateTitle")} description={t("projects.duplicateDescription", { project: duplicateProject?.name ?? "" })} onOpenChange={(open) => { if (!open && !duplicating) { setDuplicateProject(null); setDuplicateValue(""); setDuplicateError(""); } }} footer={<><button disabled={duplicating} onClick={() => { setDuplicateProject(null); setDuplicateValue(""); setDuplicateError(""); }}>{t("common.cancel")}</button><button className="primary" disabled={duplicating || !duplicateValue.trim()} onClick={() => void duplicate()}>{duplicating ? t("projects.duplicating") : t("projects.duplicate")}</button></>}><>{duplicateError && <p className="error dialog-error">{duplicateError}</p>}<label className="form-field">{t("projects.name")}<input autoFocus value={duplicateValue} onChange={(event) => { setDuplicateValue(event.target.value); setDuplicateError(""); }} onKeyDown={(event) => { if (event.key === "Enter") void duplicate(); }} /></label></></Modal>
       <Modal open={Boolean(transferProject)} title={t("projects.transferOwnership")} description={t("projects.transferDescription", { project: transferProject?.name ?? "" })} onOpenChange={(open) => { if (!open && !transferBusy) { setTransferProject(null); setTransferUserId(""); setTransferError(""); } }} footer={<><button disabled={transferBusy} onClick={() => { setTransferProject(null); setTransferUserId(""); setTransferError(""); }}>{t("common.cancel")}</button><button className="primary" disabled={transferBusy || !transferUserId} onClick={() => void transferOwnership()}>{transferBusy ? <LoaderCircle className="spin" size={14} /> : <ArrowRightLeft size={14} />}{t("projects.transfer")}</button></>}><div className="form-stack">{transferError && <p className="error dialog-error">{transferError}</p>}<label className="form-field">{t("projects.newOwner")}<select disabled={transferBusy || transferUsers.length === 0} value={transferUserId} onChange={(event) => setTransferUserId(event.target.value)}><option value="">{transferBusy ? t("common.loading") : transferUsers.length > 0 ? t("projects.chooseNewOwner") : t("projects.noTransferUsers")}</option>{transferUsers.map((candidate) => <option value={candidate.id} key={candidate.id}>{candidate.displayName ?? candidate.username} (@{candidate.username})</option>)}</select></label><p className="warning"><AlertTriangle size={15} />{t("projects.transferWarning")}</p></div></Modal>
       <ConfirmDialog className="management-dialog" open={Boolean(deleteProject)} title={t("projects.deleteTitle")} description={<Trans i18nKey="projects.deleteDescription" values={{ project: deleteProject?.name ?? "" }} components={{ project: <strong /> }} />} confirmLabel={deleting ? t("common.loading") : t("common.delete")} danger busy={deleting} error={deleteError} onCancel={() => { if (!deleting) { setDeleteProject(null); setDeleteError(""); } }} onConfirm={() => void removeProject()} />
-    </main>}{metricsOpen && <LazyModal title={t("metrics.title")} onClose={() => setMetricsOpen(false)}><SystemMetricsDialog open onOpenChange={setMetricsOpen} /></LazyModal>}
-    {githubAccountOpen && <LazyModal title={t("account.githubTitle")} onClose={() => setGitHubAccountOpen(false)}>
-      <GitHubAccountDialog open onOpenChange={setGitHubAccountOpen}
-        onTokenConfiguredChange={(githubTokenConfigured) => onUser({ ...user, githubTokenConfigured })} />
-    </LazyModal>}
+    </main>}
     <SiteFooter />
   </div>;
 }

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  isProjectHistoryState, mentionIdFromReturn, mentionIdFromSearch, projectIdFromPath, projectIdFromReturn, projectLoginPath, projectPath, sharedLinkIdFromPath
+  integrationPath, integrationTabFromPath, isProjectHistoryState, mentionIdFromReturn, mentionIdFromSearch,
+  projectIdFromPath, projectIdFromReturn, projectLoginPath, projectPath, sharedLinkIdFromPath
 } from "../src/client/routes";
 
 describe("client project routes", () => {
@@ -62,4 +63,16 @@ describe("client project routes", () => {
     expect(isProjectHistoryState({ texliteRoute: "project", projectId: "p" })).toBe(false);
     expect(isProjectHistoryState({ texliteRoute: "dashboard" })).toBe(false);
   });
+});
+
+it("resolves the three integrations as independent internal URLs under the server base path", () => {
+  const base = "/tools/texlite";
+  for (const tab of ["github", "notifications", "mcp"] as const) {
+    expect(integrationPath(tab, base)).toBe(`${base}/integrations/${tab}`);
+    expect(integrationTabFromPath(integrationPath(tab, base), base)).toBe(tab);
+  }
+  expect(integrationTabFromPath(base + "/integrations", base)).toBe("github");
+  expect(integrationTabFromPath(base + "/integrations/unknown", base)).toBeNull();
+  expect(integrationTabFromPath("/integrations/github", base)).toBeNull();
+  expect(integrationTabFromPath(base + "/projects/github", base)).toBeNull();
 });

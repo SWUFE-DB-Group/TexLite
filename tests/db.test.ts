@@ -27,7 +27,9 @@ describe("database migrations", () => {
         ('paper', 'owner', 'Paper', '2026-12-22', '2026-12-22');
         INSERT INTO comments (id, project_id, file_path, author_id, content, created_at, updated_at) VALUES
         ('note', 'paper', 'main.tex', 'owner', 'Keep this comment.', '2026-12-22', '2026-12-22');
-        DELETE FROM texlite_schema_migrations WHERE version = 43;`);
+        DROP TABLE IF EXISTS notification_jobs;
+        DROP TABLE notification_settings;
+        DELETE FROM texlite_schema_migrations WHERE version >= 43;`);
       if (version === 43) {
         database.exec(`ALTER TABLE comments ADD COLUMN agent_origin TEXT;
           UPDATE comments SET agent_origin = 'preserve legacy metadata' WHERE id = 'note';
@@ -890,7 +892,12 @@ describe("database migrations", () => {
           { version: 40, name: "journal_collaboration_moves" },
           { version: 41, name: "embedded_mcp_access" },
           { version: 42, name: "mcp_account_scope_and_expiry" },
-          { version: 43, name: "add_comment_agent_origin" }
+          { version: 43, name: "add_comment_agent_origin" },
+          { version: 44, name: "feishu_comment_notifications" },
+          { version: 45, name: "add_discord_comment_notifications" },
+          { version: 46, name: "add_notification_share_details" },
+          { version: 47, name: "drop_notification_locale" },
+          { version: 48, name: "drop_notification_delivery_records" }
         ]);
 
       // The old untracked migration copied this tag at every startup. Once
@@ -949,7 +956,12 @@ describe("database migrations", () => {
           { version: 40, name: "journal_collaboration_moves" },
           { version: 41, name: "embedded_mcp_access" },
           { version: 42, name: "mcp_account_scope_and_expiry" },
-          { version: 43, name: "add_comment_agent_origin" }
+          { version: 43, name: "add_comment_agent_origin" },
+          { version: 44, name: "feishu_comment_notifications" },
+          { version: 45, name: "add_discord_comment_notifications" },
+          { version: 46, name: "add_notification_share_details" },
+          { version: 47, name: "drop_notification_locale" },
+          { version: 48, name: "drop_notification_delivery_records" }
         ]);
 
       migrated.prepare("INSERT INTO sessions (id, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)")
@@ -989,7 +1001,7 @@ describe("database migrations", () => {
 
       database = openDatabase(config);
       expect(database.prepare("SELECT COUNT(*) AS count FROM user_tags").get()).toEqual({ count: 0 });
-      expect(database.prepare("SELECT version FROM texlite_schema_migrations").all()).toEqual(Array.from({ length: 43 }, (_, i) => ({ version: i + 1 })));
+      expect(database.prepare("SELECT version FROM texlite_schema_migrations").all()).toEqual(Array.from({ length: 48 }, (_, i) => ({ version: i + 1 })));
       expect(database.prepare("SELECT last_modified_by FROM projects WHERE id = 'project-1'").get())
         .toEqual({ last_modified_by: null });
       expect(database.prepare("SELECT main_file FROM compile_runs WHERE id = 'run-1'").get())
@@ -1118,7 +1130,7 @@ describe("database migrations", () => {
 
       const migrated = openDatabase(config);
       try {
-        expect(migrated.prepare("SELECT version FROM texlite_schema_migrations").all()).toEqual(Array.from({ length: 43 }, (_, i) => ({ version: i + 1 })));
+        expect(migrated.prepare("SELECT version FROM texlite_schema_migrations").all()).toEqual(Array.from({ length: 48 }, (_, i) => ({ version: i + 1 })));
       } finally {
         migrated.close();
       }

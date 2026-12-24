@@ -17,6 +17,32 @@ vi.mock("../src/client/Dialog", () => ({
 let root: Root, host: HTMLDivElement;
 afterEach(async () => { await act(async () => root?.unmount()); host?.remove(); vi.unstubAllGlobals(); vi.resetAllMocks(); });
 
+it("opens GitHub settings separately and refreshes the connection without losing a commit draft", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  await i18n.changeLanguage("en");
+  let tokenConfigured = false;
+  vi.mocked(api).mockImplementation(async () => ({ status: {
+    initialized: true, tokenConfigured, githubLogin: tokenConfigured ? "writer" : null, latestCommit: null,
+    branch: "main", dirty: true, changedFiles: 1, commitIdentity: { name: "Writer", email: "writer@example.test" }
+  } }));
+  host = document.createElement("div"); document.body.append(host); root = createRoot(host);
+  const onOpenChange = vi.fn();
+  await act(async () => root.render(createElement(GitDialog, { open: true, project: { id: "p", name: "Paper" } as Project,
+    onBeforeMutation: async () => true, onOpenChange })));
+  await fillCommitMessage("Local draft");
+  await act(async () => host.querySelector<HTMLButtonElement>(".git-section-toggle")!.click());
+  const link = host.querySelector<HTMLAnchorElement>(".git-account-settings-link")!;
+  expect(link.getAttribute("href")).toBe("/integrations/github");
+  expect(link.target).toBe("_blank");
+  link.addEventListener("click", event => event.preventDefault());
+  await act(async () => link.click());
+  tokenConfigured = true;
+  await act(async () => window.dispatchEvent(new Event("focus")));
+  expect(host.querySelector(".git-account-guidance")?.textContent).toContain("@writer");
+  expect(host.querySelector<HTMLTextAreaElement>(".git-commit-message textarea")?.value).toBe("Local draft");
+  expect(onOpenChange).not.toHaveBeenCalled();
+});
+
 it.each([0, 1, 2])("disables the difference PDF entry with %i tags for the same commit", async (count) => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   await i18n.changeLanguage("en");

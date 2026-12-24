@@ -28,6 +28,7 @@ let projects: Project[];
 let archived: Set<string>;
 const onDataChange = vi.fn<(data: DashboardData) => void>();
 const onOpenProject = vi.fn();
+const onOpenIntegrations = vi.fn();
 
 function response(url: string) {
   const params = new URL(url, "http://localhost").searchParams;
@@ -59,7 +60,7 @@ const names = () => Array.from(host.querySelectorAll(".project-card-title, .proj
 const statusBadges = () => Array.from(host.querySelectorAll(".project-scope button"), (node) => node.querySelector("sup")?.textContent);
 const click = (selector: string) => act(async () => host.querySelector<HTMLButtonElement>(selector)!.click());
 const render = (initialData: DashboardData | null = null, currentUser: User = user, onProjectCountsChange = vi.fn<(show: boolean) => void>()) => act(async () => root.render(createElement(Fragment, null,
-  createElement(Dashboard, { site, user: currentUser, initialData, onDataChange, onUser: vi.fn(), onProjectCountsChange, onOpenProject }), createElement(GlobalTooltip))));
+  createElement(Dashboard, { site, user: currentUser, initialData, onDataChange, onUser: vi.fn(), onProjectCountsChange, onOpenProject, onOpenIntegrations }), createElement(GlobalTooltip))));
 const changeSearch = (value: string) => act(async () => {
   const field = host.querySelector<HTMLInputElement>('.project-toolbar input[type="search"]')!;
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, value);
@@ -69,7 +70,7 @@ const changeSearch = (value: string) => act(async () => {
 beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   await i18n.changeLanguage("en");
-  localStorage.clear(); onDataChange.mockClear(); onOpenProject.mockClear(); archived = new Set();
+  localStorage.clear(); onDataChange.mockClear(); onOpenProject.mockClear(); onOpenIntegrations.mockClear(); archived = new Set();
   projects = [...Array.from({ length: 23 }, (_, index) => makeProject(true, index)), ...Array.from({ length: 24 }, (_, index) => makeProject(false, index))];
   apiMock.mockReset().mockImplementation(async (url: string) => url === "/api/tags" ? { tags: [tag] } : response(url));
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
@@ -318,20 +319,18 @@ describe("project ownership tabs", () => {
     expect(statusBadges()).toEqual([undefined, "1", "1"]);
   });
 
-  it("indicates the signed-in account's GitHub connection in the avatar menu", async () => {
-    await render();
-    await click(".user-menu-trigger");
-    const github = document.querySelector<HTMLButtonElement>(".user-menu-github")!;
-    expect(github.dataset.connected).toBe("false");
-    expect(github.getAttribute("aria-label")).toContain("GitHub not connected");
-    expect(github.querySelector(".user-menu-github-check")).toBeNull();
+  it("opens one integrations page from the avatar menu instead of separate service controls", async () => {
     await render(null, { ...user, githubTokenConfigured: true });
-    expect(github.dataset.connected).toBe("true");
-    expect(github.getAttribute("aria-label")).toContain("GitHub connected");
-    expect(github.querySelector('.user-menu-github-check[aria-hidden="true"] svg')).not.toBeNull();
-    await render(null, { ...user, githubTokenConfigured: false });
-    expect(github.querySelector(".user-menu-github-check")).toBeNull();
-    expect(apiMock.mock.calls.some(([url]) => url === "/api/account/github")).toBe(false);
+    await click(".user-menu-trigger");
+    const menu = document.querySelector(".user-menu-content")!;
+    const links = [...menu.querySelectorAll("a")];
+    expect(links.map(link => [link.textContent, link.getAttribute("href")])).toEqual([["Integrations", "/integrations/github"]]);
+    expect(menu.querySelector(".user-menu-github")).toBeNull();
+    expect(menu.textContent).not.toMatch(/MCP tokens|Notification/);
+    await act(async () => links[0].click());
+    expect(onOpenIntegrations).toHaveBeenCalledOnce();
+    expect(host.querySelector(".user-menu-trigger")?.getAttribute("aria-expanded")).toBe("false");
+    expect(apiMock.mock.calls.some(([url]) => /^\/api\/(?:account\/github|me\/(?:mcp-tokens|feishu-notifications|discord-notifications))/.test(String(url)))).toBe(false);
   });
 
   it("saves the display checkbox through the account API and hides only project filter badges", async () => {

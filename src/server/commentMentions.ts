@@ -5,6 +5,11 @@ import { foldUsername } from "../shared/usernames.js";
 import { commentMentionNames } from "../shared/commentMentionTokens.js";
 export type { CommentMention, MentionableUser } from "../shared/comments.js";
 
+export interface CreatedCommentMention {
+  id: string;
+  userId: string;
+}
+
 interface MentionRow {
   kind: "mention" | "review";
   id: string;
@@ -50,7 +55,7 @@ export function createCommentMentions(db: DatabaseConnection, input: {
   /** On edits, only newly added @users should generate a fresh notification. */
   previousContent?: string;
   createdAt: string;
-}): void {
+}): CreatedCommentMention[] {
   const candidates = mentionableUsersForProject(db, input.projectId);
   const previousUsernames = commentMentionNames(input.previousContent ?? "");
   const usernames = commentMentionNames(input.content);
@@ -68,7 +73,7 @@ export function createCommentMentions(db: DatabaseConnection, input: {
     const key = foldUsername(username);
     return usernames.has(key) && !previousUsernames.has(key);
   });
-  if (!recipients.length) return;
+  if (!recipients.length) return [];
 
   const insert = db.prepare(`INSERT INTO comment_mentions
     (id, project_id, comment_id, reply_id, mentioned_user_id, mentioned_by_user_id, created_at)
@@ -83,9 +88,13 @@ export function createCommentMentions(db: DatabaseConnection, input: {
       ) THEN 'review' ELSE 'mention' END,
       read_at = NULL,
       read_reason = NULL`);
+  const created: CreatedCommentMention[] = [];
   for (const recipient of recipients) {
-    insert.run(randomUUID(), input.projectId, input.commentId, replyId, recipient.id, input.authorId, input.createdAt);
+    const id = randomUUID();
+    insert.run(id, input.projectId, input.commentId, replyId, recipient.id, input.authorId, input.createdAt);
+    created.push({ id, userId: recipient.id });
   }
+  return created;
 }
 
 /** Return unread mention counts scoped to one receiving user. */

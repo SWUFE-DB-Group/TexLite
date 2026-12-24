@@ -60,6 +60,8 @@ import { registerAgentCommentReviewRoutes } from "./routes/agentCommentReview.js
 import { createAgentBatchGate } from "./routes/agentBatchGate.js";
 import type { runAgentConsultation } from "./agents/adapters/consultation.js";
 import { registerMcpRoutes } from "./routes/mcp.js";
+import { CommentNotifications } from "./commentNotifications.js";
+import { registerNotificationRoutes } from "./routes/commentNotifications.js";
 import { AgentService, type AgentServiceOptions } from "./agents/sessions.js";
 import { HarperService } from "./harper.js";
 import { ChktexService } from "./chktex.js";
@@ -103,7 +105,8 @@ export async function buildApp(
   config: Config,
   db: DatabaseConnection,
   options: { logger?: boolean; githubFetch?: typeof fetch; updateFetch?: typeof fetch; agents?: AgentServiceOptions;
-    agentConsultation?: typeof runAgentConsultation } = {}
+    agentConsultation?: typeof runAgentConsultation; feishuFetch?: typeof fetch; discordFetch?: typeof fetch;
+    notifications?: CommentNotifications } = {}
 ): Promise<FastifyInstance> {
   const app = Fastify({
     logger: options.logger ?? true,
@@ -112,6 +115,8 @@ export async function buildApp(
   const updates = new UpdateChecker(db, { enabled: config.updatesEnabled, fetch: options.updateFetch });
   app.addHook("onListen", async () => { updates.start(); });
   app.addHook("onClose", async () => { await updates.dispose(); });
+  const notifications = options.notifications ?? new CommentNotifications(config, db, options.feishuFetch, () => app.log.warn("Comment notification delivery failed"), options.discordFetch);
+  app.addHook("preClose", async () => { await notifications.close(); });
   const queue = new CompileQueue(config.maxCompileJobs);
   const compileCoordinator = new ProjectCompileCoordinator(queue);
   const differencePdfShutdown = new AbortController();
@@ -370,7 +375,7 @@ export async function buildApp(
     });
     registerCollaborationRoutes(routes, { db, collaboration, metrics });
     registerAgentRoutes(routes, { db, agents });
-    const commentContext = { config, db, collaboration, projectMutations };
+    const commentContext = { config, db, collaboration, projectMutations, notifications };
     const agentBatchGate = createAgentBatchGate();
     registerAgentConsultationRoutes(routes, commentContext, agents, agentBatchGate, options.agentConsultation);
     registerAgentCommentReviewRoutes(routes, commentContext, agents, agentBatchGate, options.agentConsultation);
@@ -378,6 +383,7 @@ export async function buildApp(
     registerAuthRoutes(routes, { config, db, loginLimiter, collaboration });
     mcp.registerTransport(routes);
     registerMcpRoutes(routes, db, mcp);
+    registerNotificationRoutes(routes, db, notifications);
     registerAvatarRoutes(routes, { db, collaboration });
     registerCitationRoutes(routes, { db });
     registerUserManagementRoutes(routes, {

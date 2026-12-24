@@ -2,6 +2,21 @@ import { appPath, currentBasePath, stripAppBasePath } from "./basePath";
 
 const projectRoutePattern = /^\/projects?\/([^/]+)\/?$/;
 
+export const integrationTabs = ["github", "notifications", "mcp"] as const;
+export type IntegrationTab = typeof integrationTabs[number];
+export type DashboardSection = "agents" | "users" | "citations";
+
+export function integrationPath(tab: IntegrationTab, basePath = currentBasePath()): string {
+  return appPath(`/integrations/${tab}`, basePath);
+}
+
+export function integrationTabFromPath(pathname: string, basePath = currentBasePath()): IntegrationTab | null {
+  const path = stripAppBasePath(pathname, basePath);
+  if (path === "/integrations" || path === "/integrations/") return "github";
+  const tab = path ? /^\/integrations\/([^/]+)\/?$/.exec(path)?.[1] : undefined;
+  return integrationTabs.find(value => value === tab) ?? null;
+}
+
 /** The independent public reader route never identifies a logged-in project. */
 export function sharedLinkIdFromPath(pathname: string, basePath = currentBasePath()): string | null {
   const path = stripAppBasePath(pathname, basePath);
@@ -61,8 +76,17 @@ export function mentionIdFromReturn(search: string, basePath = currentBasePath()
 }
 
 export type TexLiteHistoryState =
-  | { texliteRoute: "dashboard" }
+  | { texliteRoute: "dashboard"; section?: DashboardSection }
+  | { texliteRoute: "integrations"; fromDashboard: boolean }
   | { texliteRoute: "project"; projectId: string; fromDashboard: boolean };
+
+export function dashboardSectionFromHistory(value: unknown): DashboardSection | undefined {
+  if (!value || typeof value !== "object") return;
+  const state = value as { texliteRoute?: unknown; section?: unknown };
+  if (state.texliteRoute === "dashboard" && (state.section === "agents" || state.section === "citations" || state.section === "users")) {
+    return state.section;
+  }
+}
 
 export function isProjectHistoryState(value: unknown): value is Extract<TexLiteHistoryState, { texliteRoute: "project" }> {
   if (!value || typeof value !== "object") return false;

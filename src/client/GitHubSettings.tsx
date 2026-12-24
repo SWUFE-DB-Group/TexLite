@@ -2,7 +2,6 @@ import { useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronDown, ChevronRight, ExternalLink, LoaderCircle, Mail, Trash2 } from "lucide-react";
 import { api } from "./api";
-import { Modal } from "./Dialog";
 import { errorMessage } from "./errors";
 import { GitTokenGuidance } from "./GitTokenGuidance";
 import { GitHubIcon } from "./GitHubIcon";
@@ -19,11 +18,7 @@ interface GitHubAccountStatus {
 
 type AccountTab = "token" | "identity";
 
-export function GitHubAccountDialog({ open, onOpenChange, onTokenConfiguredChange }: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  onTokenConfiguredChange?: (configured: boolean) => void;
-}) {
+export function GitHubSettings() {
   const { t } = useTranslation();
   const [status, setStatus] = useState<GitHubAccountStatus | null>(null);
   const [tab, setTab] = useState<AccountTab>("token");
@@ -39,25 +34,19 @@ export function GitHubAccountDialog({ open, onOpenChange, onTokenConfiguredChang
   const { message: completedAction, show: confirmAction, clear: clearFeedback } = useSuccessNotice();
 
   useEffect(() => {
-    if (!open) return;
+    const controller = new AbortController();
     setBusy("load");
-    setError("");
-    clearFeedback();
-    setStatus(null);
-    setTab("token");
-    setToken("");
-    setEditingToken(false);
-    setGitUsername("");
-    setGitEmail("");
-    void api<{ status: GitHubAccountStatus }>("/api/account/github")
+    void api<{ status: GitHubAccountStatus }>("/api/account/github", { signal: controller.signal })
       .then((result) => {
+        if (controller.signal.aborted) return;
         setStatus(result.status);
         setGitUsername(result.status.gitUsername);
         setGitEmail(result.status.gitEmail);
       })
-      .catch((reason) => setError(errorMessage(reason)))
-      .finally(() => setBusy((current) => current === "load" ? "" : current));
-  }, [open, clearFeedback]);
+      .catch((reason) => { if (!controller.signal.aborted) setError(errorMessage(reason)); })
+      .finally(() => { if (!controller.signal.aborted) setBusy(""); });
+    return () => controller.abort();
+  }, []);
 
   const selectTab = (next: AccountTab) => {
     if (busy) return;
@@ -74,7 +63,6 @@ export function GitHubAccountDialog({ open, onOpenChange, onTokenConfiguredChang
         method: "PUT", body: JSON.stringify({ token })
       });
       setStatus(result.status); setToken(""); setEditingToken(false); confirmAction("save");
-      onTokenConfiguredChange?.(result.status.tokenConfigured);
     } catch (reason) { setError(errorMessage(reason)); }
     finally { setBusy(""); }
   };
@@ -85,7 +73,6 @@ export function GitHubAccountDialog({ open, onOpenChange, onTokenConfiguredChang
     try {
       const result = await api<{ status: GitHubAccountStatus }>("/api/account/github", { method: "DELETE" });
       setStatus(result.status); setToken(""); setEditingToken(false); confirmAction("remove");
-      onTokenConfiguredChange?.(result.status.tokenConfigured);
     } catch (reason) { setError(errorMessage(reason)); }
     finally { setBusy(""); }
   };
@@ -114,14 +101,7 @@ export function GitHubAccountDialog({ open, onOpenChange, onTokenConfiguredChang
     finally { setBusy(""); }
   };
 
-  return <Modal open={open} title={t("account.githubTitle")} description={t("account.githubDescription")}
-    onOpenChange={(next) => { if (!busy) onOpenChange(next); }}
-    footer={<><button disabled={Boolean(busy)} onClick={() => onOpenChange(false)}>{t("common.close")}</button>
-      {tab === "token"
-        ? <SaveButton saving={busy === "save"} feedback={completedAction === "save" ? t("editor.saved") : ""} disabled={Boolean(busy) || Boolean(status?.tokenConfigured && !editingToken) || token.trim().length < 20} onClick={() => void save()}>{t("git.saveToken")}</SaveButton>
-        : <SaveButton saving={busy === "saveIdentity"} feedback={completedAction === "saveIdentity" ? t("editor.saved") : ""} disabled={Boolean(busy) || !canSaveIdentity} onClick={() => void saveIdentity()}>{t("git.saveIdentity")}</SaveButton>}
-    </>}>
-    <div className="git-dialog account-github-dialog">
+  return <div className="git-dialog account-github-dialog">
       {busy === "load" && !status && <div className="git-loading"><LoaderCircle className="spin" size={20} />{t("common.loading")}</div>}
       {error && <p className="git-message error dialog-error">{error}</p>}
       {status && <>
@@ -160,7 +140,11 @@ export function GitHubAccountDialog({ open, onOpenChange, onTokenConfiguredChang
           </label>
           {email && !emailValid && <p className="git-identity-validation" role="alert">{t("git.identityEmailInvalid")}</p>}
         </div>
+        <div className="integration-actions">
+          {tab === "token"
+            ? <SaveButton className="dialog-action-button primary" saving={busy === "save"} feedback={completedAction === "save" ? t("editor.saved") : ""} disabled={Boolean(busy) || Boolean(status.tokenConfigured && !editingToken) || token.trim().length < 20} onClick={() => void save()}>{t("git.saveToken")}</SaveButton>
+            : <SaveButton className="dialog-action-button primary" saving={busy === "saveIdentity"} feedback={completedAction === "saveIdentity" ? t("editor.saved") : ""} disabled={Boolean(busy) || !canSaveIdentity} onClick={() => void saveIdentity()}>{t("git.saveIdentity")}</SaveButton>}
+        </div>
       </>}
-    </div>
-  </Modal>;
+  </div>;
 }
