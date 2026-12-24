@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { withBasePath } from "../shared/basePath.js";
 import { MCP_DOWNLOAD_PATH, MCP_PATH, type McpStatus } from "../shared/mcp.js";
 import { compileMainFile } from "./compileArtifacts.js";
-import { compileRunIdPattern, sendMcpArtifact } from "./mcpArtifacts.js";
+import { compileRunIdPattern, sendMcpPdf } from "./mcpArtifacts.js";
 import { McpTokens, type McpIdentity } from "./mcpTokens.js";
 import { isMcpTool, jsonObject, mapError, McpTools, relativePath, type McpToolContext } from "./mcpTools.js";
 import { HttpError } from "./http.js";
@@ -104,41 +104,38 @@ export class McpService {
 
   private registerDownloads(app: FastifyInstance): void {
     let activeDownloads = 0;
-    for (const kind of ["pdf", "submission"] as const) {
-      app.get(MCP_DOWNLOAD_PATH + "/" + kind, { exposeHeadRoute: false, logLevel: "silent" }, async (request, reply) => {
-        reply.header("Cache-Control", "private, no-store").header("X-Content-Type-Options", "nosniff");
-        if (!this.enabled || this.closing) return reply.code(404).send();
-        if (request.headers.origin !== undefined) return reply.code(403).send();
-        const identity = this.tokens.authenticate(request.headers.authorization);
-        if (!identity) return reply.header("WWW-Authenticate", 'Bearer realm="TexLite MCP"').code(401).send();
-        const { projectId, mainFile: rawMain, runId, includeBbl } = request.query as Record<string, unknown>;
-        if (typeof projectId !== "string" || !projectId || projectId.length > 128
-          || typeof runId !== "string" || !compileRunIdPattern.test(runId)
-          || (includeBbl !== undefined && (kind !== "submission" || includeBbl !== "1"))) {
-          return reply.code(400).send({ code: "INVALID_ARGUMENT" });
-        }
-        const authorize = () => this.tokens.authorizeProject(identity, projectId);
-        if (activeDownloads >= maxDownloads) return reply.header("Retry-After", "1").code(429).send({ code: "DOWNLOAD_BUSY" });
-        const disconnected = new AbortController();
-        const signal = AbortSignal.any([disconnected.signal, this.lifetime.signal]);
-        activeDownloads++;
-        reply.raw.once("close", () => { activeDownloads--; disconnected.abort(); });
-        try {
-          const project = authorize();
-          const relative = relativePath(rawMain, "mainFile");
-          const mainFile = compileMainFile(this.context.config, projectId, project.main_file, relative);
-          if (!mainFile) return reply.code(400).send({ code: "MAIN_DOCUMENT_INVALID" });
-          return await sendMcpArtifact(this.context.config, this.context.db, reply, kind, projectId, mainFile, runId,
-            includeBbl === "1", signal, authorize);
-        } catch (error) {
-          if (reply.raw.destroyed) return reply;
-          const mapped = mapError(error);
-          const status = signal.aborted ? 404 : error instanceof HttpError ? error.statusCode
-            : mapped.code === "FORBIDDEN" ? 403 : mapped.code === "INVALID_ARGUMENT" || mapped.code === "INVALID_PATH" ? 400 : 500;
-          return reply.code(status).send({ code: mapped.code });
-        }
-      });
-    }
+    app.get(MCP_DOWNLOAD_PATH + "/pdf", { exposeHeadRoute: false, logLevel: "silent" }, async (request, reply) => {
+      reply.header("Cache-Control", "private, no-store").header("X-Content-Type-Options", "nosniff");
+      if (!this.enabled || this.closing) return reply.code(404).send();
+      if (request.headers.origin !== undefined) return reply.code(403).send();
+      const identity = this.tokens.authenticate(request.headers.authorization);
+      if (!identity) return reply.header("WWW-Authenticate", 'Bearer realm="TexLite MCP"').code(401).send();
+      const { projectId, mainFile: rawMain, runId, includeBbl } = request.query as Record<string, unknown>;
+      if (typeof projectId !== "string" || !projectId || projectId.length > 128
+        || typeof runId !== "string" || !compileRunIdPattern.test(runId)
+        || includeBbl !== undefined) {
+        return reply.code(400).send({ code: "INVALID_ARGUMENT" });
+      }
+      const authorize = () => this.tokens.authorizeProject(identity, projectId);
+      if (activeDownloads >= maxDownloads) return reply.header("Retry-After", "1").code(429).send({ code: "DOWNLOAD_BUSY" });
+      const disconnected = new AbortController();
+      const signal = AbortSignal.any([disconnected.signal, this.lifetime.signal]);
+      activeDownloads++;
+      reply.raw.once("close", () => { activeDownloads--; disconnected.abort(); });
+      try {
+        const project = authorize();
+        const relative = relativePath(rawMain, "mainFile");
+        const mainFile = compileMainFile(this.context.config, projectId, project.main_file, relative);
+        if (!mainFile) return reply.code(400).send({ code: "MAIN_DOCUMENT_INVALID" });
+        return await sendMcpPdf(this.context.config, this.context.db, reply, projectId, mainFile, runId, signal, authorize);
+      } catch (error) {
+        if (reply.raw.destroyed) return reply;
+        const mapped = mapError(error);
+        const status = signal.aborted ? 404 : error instanceof HttpError ? error.statusCode
+          : mapped.code === "FORBIDDEN" ? 403 : mapped.code === "INVALID_ARGUMENT" || mapped.code === "INVALID_PATH" ? 400 : 500;
+        return reply.code(status).send({ code: mapped.code });
+      }
+    });
   }
 
   private async handle(request: FastifyRequest, reply: FastifyReply, identity: McpIdentity, signal: AbortSignal,

@@ -3,9 +3,9 @@ import os from "node:os";
 import path from "node:path";
 import type { FastifyInstance } from "fastify";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ZipReader, Uint8ArrayReader, TextWriter } from "@zip.js/zip.js/lib/zip-core-custom.js";
 import { buildApp } from "../src/server/app.js";
-import { CollaborationService } from "../src/server/collaboration.js";
+import * as Y from "yjs";
+import { collaborationEpochPath, collaborationStatePath, CollaborationService } from "../src/server/collaboration.js";
 import type { Config } from "../src/server/config.js";
 import { openDatabase, type DatabaseConnection } from "../src/server/db.js";
 import { sourceRoot } from "../src/server/files.js";
@@ -27,8 +27,10 @@ describe("MCP integration", () => {
   const web = (method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE", url: string, user = "owner", payload?: object, headers = {}) =>
     app.inject({ method, url: basePath + url, headers: { cookie: cookies.get(user), ...headers }, ...(payload ? { payload } : {}) });
 
+  const feishuFetch = vi.fn<typeof fetch>();
+
   async function open() {
-    app = await buildApp(config, db, { logger: false });
+    app = await buildApp(config, db, { logger: false, feishuFetch });
     webOrigin = await app.listen({ host: config.host, port: 0 });
     endpoint = webOrigin + endpointPath;
   }
@@ -202,7 +204,7 @@ describe("MCP integration", () => {
     expect((await rpc(read.token, "notifications/initialized", {}, { body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) })).status).toBe(202);
     const list = (await (await rpc(read.token, "tools/list")).json()).result.tools;
     expect(list.map((tool: { name: string }) => tool.name)).toEqual([
-      "get_project", "get_compile_status", "download_pdf", "download_submission_package", "list_files", "read_file",
+      "get_project", "get_compile_status", "download_pdf", "list_files", "read_file",
       "list_comments", "get_comment_thread", "draft_comments"
     ]);
     expect((await rpc(null, "ping")).status).toBe(401);
@@ -222,24 +224,24 @@ describe("MCP integration", () => {
     expect((await fetch(webOrigin + "/mcp")).status).toBe(404);
   });
 
-  it("lets only owners change the default document and checks an expected old root", async () => {
+  it("does not expose default document changes or submission downloads even to owners", async () => {
     await enable();
-    member("edit");
     const owner = (await token()).token;
-    const editor = (await token("member")).token;
-    fs.writeFileSync(source("another.tex"), "\\documentclass{article}\n\\begin{document}Another\\end{document}");
-    fs.writeFileSync(source("chapter.tex"), "Not a root");
-    expect((await (await rpc(editor, "tools/list")).json()).result.tools.map((tool: { name: string }) => tool.name))
-      .not.toContain("set_main_document");
-    expect(await call(editor, "set_main_document", { mainFile: "another.tex" })).toMatchObject({ code: "PROJECT_OWNER_ONLY" });
-    expect(await call(owner, "set_main_document", { mainFile: "chapter.tex" })).toMatchObject({ code: "MAIN_DOCUMENT_INVALID" });
-    expect(await call(owner, "set_main_document", { mainFile: "another.tex", expectedMainFile: "not-current.tex" }))
-      .toMatchObject({ code: "PROJECT_SETTINGS_CONFLICT" });
-    expect(await call(owner, "set_main_document", { mainFile: "another.tex", expectedMainFile: "main.tex" }))
-      .toEqual({ mainFile: "another.tex", changed: true });
-    expect(await call(editor, "get_project")).toMatchObject({ mainFile: "another.tex" });
-    expect((await web("GET", "/api/projects/" + projectId)).json().project).toMatchObject({ mainFile: "another.tex" });
-    expect(await call(owner, "set_main_document", { mainFile: "another.tex" })).toEqual({ mainFile: "another.tex", changed: false });
+    const account = (await token("owner", "all")).token;
+    for (const bearer of [owner, account]) {
+      const tools = (await (await rpc(bearer, "tools/list")).json()).result.tools;
+      const names = tools.map((tool: { name: string }) => tool.name);
+      for (const name of ["set_main_document", "download_submission_package"]) {
+        expect(names).not.toContain(name);
+        const args = name === "set_main_document" ? { mainFile: "another.tex" } : {};
+        const response = await rpc(bearer, "tools/call", { name, arguments: bearer === account ? { ...args, projectId } : args });
+        expect(await response.json()).toMatchObject({ error: { code: -32602 } });
+      }
+    }
+    const compiled = await call(owner, "compile_project");
+    expect(compiled).toMatchObject({ ok: true, mainFile: "main.tex" });
+    const query = new URLSearchParams({ projectId, mainFile: "main.tex", runId: compiled.runId });
+    expect((await fetch(endpoint + "/downloads/submission?" + query, { headers: { authorization: "Bearer " + owner } })).status).toBe(404);
   });
 
   it("shares web compile results without confusing a failed run with the published PDF", async () => {
@@ -292,61 +294,6 @@ describe("MCP integration", () => {
     expect((await fetch(mismatchedUrl, { headers })).status).toBe(404);
     db.prepare("DELETE FROM project_members WHERE project_id = ? AND user_id = 'member'").run(projectId);
     expect((await fetch(url, { headers })).status).toBe(403);
-  });
-
-  it("previews and downloads immutable submission inputs, with .bbl opt-in and fresh authorization", async () => {
-    await enable();
-    const owner = (await token()).token;
-    member("read");
-    const reader = await token("member");
-    const original = "\\documentclass{article}\n\\begin{document}Old source\\end{document}\n% submission-package-fixture";
-    fs.writeFileSync(source("main.tex"), original);
-    fs.mkdirSync(source("chapters"));
-    fs.writeFileSync(source("chapters/appendix.txt"), "Used");
-    fs.writeFileSync(source("README.md"), "Not used");
-    const compiled = await call(owner, "compile_project");
-    expect(compiled).toMatchObject({ ok: true });
-    fs.writeFileSync(source("main.tex"), original.replace("Old source", "New source"));
-    const preview = await call(reader.token, "download_submission_package", { limit: 1 });
-    expect(preview).toMatchObject({ runId: compiled.runId, sources: ["chapters/appendix.txt"],
-      availableBblPaths: [], nextOffset: 2, includeBbl: false, totalSourceFiles: 2 });
-    const withBbl = await call(reader.token, "download_submission_package", { runId: compiled.runId, offset: 2, includeBbl: true });
-    expect(withBbl).toMatchObject({ sources: ["main.tex"], availableBblPaths: ["main.bbl"], nextOffset: null, includeBbl: true });
-    const headers = { authorization: "Bearer " + reader.token };
-    const download = async (downloadPath: string) => {
-      const response = await fetch(webOrigin + downloadPath, { headers });
-      expect(response.status).toBe(200);
-      expect(response.headers.get("content-type")).toBe("application/zip");
-      expect(response.headers.get("cache-control")).toBe("private, no-store");
-      const zip = new ZipReader(new Uint8ArrayReader(new Uint8Array(await response.arrayBuffer())));
-      try {
-        return Object.fromEntries(await Promise.all((await zip.getEntries())
-          .map(async (entry) => [entry.filename, entry.directory ? "" : await entry.getData(new TextWriter())])));
-      } finally { await zip.close(); }
-    };
-    expect(await download(preview.downloadPath)).toEqual({ "main.tex": original, "chapters/appendix.txt": "Used" });
-    expect(await download(withBbl.downloadPath)).toEqual({
-      "main.tex": original, "chapters/appendix.txt": "Used", "main.bbl": "Generated bibliography from this run"
-    });
-    await vi.waitFor(() => expect(fs.readdirSync(path.join(config.dataDir, "tmp")).filter(name => name.startsWith("submission-"))).toEqual([]));
-    const rebuilt = await call(owner, "compile_project");
-    expect(rebuilt.runId).not.toBe(compiled.runId);
-    expect((await fetch(webOrigin + preview.downloadPath, { headers })).status).toBe(409);
-    expect((await web("DELETE", personal + "/" + reader.info.id, "member")).statusCode).toBe(200);
-    expect((await fetch(webOrigin + preview.downloadPath, { headers })).status).toBe(401);
-  });
-
-  it("does not bypass MCP source restrictions by exporting a submission archive", async () => {
-    await enable();
-    const owner = (await token()).token;
-    fs.appendFileSync(source("main.tex"), "\n% submission-package-restricted");
-    fs.writeFileSync(source(".private.txt"), "Fixture for a source excluded by MCP");
-    const compiled = await call(owner, "compile_project");
-    expect(compiled).toMatchObject({ ok: true });
-    const requested = await call(owner, "download_submission_package", { runId: compiled.runId });
-    expect(requested).toMatchObject({ code: "FORBIDDEN" });
-    const query = new URLSearchParams({ projectId, mainFile: "main.tex", runId: compiled.runId });
-    expect((await fetch(endpoint + "/downloads/submission?" + query, { headers: { authorization: "Bearer " + owner } })).status).toBe(403);
   });
 
   it("keeps secrets and project scopes private and rechecks account, membership and expiry", async () => {
@@ -555,6 +502,77 @@ describe("MCP integration", () => {
     expect(winner).not.toBe(-1);
     expect(fs.readFileSync(source(create.path), "utf8")).toBe(winner === 0 ? "A beta G\ncat cat\n" : "alpha B gamma\ncat cat\n");
     expect(await call(write, "edit_file", alternatives[winner])).toEqual({ ...results[winner], replayed: true });
+  });
+
+  function persistCrashDraft(text: string) {
+    const doc = new Y.Doc();
+    doc.getText("source:main.tex").insert(0, text);
+    const file = collaborationStatePath(config, projectId);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, Y.encodeStateAsUpdate(doc));
+    fs.writeFileSync(collaborationEpochPath(config, projectId), crypto.randomUUID());
+    doc.destroy();
+  }
+
+  it("recovers a cold collaboration draft before reading and anchoring a comment", async () => {
+    await enable();
+    const writer = (await token()).token;
+    fs.writeFileSync(source("main.tex"), "Old source");
+    persistCrashDraft("Recovered source");
+    const file = await call(writer, "read_file", { path: "main.tex" });
+    expect(file.content).toBe("Recovered source");
+    const review = await call(writer, "draft_comments", {
+      drafts: [{ path: file.path, expectedVersion: file.version, quote: "Recovered", content: "Check this." }]
+    });
+    const result = await call(writer, "publish_comments", {
+      reviewId: review.reviewId, draftIds: [review.drafts[0].draftId], idempotencyKey: "after-recovery"
+    });
+    const thread = await call(writer, "get_comment_thread", { commentId: result.published[0].commentId });
+    expect(thread.comment.anchor).toMatchObject({ exactText: "Recovered", status: "attached" });
+  });
+
+  it.each(["draft", "publish"])("checks cold recovery again before %s", async stage => {
+    await enable();
+    const writer = (await token()).token;
+    fs.writeFileSync(source("main.tex"), "Old source");
+    const file = await call(writer, "read_file", { path: "main.tex" });
+    if (stage === "draft") persistCrashDraft("New source");
+    const review = await call(writer, "draft_comments", {
+      drafts: [{ path: file.path, expectedVersion: file.version, quote: "Old", content: "Check this." }]
+    });
+    if (stage === "draft") {
+      expect(review.code).toBe("VERSION_CONFLICT");
+    } else {
+      persistCrashDraft("New source");
+      expect(await call(writer, "publish_comments", {
+        reviewId: review.reviewId, draftIds: [review.drafts[0].draftId], idempotencyKey: "before-recovery"
+      })).toMatchObject({ code: "ANCHOR_LOST" });
+    }
+    expect((await call(writer, "list_comments")).comments).toEqual([]);
+  });
+
+  it("delivers notifications for all 100 published drafts without resending on replay", async () => {
+    await enable();
+    member("read");
+    feishuFetch.mockReset().mockImplementation(async () => Response.json({ code: 0 }));
+    const settings = await web("PUT", "/api/me/feishu-notifications", "member", {
+      webhook: "https://open.feishu.cn/open-apis/bot/v2/hook/fixture-webhook-12345678",
+      defaultLevel: "comments", projectLevels: {}, includeReplies: false, shareDetails: true
+    });
+    expect(settings.statusCode).toBe(200);
+    const writer = (await token()).token;
+    fs.writeFileSync(source("main.tex"), "Example");
+    const file = await call(writer, "read_file", { path: "main.tex" });
+    const drafts = Array.from({ length: 100 }, (_, i) => ({
+      path: file.path, expectedVersion: file.version, quote: "Example", content: "Question " + i
+    }));
+    const review = await call(writer, "draft_comments", { drafts, limit: 100 });
+    const publish = { reviewId: review.reviewId, draftIds: review.drafts.map((d: { draftId: string }) => d.draftId),
+      idempotencyKey: "all-comments" };
+    expect((await call(writer, "publish_comments", publish)).published).toHaveLength(100);
+    expect((await call(writer, "publish_comments", publish)).replayed).toBe(true);
+    await vi.waitFor(() => expect(feishuFetch).toHaveBeenCalledTimes(100));
+    expect(new Set(feishuFetch.mock.calls.map(([, options]) => options?.body)).size).toBe(100);
   });
 
   it("requires a prior draft_comments review even for an owner", async () => {

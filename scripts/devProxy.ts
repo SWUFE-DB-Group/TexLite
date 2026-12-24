@@ -8,6 +8,6 @@ export function developmentProxy(basePath: string, backendPort = process.env.TEX
   const mcpPath = withBasePath(basePath, MCP_PATH).replace(/[\\^$.*+?()[\]{}|]/g, "\\$&");
   return {
     [withBasePath(basePath, "/api/")]: { target, ws: true },
-    ["^" + mcpPath + "(?:/downloads/(?:pdf|submission))?(?:\\?|$)"]: { target }
+    ["^" + mcpPath + "(?:/downloads/pdf)?(?:\\?|$)"]: { target }
   };
 }

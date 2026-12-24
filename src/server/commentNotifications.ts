@@ -46,6 +46,12 @@ const webhookPatterns: Record<NotificationChannel, RegExp> = {
   discord: /^https:\/\/discord\.com\/api\/(?:v10\/)?webhooks\/\d{16,20}\/[\w-]{30,128}$/
 };
 const maxInFlight = 64;
+const maxPending = 4096;
+interface PendingDelivery {
+  event: CommentNotificationEvent;
+  includeActivity: boolean;
+  recipient: Pick<RecipientRow, "user_id" | "channel" | "connection">;
+}
 const text: Record<NotificationKind | NotificationChannel | "project" | "author" | "unknown" | "excerpt", string> = {
   mention: "You were mentioned in a TexLite comment.",
   comment: "A project you follow has a new TexLite comment.",
@@ -169,6 +175,7 @@ const invalidWebhook = { feishu: "FEISHU_WEBHOOK_INVALID", discord: "DISCORD_WEB
 export class CommentNotifications {
   private readonly shutdown = new AbortController();
   private readonly tests = new Map<string, number>();
+  private readonly pending: PendingDelivery[] = [];
   private readonly inFlight = new Set<Promise<void>>();
 
   constructor(private readonly config: Pick<Config, "dataDir" | "basePath">, private readonly db: DatabaseConnection,
@@ -206,10 +213,30 @@ export class CommentNotifications {
     }
     const current = this.settings(userId, channel);
     const accessible = new Set(current.projects.map(project => project.id));
+    const projectLevels = parseProjectLevels(data.projectLevels, accessible);
+    let includeReplies = data.includeReplies;
+    const old = this.row(userId, channel);
+    // The editor only submits active projects. Keep archived subscriptions private
+    // and unchanged while the user still has access to the project.
+    if (old) {
+      const stored = parseStoredNotificationPreferences(JSON.parse(old.preferences));
+      const archived = this.db.prepare<[string], { id: string }>(`SELECT p.id FROM user_project_archives archive
+        JOIN users u ON u.id = archive.user_id JOIN projects p ON p.id = archive.project_id
+        WHERE u.id = ? AND ${projectAccessSql}`).all(userId);
+      // The UI cannot edit the reply setting when only archived projects follow comments.
+      if (archived.some(({ id }) => effectiveNotificationLevel(stored, id) === "comments")
+        && !current.projects.some(({ id }) => (projectLevels[id] ?? data.defaultLevel) === "comments")) {
+        includeReplies = stored.includeReplies;
+      }
+      for (const { id } of archived) {
+        const level = effectiveNotificationLevel(stored, id);
+        if (level !== data.defaultLevel) projectLevels[id] = level;
+      }
+    }
     const preferences = normalizeNotificationPreferences({
       defaultLevel: data.defaultLevel,
-      projectLevels: parseProjectLevels(data.projectLevels, accessible),
-      includeReplies: data.includeReplies,
+      projectLevels,
+      includeReplies,
       linkOrigin: data.linkOrigin === undefined
         ? (current.preferences.linkOrigin || (defaultOrigin ? origin(defaultOrigin) : ""))
         : origin(data.linkOrigin)
@@ -218,7 +245,6 @@ export class CommentNotifications {
       (data.secret !== undefined && data.secret !== null && (channel !== "feishu" || typeof data.secret !== "string" || !data.secret || data.secret.length > 256 || /[\p{Cc}\p{Cs}]/u.test(data.secret)))) {
       throw httpError(400, invalidWebhook[channel]);
     }
-    const old = this.row(userId, channel);
     let prior: Connection | null = null;
     try { if (old) prior = unseal(this.config, userId, channel, old.connection); }
     catch { if (data.webhook === undefined) throw httpError(409, invalidWebhook[channel]); }
@@ -263,10 +289,11 @@ export class CommentNotifications {
   }
 
   async flush(): Promise<void> {
-    await Promise.allSettled([...this.inFlight]);
+    while (this.inFlight.size) await Promise.allSettled([...this.inFlight]);
   }
 
   async close(): Promise<void> {
+    this.pending.length = 0;
     this.shutdown.abort();
     await this.flush();
   }
@@ -276,13 +303,13 @@ export class CommentNotifications {
       : postFeishuNotification(this.fetcher, connection, message, this.shutdown.signal);
   }
 
-  private notify(event: CommentNotificationEvent, includeActivity: boolean): void {
+  private notify(event: CommentNotificationEvent, includeActivity: boolean, target?: PendingDelivery["recipient"]): void {
     if (this.shutdown.signal.aborted) return;
     const replyId = event.replyId ?? null;
     const mentionByUser = new Map(event.mentions.map(mention => [mention.userId, mention.id]));
     let recipients: RecipientRow[];
     try {
-      recipients = this.db.prepare<[string, string, string | null, string | null, string], RecipientRow>(`
+      recipients = this.db.prepare<(string | null)[], RecipientRow>(`
         SELECT s.user_id, s.channel, s.connection, s.preferences, s.share_details,
           p.name AS project,
           COALESCE(NULLIF(a.display_name, ''), a.username) AS author,
@@ -295,14 +322,16 @@ export class CommentNotifications {
         LEFT JOIN users a ON a.id = CASE WHEN r.id IS NULL THEN c.author_id ELSE r.author_id END
         WHERE (? IS NULL OR r.id IS NOT NULL)
           AND u.id <> ? AND u.disabled = 0 AND u.must_change_password = 0 AND ${projectAccessSql} AND ${activeProjectSql}
-      `).all(event.projectId, event.commentId, replyId, replyId, event.authorId);
+          ${target ? "AND s.user_id = ? AND s.channel = ? AND s.connection = ?" : ""}
+      `).all(event.projectId, event.commentId, replyId, replyId, event.authorId,
+        ...(target ? [target.user_id, target.channel, target.connection] : []));
     } catch {
       this.warn();
       return;
     }
 
     for (const row of recipients) {
-      if (this.shutdown.signal.aborted || this.inFlight.size >= maxInFlight) break;
+      if (this.shutdown.signal.aborted) break;
       const mentionId = mentionByUser.get(row.user_id);
       if (!includeActivity && !mentionId) continue;
       let preferences: NotificationPreferences;
@@ -319,6 +348,14 @@ export class CommentNotifications {
         kind = replyId ? "reply" : "comment";
       }
       if (!kind) continue;
+      if (this.inFlight.size >= maxInFlight) {
+        if (this.pending.length >= maxPending) { this.warn(); break; }
+        // Keep IDs and the sealed destination only. Recheck membership, subscription,
+        // comment existence and the destination when a delivery slot opens.
+        const { user_id, channel, connection } = row;
+        this.pending.push({ event, includeActivity, recipient: { user_id, channel, connection } });
+        continue;
+      }
 
       let connection: Connection;
       try { connection = unseal(this.config, row.user_id, row.channel, row.connection); }
@@ -342,7 +379,13 @@ export class CommentNotifications {
 
   private dispatch(channel: NotificationChannel, connection: Connection, message: string): void {
     const task = this.post(channel, connection, message).then(() => undefined, () => { this.warn(); })
-      .finally(() => { this.inFlight.delete(task); });
+      .finally(() => {
+        this.inFlight.delete(task);
+        while (this.pending.length && this.inFlight.size < maxInFlight) {
+          const next = this.pending.shift()!;
+          this.notify(next.event, next.includeActivity, next.recipient);
+        }
+      });
     this.inFlight.add(task);
   }
 }

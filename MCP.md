@@ -116,9 +116,10 @@ configuration.
   project IDs, then pass a `projectId` to each project or file tool.
 
 Both modes inherit the account's current permission on each project. Read-only
-members can read threads, preview source comments, inspect builds, and download permitted artifacts.
-Editors and owners can also publish top-level comments, compile, and modify supported files. Only the project owner can change
-the configured main document. Changing or revoking project access also changes
+members can read threads, preview source comments, inspect builds, and download PDFs.
+Editors and owners can also publish top-level comments, compile, and modify supported files.
+Use the web interface to change the default main document or download a submission
+package. Changing or revoking project access also changes
 what the token can do. There is no separate token write setting.
 
 You can delete any of your tokens, including active and permanent tokens,
@@ -134,11 +135,9 @@ write access automatically.
 | --- | --- |
 | `list_projects` | Lists accessible projects with their IDs and permissions. Only available for an all-projects token. Optional `limit` and `cursor` paginate results; pass `nextCursor` to get the next page. |
 | `get_project` | Returns the project name, main file, compiler, and effective permission. |
-| `set_main_document` | Owner only. Set `mainFile` to an existing LaTeX root. Pass `expectedMainFile` from `get_project` to avoid overwriting a concurrent settings change. |
 | `compile_project` | Compile using the project's engine and current collaborative source. An optional `mainFile` selects a root for this run without changing the project setting. Returns the actual `runId`, outcome, and the last part of the log. |
 | `get_compile_status` | Inspect the active or latest run, or pass `runId` for a specific run of the selected `mainFile`. Reports status, the log tail, and the separate `publishedPdfRunId`. To read the full retained log, pass `logOffset: 1`, then follow `nextLogOffset` using the same `runId`. |
 | `download_pdf` | Return an authenticated download path for the currently published PDF, or pass `runId` to select a specific retained successful run. |
-| `download_submission_package` | Preview the published build's source files and return a manual download path. Set `includeBbl: true` to include any recorded `.bbl` output (off by default). For a long preview, pass `nextOffset` as `offset`, with the same `runId`. |
 | `list_files` | Lists one source directory at a time. Use `directory` to navigate and `nextCursor` for more entries. Binary assets appear as metadata only; hidden paths, sensitive configuration paths, and symbolic links are excluded. |
 | `read_file` | Reads current UTF-8 source, including live collaboration changes, and returns an opaque version. Use optional one-based `startLine`, `endLine`, and `startColumn`. Pass the returned `continuation` to resume a truncated result. |
 | `create_file` | Writes a new text file in an existing directory without overwriting an existing file. Requires `path`, `content`, and `idempotencyKey`. |
@@ -229,9 +228,6 @@ or delete comments.
 2. For a PDF from this build, check that `ok` and `pdfAvailable` are true,
    then pass the returned `mainFile` and `runId` to `download_pdf`. If
    compilation failed, `publishedPdfRunId` may still point to an earlier build.
-   For a submission ZIP, call `download_submission_package` instead. Its preview
-   does not generate anything; the subsequent GET builds the ZIP from the
-   compiled snapshot, not from files edited since the build.
 3. Make an HTTP GET on the MCP server's origin using the returned
    `downloadPath` and the same Bearer token. Your client needs a way to make
    an authenticated HTTP download; the MCP response does not inline binary data.
@@ -242,17 +238,14 @@ curl --fail --header "Authorization: Bearer ${TEXLITE_MCP_TOKEN}" \
 ```
 
 `TEXLITE_ORIGIN` is the scheme, host, and port. `DOWNLOAD_PATH` already
-includes any TexLite base path. The URL carries no credentials. A submission
-link stops working when a newer build replaces it; preview the newer build
-before downloading. Submission archives that require hidden or sensitive
-source paths are not exported over MCP; use the web interface to review them.
+includes any TexLite base path. The URL carries no credentials.
 
 ## Deployment boundaries
 
 Local and remote clients use the same endpoint when the service is enabled.
 Use **HTTPS** for remote access to keep the token and project contents private
 in transit. If TexLite sits behind a [reverse proxy](OPERATIONS.md#reverse-proxy-subpath),
-forward both `/mcp` and its `/mcp/downloads/` routes (under the configured
+forward both `/mcp` and `/mcp/downloads/pdf` (under the configured
 base path) with the `Authorization` header; no separate port is needed.
 TexLite does not allow calls with a browser `Origin` header or provide CORS
 access to its MCP endpoint. Use a native or server-side MCP client that can

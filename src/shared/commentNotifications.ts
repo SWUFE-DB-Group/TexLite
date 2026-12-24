@@ -68,7 +68,8 @@ export function parseStoredNotificationPreferences(raw: unknown): NotificationPr
   const comments = data.comments;
   const defaultLevel: NotificationLevel = comments?.mode === "all" ? "comments" : mentions?.mode === "all" ? "mentions" : "off";
   const levels = new Map<string, NotificationLevel>();
-  if (mentions?.mode === "selected" && Array.isArray(mentions.projectIds)) {
+  // A mention subscription cannot narrow an existing all-comments subscription.
+  if (defaultLevel !== "comments" && mentions?.mode === "selected" && Array.isArray(mentions.projectIds)) {
     for (const id of mentions.projectIds) if (typeof id === "string" && id) levels.set(id, "mentions");
   }
   if (comments?.mode === "selected" && Array.isArray(comments.projectIds)) {

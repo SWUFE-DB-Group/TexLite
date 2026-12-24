@@ -63,10 +63,7 @@ fs.writeFileSync(
   path.join(outputDirectory, stem + ".synctex.gz"),
   gzipSync("SyncTeX Version:1\\nInput:1:" + path.resolve(mainFile) + "\\n")
 );
-if (source.includes("% submission-package-restricted")) {
-  fs.writeFileSync(path.join(outputDirectory, stem + ".fls"), ["PWD " + process.cwd(), "INPUT " + mainFile, "INPUT ./.private.txt"].join("\\n"));
-  fs.writeFileSync(path.join(outputDirectory, stem + ".fdb_latexmk"), "# Fdb version 4\\n");
-} else if (source.includes("% submission-package-alternate")) {
+if (source.includes("% submission-package-alternate")) {
   fs.writeFileSync(path.join(outputDirectory, stem + ".fls"), ["PWD " + process.cwd(), "INPUT " + mainFile, "INPUT ./chapters/alternate.txt"].join("\\n"));
   fs.writeFileSync(path.join(outputDirectory, stem + ".fdb_latexmk"), '# Fdb version 4\\n["pdflatex"] 1 "other.tex" "other.pdf" "other" 1 0\\n');
 } else if (source.includes("% submission-package-fixture")) {

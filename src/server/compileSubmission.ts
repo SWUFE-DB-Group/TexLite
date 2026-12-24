@@ -12,22 +12,21 @@ import { readSubmissionManifest, submissionArchiveEntries } from "./submissionPa
 
 export const submissionUnavailable = () => httpError(409, "SUBMISSION_PACKAGE_UNAVAILABLE");
 
-export async function loadSubmissionBuild(config: Config, db: DatabaseConnection, projectId: string, mainFile: string, runId?: string) {
+async function loadSubmissionBuild(config: Config, db: DatabaseConnection, projectId: string, mainFile: string, runId: string) {
   const published = publishedCompileArtifacts(config, projectId, mainFile);
-  if (!published || (runId !== undefined && published.runId !== runId)
+  if (!published || published.runId !== runId
     || !isSuccessfulCompile(db, projectId, mainFile, published.runId)) throw submissionUnavailable();
   const manifest = await readSubmissionManifest(published.source, mainFile);
   if (!manifest || publishedCompileArtifacts(config, projectId, mainFile)?.runId !== published.runId) throw submissionUnavailable();
   return { published, manifest };
 }
 
-export const submissionFilename = (projectName: string) =>
+const submissionFilename = (projectName: string) =>
   projectName.replace(/[<>:"/\\|?*\p{Cc}]/gu, "_") + "-submission.zip";
 
 /** Package the immutable inputs of the published build, never the live tree. */
 export async function createSubmissionArchive(config: Config, db: DatabaseConnection, projectId: string,
-  mainFile: string, runId: string, includeBbl: boolean, signal: AbortSignal, authorize: () => { name: string },
-  validateManifest?: (manifest: Awaited<ReturnType<typeof loadSubmissionBuild>>["manifest"], includeBbl: boolean) => void) {
+  mainFile: string, runId: string, includeBbl: boolean, signal: AbortSignal, authorize: () => { name: string }) {
   const temporaryDirectory = path.join(config.dataDir, "tmp");
   const archive = path.join(temporaryDirectory, `submission-${randomUUID()}.zip`);
   const cleanup = () => fs.promises.rm(archive, { force: true }).catch(() => undefined);
@@ -35,7 +34,6 @@ export async function createSubmissionArchive(config: Config, db: DatabaseConnec
     signal.throwIfAborted();
     authorize();
     const { published, manifest } = await loadSubmissionBuild(config, db, projectId, mainFile, runId);
-    validateManifest?.(manifest, includeBbl);
     const entries = await submissionArchiveEntries(published.source, published.output, manifest, includeBbl, signal);
     await fs.promises.mkdir(temporaryDirectory, { recursive: true, mode: 0o700 });
     await writeSelectedArchive(archive, entries, signal);

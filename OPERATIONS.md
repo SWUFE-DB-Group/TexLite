@@ -680,7 +680,7 @@ users manage their own tokens under **Avatar → Integrations → MCP tokens**. 
 
 When enabled, MCP is reachable on the same site as the Web interface. For
 remote access, serve the site over HTTPS and have the reverse proxy forward the
-MCP path, its `/mcp/downloads/` routes, and the `Authorization` header. The
+MCP path, the `/mcp/downloads/pdf` route, and the `Authorization` header. The
 [Nginx and Caddy examples](#reverse-proxy-subpath) forward the existing prefix,
 including MCP. Remove any earlier explicit proxy block for this path if you
 want remote clients to connect.

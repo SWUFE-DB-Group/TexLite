@@ -114,7 +114,9 @@ export class McpCommentReviews {
 
   async preview(context: McpToolContext, { tokenId, userId }: McpIdentity, projectId: string,
     proposals: Proposal[], limit: number, preflight: () => void) {
-    return context.projectMutations.runSnapshot(projectId, () => {
+    return context.projectMutations.runSnapshot(projectId, async () => {
+      await context.collaboration.recoverPersistedRoom(projectId);
+      preflight();
       const read = reviewSources(context, projectId, true);
       const drafts = new Map<string, Draft>();
       const seen = new Set<string>();
@@ -149,7 +151,7 @@ export class McpCommentReviews {
     reviewId: string, ids: string[], key: string, preflight: () => void): Promise<Record<string, unknown>> {
     const { db, collaboration, projectMutations, notifications } = context;
     const digest = digestToken(JSON.stringify(["publish_comments", projectId, reviewId, ids]));
-    return projectMutations.runSnapshot(projectId, () => {
+    return projectMutations.runSnapshot(projectId, async () => {
       const replay = replayMcpWrite(db, tokenId, key, digest);
       if (replay) return replay;
       const review = this.reviews.get(reviewId);
@@ -162,6 +164,11 @@ export class McpCommentReviews {
         if (draft.published) throw new McpToolError("ALREADY_PUBLISHED", "A selected comment has already been published.");
         return draft;
       });
+      await collaboration.recoverPersistedRoom(projectId);
+      preflight();
+      if (this.reviews.get(reviewId) !== review || review.expires <= Date.now()) {
+        throw new McpToolError("REVIEW_NOT_FOUND", "Call draft_comments first with this token and project.");
+      }
       projectMutations.flushProject(projectId);
       preflight();
       const read = reviewSources(context, projectId, false);

@@ -12,7 +12,7 @@ it("defaults every development route to port 3009 instead of the production port
   try {
     const proxy = developmentProxy("/");
     expect(proxy["/api/"]).toEqual({ target: "http://127.0.0.1:3009", ws: true });
-    expect(proxy["^/mcp(?:/downloads/(?:pdf|submission))?(?:\\?|$)"]).toEqual({ target: "http://127.0.0.1:3009" });
+    expect(proxy["^/mcp(?:/downloads/pdf)?(?:\\?|$)"]).toEqual({ target: "http://127.0.0.1:3009" });
   } finally { vi.unstubAllEnvs(); }
 });
 

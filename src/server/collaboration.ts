@@ -370,6 +370,15 @@ export class CollaborationService {
     }
   }
 
+  /** Inside the project queue, recover crash drafts before trusting a cold source tree. */
+  async recoverPersistedRoom(projectId: string): Promise<void> {
+    if (this.rooms.has(projectId)) return;
+    // Avoid loading every file for projects that have never had an editor.
+    if (fs.statSync(collaborationStatePath(this.config, projectId), { throwIfNoEntry: false })) {
+      await this.prepareSourceEditRoom(projectId);
+    }
+  }
+
   async prepareSourceEditRoom(projectId: string): Promise<void> {
     if (this.closed || this.isMaintaining(projectId)) throw httpError(409, "PROJECT_BUSY");
     const room = await this.initializeRoom(projectId, this.projectGeneration(projectId));

@@ -168,6 +168,68 @@ describe("comment notifications", () => {
     expect(requestText().some(message => message.includes("mentioned") && message.includes("?mention="))).toBe(true);
   });
 
+  it("keeps all comments when a legacy mention scope also selects a project", async () => {
+    const id = await project("Legacy");
+    await save();
+    db.prepare("UPDATE notification_settings SET preferences = ? WHERE user_id = 'reader' AND channel = 'feishu'")
+      .run(JSON.stringify({ mentions: { mode: "selected", projectIds: [id] }, comments: { mode: "all", projectIds: [] } }));
+    expect(worker.settings("reader", "feishu").preferences).toMatchObject({ defaultLevel: "comments", projectLevels: {} });
+    await comment(id, "Normal comment");
+    await comment(id, "Mention @reader");
+    await worker.flush();
+    expect(feishu).toHaveBeenCalledTimes(2);
+  });
+
+  it("preserves muted archived projects when saving other projects and drops revoked subscriptions", async () => {
+    const muted = await project("Muted");
+    const revoked = await project("Revoked");
+    const other = await project("Other");
+    await save({ defaultLevel: "mentions", projectLevels: { [muted]: "off", [revoked]: "comments" } });
+    for (const id of [muted, revoked]) {
+      expect((await web("PUT", "/api/projects/" + id + "/archive", "reader")).statusCode).toBe(200);
+    }
+    db.prepare("DELETE FROM project_members WHERE project_id = ? AND user_id = 'reader'").run(revoked);
+    const updated = await save({ defaultLevel: "mentions", projectLevels: { [other]: "comments" } });
+    expect(updated.json().preferences.projectLevels).toEqual({ [other]: "comments" });
+    db.prepare("INSERT INTO project_members (project_id, user_id, permission, created_at) VALUES (?, 'reader', 'read', '2026-01-01')").run(revoked);
+    for (const id of [muted, revoked]) {
+      await web("DELETE", "/api/projects/" + id + "/archive", "reader");
+    }
+    expect(worker.settings("reader", "feishu").preferences.projectLevels).toEqual({ [other]: "comments", [muted]: "off" });
+    await comment(muted, "Still muted @reader");
+    await comment(other, "New activity");
+    await worker.flush();
+    expect(feishu).toHaveBeenCalledTimes(1);
+    expect(requestText()[0]).toContain("New activity");
+  });
+
+  it("preserves replies when the only project following comments is archived", async () => {
+    const id = await project("Following");
+    await save({ defaultLevel: "mentions", projectLevels: { [id]: "comments" }, includeReplies: true });
+    await web("PUT", "/api/projects/" + id + "/archive", "reader");
+    const current = worker.settings("reader", "feishu");
+    expect(current.preferences.includeReplies).toBe(false);
+    await save({ ...current.preferences, linkOrigin: "https://example.org" });
+    await web("DELETE", "/api/projects/" + id + "/archive", "reader");
+    expect(worker.settings("reader", "feishu").preferences).toMatchObject({ projectLevels: { [id]: "comments" }, includeReplies: true });
+  });
+
+  it("limits concurrent requests and rechecks membership before draining queued deliveries", async () => {
+    const id = await project("Queued");
+    const commentId = await comment(id, "Queued comment");
+    await save({ defaultLevel: "comments" });
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    feishu.mockImplementation(async () => { await gate; return Response.json({ code: 0 }); });
+    for (let i = 0; i < 100; i++) worker.notifyComment({ projectId: id, commentId, authorId: "author", mentions: [] });
+    const started = feishu.mock.calls.length;
+    db.prepare("DELETE FROM project_members WHERE project_id = ? AND user_id = 'reader'").run(id);
+    release();
+    expect(started).toBe(64);
+    await worker.flush();
+    expect(feishu).toHaveBeenCalledTimes(64);
+  });
+
   it("only notifies for active projects, skips archived ones, and enforces current membership", async () => {
     const id = await project("Archived");
     await save({ defaultLevel: "comments", projectLevels: {} });

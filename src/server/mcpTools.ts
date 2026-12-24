@@ -6,19 +6,17 @@ import path from "node:path";
 import { resourceFileKind } from "../shared/fileTypes.js";
 import { isCollaborativeTextFile, maxCollaborativeFileBytes } from "./collaboration.js";
 import { availablePdf, compileMainFile, readCompileRun } from "./compileArtifacts.js";
-import { loadSubmissionBuild, submissionFilename } from "./compileSubmission.js";
 import { MAX_COMPILE_LOG_SIZE } from "./compiler.js";
 import { isMissingPathError, readProjectText, resolveSourcePath, resolveSourceRoot } from "./files.js";
 import { HttpError } from "./http.js";
-import { validateMainDocument } from "./latexRoot.js";
-import { artifactDownloadPath, compileRunIdPattern, findMcpPdf, mcpPdfFilename, requireMcpSubmissionPaths } from "./mcpArtifacts.js";
+import { mcpPdfDownloadPath, compileRunIdPattern, findMcpPdf, mcpPdfFilename } from "./mcpArtifacts.js";
 import { getMcpCommentThread, listMcpComments, maxCommentPage } from "./mcpComments.js";
 import { visibleMcpName as visibleName, visibleMcpPath } from "./mcpPaths.js";
 import { fileStat, maxMcpSourceBytes as maxFileBytes, safeText, mcpSourceVersion as version } from "./mcpSource.js";
 import { McpToolError, type McpIdentity, type McpTokens } from "./mcpTokens.js";
 import { finishMcpWrite, replayMcpWrite, reserveMcpWrite, uncertainMcpWrite } from "./mcpWriteReceipts.js";
 import { createProjectTextFile, type ProjectFileCreationContext } from "./projectFileCreate.js";
-import { canEdit, type AccessibleProject } from "./projects.js";
+import { canEdit } from "./projects.js";
 import { executeProjectCompile, type ProjectCompileContext } from "./projectCompile.js";
 import { digestToken } from "./security.js";
 import { editorText } from "./sourceLines.js";
@@ -29,7 +27,6 @@ const maxEdits = 50;
 const maxCompileCalls = 4;
 const maxLogCharacters = 16_384;
 const maxLogOffset = MAX_COMPILE_LOG_SIZE + 1;
-const maxSubmissionPage = 200;
 
 const string = (maxLength: number, minLength = 1) => ({ type: "string", minLength, maxLength });
 const integer = (maximum: number) => ({ type: "integer", minimum: 1, maximum });
@@ -49,17 +46,12 @@ const tools = {
     inputSchema: object({ cursor: string(128), limit: integer(100) }), write: false },
   get_project: { description: "Get the name, main file and compiler of the authorized TexLite project.",
     inputSchema: object({}), write: false },
-  set_main_document: { description: "Change the project's default main document to an existing LaTeX root file. Only the project owner can do this. Pass expectedMainFile to reject a concurrent settings change.",
-    inputSchema: object({ mainFile: sourcePath, expectedMainFile: sourcePath }, ["mainFile"]), write: true },
   compile_project: { description: "Compile the default main document, or pass mainFile for this build only. Requires edit access. Waits for the shared compile queue and returns the run ID, result and a log excerpt.",
     inputSchema: object({ mainFile: sourcePath }), write: true },
   get_compile_status: { description: "Get the active or latest build for the default main document (or mainFile), or inspect a specific runId. Also reports the separate last published PDF run and the log tail. Pass logOffset=1 to read the retained log from the start, then follow nextLogOffset.",
     inputSchema: object({ mainFile: sourcePath, runId: runIdSchema, logOffset: integer(maxLogOffset) }), write: false },
   download_pdf: { description: "Get a URL for the published PDF or a specific successful run. Make an HTTP GET on the same server with the same MCP Bearer token to download the bytes.",
     inputSchema: object({ mainFile: sourcePath, runId: runIdSchema }), write: false },
-  download_submission_package: { description: "Preview the recorded source files and get an authenticated download URL. HTTP GET with the same MCP Bearer token builds and downloads a ZIP from the selected published run. includeBbl defaults to false.",
-    inputSchema: object({ mainFile: sourcePath, runId: runIdSchema, includeBbl: { type: "boolean" },
-      offset: integer(16 * 1024 * 1024), limit: integer(maxSubmissionPage) }), write: false },
   list_files: { description: "List immediate children of a source directory. Use nextCursor for the next page; the default is the project source root.",
     inputSchema: object({ directory: string(1024, 0), cursor: string(8192), limit: integer(100) }), write: false },
   read_file: { description: "Read current collaborative UTF-8 text and its version. Lines and columns are one-based; use continuation to resume a truncated response.",
@@ -187,13 +179,12 @@ export class McpTools {
     // Each write still checks the selected project's current access.
     const boundProject = identity.boundProjectId === null ? null : this.tokens.authorizeProject(identity, identity.boundProjectId);
     const writeAvailable = !boundProject || canEdit(boundProject);
-    return Object.entries(tools).filter(([name, tool]) => (allProjects || name !== "list_projects") && (!tool.write || writeAvailable)
-      && (name !== "set_main_document" || !boundProject || boundProject.permission === "owner"))
+    return Object.entries(tools).filter(([name, tool]) => (allProjects || name !== "list_projects") && (!tool.write || writeAvailable))
       .map(([name, { description, inputSchema, write }]) => ({ name, description,
         inputSchema: allProjects && name !== "list_projects" ? object({
           projectId: { ...string(128), description: "Project ID returned by list_projects." }, ...inputSchema.properties
         }, ["projectId", ...inputSchema.required]) : inputSchema,
-        annotations: { readOnlyHint: !write, destructiveHint: name === "edit_file" || name === "set_main_document",
+        annotations: { readOnlyHint: !write, destructiveHint: name === "edit_file",
           idempotentHint: name !== "compile_project", openWorldHint: name === "publish_comments" }
       }));
   }
@@ -277,19 +268,6 @@ export class McpTools {
         audit("ok");
         return result;
       }
-      if (name === "set_main_document") {
-        relative = relativePath(args.mainFile, "mainFile");
-        const expected = args.expectedMainFile === undefined ? undefined : relativePath(args.expectedMainFile, "expectedMainFile");
-        const owner = () => {
-          const current = preflight();
-          if (current.permission !== "owner") throw new McpToolError("PROJECT_OWNER_ONLY", "Only the project owner can change the main document.");
-          return current;
-        };
-        owner();
-        const result = await this.setMainDocument(targetId, relative, expected, identity.userId, owner);
-        audit("ok");
-        return result;
-      }
       if (name === "compile_project") {
         const mainFile = args.mainFile === undefined ? undefined : relativePath(args.mainFile, "mainFile");
         relative = mainFile ?? project.main_file;
@@ -315,7 +293,7 @@ export class McpTools {
           this.activeCompiles--;
         }
       }
-      if (name === "get_compile_status" || name === "download_pdf" || name === "download_submission_package") {
+      if (name === "get_compile_status" || name === "download_pdf") {
         const { config, db } = this.context;
         relative = relativePath(args.mainFile === undefined ? project.main_file : args.mainFile, "mainFile");
         const mainFile = compileMainFile(config, targetId, project.main_file, relative);
@@ -331,28 +309,10 @@ export class McpTools {
           return { mainFile, latestRun: run ? { runId: run.id, status: run.status, createdAt: run.created_at,
             finishedAt: run.finished_at, ...boundedLog(run.log, logOffset) } : null, publishedPdfRunId: pdf?.version ?? null };
         }
-        if (name === "download_pdf") {
-          const pdf = findMcpPdf(config, db, targetId, mainFile, runId);
-          audit("ok");
-          return { mainFile, runId: pdf.version, filename: mcpPdfFilename(project, mainFile), contentType: "application/pdf", method: "GET",
-            downloadPath: artifactDownloadPath(config, "pdf", targetId, mainFile, pdf.version) };
-        }
-        if (args.includeBbl !== undefined && typeof args.includeBbl !== "boolean") invalid("Invalid includeBbl.");
-        const includeBbl = args.includeBbl === true;
-        const offset = boundedInteger(args.offset, "offset", 16 * 1024 * 1024, 1) - 1;
-        const limit = boundedInteger(args.limit, "limit", maxSubmissionPage, 100);
-        const { published, manifest } = await loadSubmissionBuild(config, db, targetId, mainFile, runId);
-        const current = preflight();
-        requireMcpSubmissionPaths(manifest, includeBbl);
-        const availableBblPaths = manifest.bbl.map(({ path }) => path).filter(visibleMcpPath);
-        const total = manifest.sources.length + availableBblPaths.length;
-        const end = offset + limit;
+        const pdf = findMcpPdf(config, db, targetId, mainFile, runId);
         audit("ok");
-        return { mainFile, runId: published.runId, sources: manifest.sources.slice(offset, end),
-          availableBblPaths: availableBblPaths.slice(Math.max(0, offset - manifest.sources.length), Math.max(0, end - manifest.sources.length)),
-          totalSourceFiles: manifest.sources.length, nextOffset: end < total ? end + 1 : null,
-          includeBbl, filename: submissionFilename(current.name), contentType: "application/zip", method: "GET",
-          downloadPath: artifactDownloadPath(config, "submission", targetId, mainFile, published.runId, includeBbl) };
+        return { mainFile, runId: pdf.version, filename: mcpPdfFilename(project, mainFile), contentType: "application/pdf", method: "GET",
+          downloadPath: mcpPdfDownloadPath(config, targetId, mainFile, pdf.version) };
       }
       if (name === "list_files") {
         relative = relativePath(args.directory ?? "", "directory", true);
@@ -376,27 +336,6 @@ export class McpTools {
       audit(mapped.code);
       throw mapped;
     }
-  }
-
-  private async setMainDocument(projectId: string, mainFile: string, expected: string | undefined, userId: string,
-    authorize: () => AccessibleProject): Promise<JsonObject> {
-    const { config, db, collaboration, projectMutations, recordHistory } = this.context;
-    if (collaboration.isMaintaining(projectId)) throw new McpToolError("PROJECT_BUSY", "The project is busy.");
-    return projectMutations.runWrite(projectId, async () => {
-      const current = authorize();
-      if (expected !== undefined && expected !== current.main_file) {
-        throw new McpToolError("PROJECT_SETTINGS_CONFLICT", "The main document changed. Read the project settings before retrying.");
-      }
-      await validateMainDocument(config, projectId, mainFile, true);
-      authorize();
-      if (mainFile === current.main_file) return { mainFile, changed: false };
-      db.prepare("UPDATE projects SET main_file = ?, updated_at = ?, last_modified_by = ? WHERE id = ?")
-        .run(mainFile, new Date().toISOString(), userId, projectId);
-      collaboration.signalCompilerSettings(projectId);
-      collaboration.signalComments(projectId);
-      recordHistory(projectId, userId, "settings", []);
-      return { mainFile, changed: true };
-    }, { preflight: authorize });
   }
 
   private async listFiles(projectId: string, directory: string, args: JsonObject, preflight: () => void): Promise<JsonObject> {
@@ -443,6 +382,8 @@ export class McpTools {
     if (endLine < startLine) invalid("endLine must not precede startLine.");
     const limit = Math.min(maxFileBytes, maxCollaborativeFileBytes(config));
     return projectMutations.runSnapshot(projectId, async () => {
+      await collaboration.recoverPersistedRoom(projectId);
+      preflight();
       const stat = fileStat(resolveSourcePath(config, projectId, relative));
       if (!stat.isFile()) throw new McpToolError("NOT_FOUND", "The source file does not exist.");
       let content = collaboration.fileContent(projectId, relative);
