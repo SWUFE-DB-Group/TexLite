@@ -1,8 +1,9 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { CheckCircle2, ChevronDown, ChevronRight, ExternalLink, LoaderCircle, Send, Trash2 } from "lucide-react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { BellOff, CheckCircle2, ChevronDown, ChevronRight, ExternalLink, LoaderCircle, RotateCcw, Send, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { discordWebhookGuide, feishuWebhookGuide, notificationChannels, notificationPaths, type NotificationChannel,
-  type CommentNotificationSettings, type NotificationPreferences, type NotificationScope } from "../shared/commentNotifications";
+import { discordWebhookGuide, effectiveNotificationLevel, feishuWebhookGuide, normalizeNotificationPreferences,
+  notificationChannels, notificationPaths, sameNotificationPreferences,
+  type NotificationChannel, type CommentNotificationSettings, type NotificationLevel, type NotificationPreferences } from "../shared/commentNotifications";
 import { api } from "./api";
 import { errorMessage } from "./errors";
 import { InlineDeleteConfirmation } from "./InlineDeleteConfirmation";
@@ -11,49 +12,6 @@ import { ProjectIconAvatar } from "./projectIcons";
 import { SaveButton } from "./SaveButton";
 import { useSuccessNotice } from "./SuccessNotice";
 import "./notificationDialog.css";
-
-function ScopeField({ label, settings, projects, disabled, onChange, headerAction }: {
-  label: string; settings: NotificationScope; projects: CommentNotificationSettings["projects"]; disabled: boolean;
-  onChange: (next: NotificationScope) => void; headerAction?: ReactNode;
-}) {
-  const { t } = useTranslation();
-  const id = useId();
-  const [expanded, setExpanded] = useState(false);
-  const selected = projects.filter(project => settings.projectIds.includes(project.id)).length;
-  return <fieldset className="notification-scope" data-mode={settings.mode} aria-labelledby={id} disabled={disabled}>
-    <div className="notification-scope-header">
-      <span id={id} className="notification-scope-title">{label}</span>
-      {headerAction}
-    </div>
-    <select aria-labelledby={id} value={settings.mode} onChange={event => {
-      const mode = event.target.value as NotificationScope["mode"];
-      setExpanded(mode === "selected");
-      onChange({ ...settings, mode });
-    }}>
-      <option value="off">{t("notification.off")}</option>
-      <option value="all">{t("notification.all")}</option>
-      <option value="selected">{t("notification.selected")}</option>
-    </select>
-    {settings.mode === "selected" && (projects.length ? <>
-      <button type="button" className="dialog-action-button notification-project-toggle" aria-expanded={expanded}
-        aria-controls={id + "-projects"} onClick={() => setExpanded(!expanded)}>
-        {expanded ? <ChevronDown size={15} aria-hidden /> : <ChevronRight size={15} aria-hidden />}
-        {t("notification.chooseProjects", { count: selected })}
-      </button>
-      <div id={id + "-projects"} className="notification-projects" role="group" aria-labelledby={id} hidden={!expanded}>
-      {projects.map(project => {
-        const checked = settings.projectIds.includes(project.id);
-        return <label key={project.id}>
-          <input type="checkbox" checked={checked} disabled={!checked && selected >= 250}
-            onChange={() => onChange({ ...settings, projectIds: checked ? settings.projectIds.filter(id => id !== project.id) : [...settings.projectIds, project.id] })} />
-          <ProjectIconAvatar projectName={project.name} icon={project.icon} color={project.iconColor} className="notification-project-icon" />
-          <span className="notification-project-name" title={project.name}>{project.name}</span>
-        </label>;
-      })}
-      </div>
-    </> : <small>{t("notification.noProjects")}</small>)}
-  </fieldset>;
-}
 
 function useChannelPanel(channel: NotificationChannel) {
   const { t } = useTranslation();
@@ -95,11 +53,12 @@ function useChannelPanel(channel: NotificationChannel) {
   const webhookChanged = address !== savedWebhook;
   const signingSecret = secret.trim();
   const browserOrigin = typeof window !== "undefined" && /^https?:\/\//i.test(window.location.origin) ? window.location.origin : "";
-  const dirty = Boolean(draft && settings && (!settings.configured || !settings.shareDetails || (browserOrigin && !settings.preferences.linkOrigin) || webhookChanged || signingSecret ||
-    useSignature !== settings.signsRequests || JSON.stringify(draft) !== JSON.stringify(settings.preferences)));
+  const nextPreferences = draft ? normalizeNotificationPreferences(draft) : null;
+  const dirty = Boolean(nextPreferences && settings && (!settings.configured || !settings.shareDetails || (browserOrigin && !settings.preferences.linkOrigin) || webhookChanged || signingSecret ||
+    useSignature !== settings.signsRequests || !sameNotificationPreferences(nextPreferences, settings.preferences)));
   const needSecret = useSignature && (!settings?.signsRequests || webhookChanged);
   const hasWebhook = Boolean(address || (settings?.configured && !settings.webhook));
-  const canSave = Boolean(settings && draft && dirty && hasWebhook && (!needSecret || signingSecret));
+  const canSave = Boolean(settings && nextPreferences && dirty && hasWebhook && (!needSecret || signingSecret));
   const cancelRemove = () => {
     if (pending.current) return;
     setRemoveOpen(false);
@@ -114,9 +73,13 @@ function useChannelPanel(channel: NotificationChannel) {
     feedback.clear();
     try {
       const result = await api<CommentNotificationSettings>(endpoint + (kind === "test" ? "/test" : ""), kind === "save" ? {
-        method: "PUT", body: JSON.stringify({ mentions: draft!.mentions, comments: draft!.comments, includeReplies: draft!.includeReplies,
-          shareDetails: true, ...(browserOrigin ? { linkOrigin: browserOrigin } : {}), ...(webhookChanged || !settings?.configured ? { webhook: address } : {}),
-          ...(!useSignature ? { secret: null } : signingSecret ? { secret: signingSecret } : {}) })
+        method: "PUT", body: JSON.stringify({
+          defaultLevel: nextPreferences!.defaultLevel, projectLevels: nextPreferences!.projectLevels,
+          includeReplies: nextPreferences!.includeReplies, shareDetails: true,
+          ...(browserOrigin ? { linkOrigin: browserOrigin } : {}),
+          ...(webhookChanged || !settings?.configured ? { webhook: address } : {}),
+          ...(!useSignature ? { secret: null } : signingSecret ? { secret: signingSecret } : {})
+        })
       } : { method: kind === "test" ? "POST" : "DELETE" });
       if (kind === "test") setSettings(result);
       else setFromServer(result);
@@ -129,6 +92,13 @@ function useChannelPanel(channel: NotificationChannel) {
     finally { pending.current = false; setOperation(null); }
   };
   const onSave = (event: FormEvent) => { event.preventDefault(); void run("save"); };
+
+  const overrideCount = draft && settings
+    ? settings.projects.filter(project => Object.hasOwn(draft.projectLevels, project.id) && draft.projectLevels[project.id] !== draft.defaultLevel).length
+    : 0;
+  const showReplies = Boolean(draft && settings && settings.projects.some(project => effectiveNotificationLevel(draft, project.id) === "comments"));
+  const allMuted = Boolean(draft && settings && settings.projects.every(project => effectiveNotificationLevel(draft, project.id) === "off"));
+  const allDefault = Boolean(draft && settings && settings.projects.every(project => effectiveNotificationLevel(draft, project.id) === "mentions"));
 
   const saveButton = <SaveButton className="dialog-action-button primary" type="submit" form={formId} saving={operation === "save"}
     disabled={busy || removeOpen || (!canSave && feedback.message !== "save")}
@@ -183,17 +153,54 @@ function useChannelPanel(channel: NotificationChannel) {
           </>}
         </div>
       </div>
-      <div className="notification-scopes">
-        <ScopeField label={t("notification.mentions")} settings={draft.mentions} projects={settings.projects} disabled={busy || removeOpen}
-          onChange={mentions => setDraft({ ...draft, mentions })} />
-        <ScopeField label={t("notification.comments")} settings={draft.comments} projects={settings.projects} disabled={busy || removeOpen}
-          onChange={comments => setDraft({ ...draft, comments })}
-          headerAction={<label className="notification-checkbox notification-replies" data-disabled={draft.comments.mode === "off" || undefined}>
-            <input type="checkbox" checked={draft.includeReplies} disabled={busy || removeOpen || draft.comments.mode === "off"}
-              onChange={event => setDraft({ ...draft, includeReplies: event.target.checked })} />
-            {t("notification.replies")}
-          </label>} />
-      </div>
+      <fieldset className="notification-rules" disabled={busy || removeOpen}>
+        <div className="notification-rules-header" data-empty={settings.projects.length === 0 ? "true" : undefined}>
+          <div className="notification-rules-title">
+            <span className="notification-scope-title">{t("notification.activeProjects")}</span>
+            {showReplies && <label className="notification-checkbox notification-replies">
+              <input type="checkbox" checked={draft.includeReplies}
+                onChange={event => setDraft({ ...draft, includeReplies: event.target.checked })} />
+              {t("notification.replies")}
+            </label>}
+          </div>
+          {settings.projects.length > 0 && <div className="notification-bulk-actions">
+            <button type="button" className="notification-bulk-button notification-reset-default" disabled={busy || removeOpen || allDefault}
+              onClick={() => setDraft({ ...draft, defaultLevel: "mentions", projectLevels: {}, includeReplies: false })}>
+              <RotateCcw size={13} aria-hidden />{t("notification.resetDefault")}
+            </button>
+            <button type="button" className="notification-bulk-button notification-mute-all" disabled={busy || removeOpen || allMuted}
+              onClick={() => setDraft({ ...draft, defaultLevel: "off", projectLevels: {}, includeReplies: false })}>
+              <BellOff size={13} aria-hidden />{t("notification.muteAll")}
+            </button>
+          </div>}
+        </div>
+        {settings.projects.length ? <div className="notification-project-list">
+          {settings.projects.map(project => {
+            const level = effectiveNotificationLevel(draft, project.id);
+            const hasOverride = Object.hasOwn(draft.projectLevels, project.id) && draft.projectLevels[project.id] !== draft.defaultLevel;
+            const atLimit = !hasOverride && overrideCount >= 250;
+            const rowId = `${formId}-project-${project.id}`;
+            return <div key={project.id} className="notification-project-row">
+              <label htmlFor={rowId} className="notification-project-label">
+                <ProjectIconAvatar projectName={project.name} icon={project.icon} color={project.iconColor} className="notification-project-icon" />
+                <span className="notification-project-name" title={project.name}>{project.name}</span>
+              </label>
+              <select id={rowId} className="notification-level-select" data-level={level} value={level}
+                onChange={event => {
+                  const next = event.target.value as NotificationLevel;
+                  const projectLevels = { ...draft.projectLevels };
+                  if (next === draft.defaultLevel) delete projectLevels[project.id];
+                  else projectLevels[project.id] = next;
+                  setDraft({ ...draft, projectLevels });
+                }}>
+                <option value="off" disabled={atLimit && draft.defaultLevel !== "off"}>{t("notification.off")}</option>
+                <option value="mentions" disabled={atLimit && draft.defaultLevel !== "mentions"}>{t("notification.levelMentions")}</option>
+                <option value="comments" disabled={atLimit && draft.defaultLevel !== "comments"}>{t("notification.levelComments")}</option>
+              </select>
+            </div>;
+          })}
+        </div> : <small className="notification-empty-projects">{t("notification.noProjects")}</small>}
+      </fieldset>
     </form>}
   </div>;
   return { content, busy, pending, saveButton, configured: Boolean(settings?.configured) };

@@ -47,7 +47,7 @@ beforeEach(async () => {
     if (url === "/api/me/mcp-tokens") return { status: { enabled: true, endpointPath: "/mcp" }, tokens: [], projects: [] } as never;
     if (url === "/api/me/feishu-notifications" || url === "/api/me/discord-notifications") return {
       configured: false, webhook: null, shareDetails: false, signsRequests: false, projects: [],
-      preferences: { mentions: { mode: "off", projectIds: [] }, comments: { mode: "off", projectIds: [] }, includeReplies: false, linkOrigin: "" }
+      preferences: { defaultLevel: "mentions", projectLevels: {}, includeReplies: false, linkOrigin: "" }
     } as never;
     throw new Error("Unexpected request " + url);
   });

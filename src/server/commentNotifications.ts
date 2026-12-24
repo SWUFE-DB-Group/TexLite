@@ -2,7 +2,9 @@ import { createCipheriv, createDecipheriv, createHmac, randomBytes } from "node:
 import fs from "node:fs";
 import path from "node:path";
 import { withBasePath } from "../shared/basePath.js";
-import type { NotificationChannel, NotificationDeliveryError, CommentNotificationSettings, NotificationPreferences, NotificationProjectChoice, NotificationScope } from "../shared/commentNotifications.js";
+import { defaultNotificationPreferences, effectiveNotificationLevel, isNotificationLevel, normalizeNotificationPreferences,
+  parseStoredNotificationPreferences, type NotificationChannel, type NotificationDeliveryError, type CommentNotificationSettings,
+  type NotificationLevel, type NotificationPreferences, type NotificationProjectChoice } from "../shared/commentNotifications.js";
 import type { CreatedCommentMention } from "./commentMentions.js";
 import type { Config } from "./config.js";
 import type { DatabaseConnection } from "./db.js";
@@ -18,7 +20,6 @@ interface SettingsRow {
 interface RecipientRow extends SettingsRow {
   user_id: string;
   channel: NotificationChannel;
-  archived: number;
   project: string;
   author: string | null;
   content: string;
@@ -112,16 +113,16 @@ function origin(value: unknown): string {
   throw httpError(400, "FEISHU_LINK_ORIGIN_INVALID");
 }
 
-function scope(value: unknown, accessible: Set<string>): NotificationScope {
-  const input = value as Partial<NotificationScope> | null;
-  if (!input || (input.mode !== "off" && input.mode !== "all" && input.mode !== "selected") ||
-    !Array.isArray(input.projectIds) || input.projectIds.length > 250 ||
-    input.projectIds.some(id => typeof id !== "string" || id.length > 128)) throw httpError(400, "REQUEST_INVALID");
-  return { mode: input.mode, projectIds: [...new Set(input.projectIds.filter(id => accessible.has(id)))] };
-}
-
-function matchesScope(subscription: NotificationScope, projectId: string, archived: boolean): boolean {
-  return subscription.mode === "all" || (subscription.mode === "selected" && !archived && subscription.projectIds.includes(projectId));
+function parseProjectLevels(value: unknown, accessible: Set<string>): Record<string, NotificationLevel> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw httpError(400, "REQUEST_INVALID");
+  const entries = Object.entries(value as Record<string, unknown>);
+  if (entries.length > 250) throw httpError(400, "REQUEST_INVALID");
+  const filtered: [string, NotificationLevel][] = [];
+  for (const [projectId, level] of entries) {
+    if (projectId.length === 0 || projectId.length > 128 || !isNotificationLevel(level)) throw httpError(400, "REQUEST_INVALID");
+    if (accessible.has(projectId)) filtered.push([projectId, level]);
+  }
+  return Object.fromEntries(filtered);
 }
 
 /** Use only the public Feishu custom-bot endpoint, and never forward redirects. */
@@ -183,8 +184,12 @@ export class CommentNotifications {
     const row = this.row(userId, channel);
     const projects = this.db.prepare<[string], NotificationProjectChoice>(`SELECT p.id, p.name, p.icon, p.icon_color AS iconColor
       FROM projects p JOIN users u ON u.id = ? WHERE ${projectAccessSql} AND ${activeProjectSql} ORDER BY p.name COLLATE NOCASE, p.id`).all(userId);
-    const preferences: NotificationPreferences = row ? JSON.parse(row.preferences) :
-      { mentions: { mode: "all", projectIds: [] }, comments: { mode: "off", projectIds: [] }, includeReplies: false, linkOrigin: "" };
+    const accessible = new Set(projects.map(project => project.id));
+    const stored = row ? parseStoredNotificationPreferences(JSON.parse(row.preferences)) : defaultNotificationPreferences();
+    const preferences = normalizeNotificationPreferences({
+      ...stored,
+      projectLevels: Object.fromEntries(Object.entries(stored.projectLevels).filter(([projectId]) => accessible.has(projectId)))
+    });
     let webhook: string | null = null;
     if (row) {
       try { webhook = unseal(this.config, userId, channel, row.connection).webhook; }
@@ -195,18 +200,20 @@ export class CommentNotifications {
 
   save(userId: string, input: unknown, channel: NotificationChannel, defaultOrigin?: string): CommentNotificationSettings {
     const data = input as Partial<NotificationPreferences> & { webhook?: unknown; secret?: unknown; shareDetails?: unknown } | null;
-    if (!data || typeof data.includeReplies !== "boolean" || (data.shareDetails !== undefined && typeof data.shareDetails !== "boolean")) {
+    if (!data || !isNotificationLevel(data.defaultLevel) || typeof data.includeReplies !== "boolean" ||
+      (data.shareDetails !== undefined && typeof data.shareDetails !== "boolean")) {
       throw httpError(400, "REQUEST_INVALID");
     }
     const current = this.settings(userId, channel);
     const accessible = new Set(current.projects.map(project => project.id));
-    const preferences: NotificationPreferences = {
-      mentions: scope(data.mentions, accessible), comments: scope(data.comments, accessible),
+    const preferences = normalizeNotificationPreferences({
+      defaultLevel: data.defaultLevel,
+      projectLevels: parseProjectLevels(data.projectLevels, accessible),
       includeReplies: data.includeReplies,
       linkOrigin: data.linkOrigin === undefined
         ? (current.preferences.linkOrigin || (defaultOrigin ? origin(defaultOrigin) : ""))
         : origin(data.linkOrigin)
-    };
+    });
     if ((data.webhook !== undefined && (typeof data.webhook !== "string" || !webhookPatterns[channel].test(data.webhook))) ||
       (data.secret !== undefined && data.secret !== null && (channel !== "feishu" || typeof data.secret !== "string" || !data.secret || data.secret.length > 256 || /[\p{Cc}\p{Cs}]/u.test(data.secret)))) {
       throw httpError(400, invalidWebhook[channel]);
@@ -277,9 +284,6 @@ export class CommentNotifications {
     try {
       recipients = this.db.prepare<[string, string, string | null, string | null, string], RecipientRow>(`
         SELECT s.user_id, s.channel, s.connection, s.preferences, s.share_details,
-          EXISTS (
-            SELECT 1 FROM user_project_archives archive WHERE archive.project_id = p.id AND archive.user_id = s.user_id
-          ) AS archived,
           p.name AS project,
           COALESCE(NULLIF(a.display_name, ''), a.username) AS author,
           COALESCE(r.content, c.content) AS content
@@ -290,7 +294,7 @@ export class CommentNotifications {
         LEFT JOIN comment_replies r ON r.id = ? AND r.comment_id = c.id
         LEFT JOIN users a ON a.id = CASE WHEN r.id IS NULL THEN c.author_id ELSE r.author_id END
         WHERE (? IS NULL OR r.id IS NOT NULL)
-          AND u.id <> ? AND u.disabled = 0 AND u.must_change_password = 0 AND ${projectAccessSql}
+          AND u.id <> ? AND u.disabled = 0 AND u.must_change_password = 0 AND ${projectAccessSql} AND ${activeProjectSql}
       `).all(event.projectId, event.commentId, replyId, replyId, event.authorId);
     } catch {
       this.warn();
@@ -302,15 +306,16 @@ export class CommentNotifications {
       const mentionId = mentionByUser.get(row.user_id);
       if (!includeActivity && !mentionId) continue;
       let preferences: NotificationPreferences;
-      try { preferences = JSON.parse(row.preferences) as NotificationPreferences; }
+      try { preferences = parseStoredNotificationPreferences(JSON.parse(row.preferences)); }
       catch { continue; }
-      const archived = Boolean(row.archived);
+      const level = effectiveNotificationLevel(preferences, event.projectId);
+      if (level === "off") continue;
       let kind: NotificationKind | null = null;
       let targetMentionId: string | undefined;
-      if (mentionId && matchesScope(preferences.mentions, event.projectId, archived)) {
+      if (mentionId) {
         kind = "mention";
         targetMentionId = mentionId;
-      } else if (includeActivity && (!replyId || preferences.includeReplies) && matchesScope(preferences.comments, event.projectId, archived)) {
+      } else if (includeActivity && level === "comments" && (!replyId || preferences.includeReplies)) {
         kind = replyId ? "reply" : "comment";
       }
       if (!kind) continue;

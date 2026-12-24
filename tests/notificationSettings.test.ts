@@ -2,14 +2,14 @@
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
-import { feishuNotificationsPath, notificationPaths, type CommentNotificationSettings } from "../src/shared/commentNotifications";
+import { feishuNotificationsPath, normalizeNotificationPreferences, notificationPaths, type CommentNotificationSettings } from "../src/shared/commentNotifications";
 import { api } from "../src/client/api";
 import { NotificationSettings } from "../src/client/NotificationSettings";
 import i18n from "../src/client/i18n";
 
 vi.mock("../src/client/api", async original => ({ ...await original<typeof import("../src/client/api")>(), api: vi.fn() }));
 
-it("saves independent subscription scopes, multiple chosen projects, and tests the saved connection", async () => {
+it("saves per-project notification levels, resets overrides, and tests the saved connection", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   await i18n.changeLanguage("en");
   const host = document.createElement("div");
@@ -17,7 +17,7 @@ it("saves independent subscription scopes, multiple chosen projects, and tests t
   const root = createRoot(host);
   let settings: CommentNotificationSettings = {
     configured: false, webhook: null, signsRequests: false, shareDetails: false,
-    preferences: { mentions: { mode: "all", projectIds: [] }, comments: { mode: "off", projectIds: [] }, includeReplies: false, linkOrigin: "" },
+    preferences: { defaultLevel: "mentions", projectLevels: {}, includeReplies: false, linkOrigin: "" },
     projects: [
       { id: "one", name: "Paper one", icon: "book-open", iconColor: "teal" },
       { id: "two", name: "Paper two", icon: "cpu", iconColor: "indigo" },
@@ -28,22 +28,27 @@ it("saves independent subscription scopes, multiple chosen projects, and tests t
   vi.mocked(api).mockImplementation(async (path, request) => {
     if (path === notificationPaths.discord) {
       if (request?.method === "PUT") {
-        const { mentions, comments, includeReplies, shareDetails, linkOrigin, webhook } = JSON.parse(String(request.body));
+        const { defaultLevel, projectLevels, includeReplies, shareDetails, linkOrigin, webhook } = JSON.parse(String(request.body));
         discord = { ...discord, configured: true, webhook: webhook ?? discord.webhook, shareDetails,
-          preferences: { mentions, comments, includeReplies, linkOrigin: linkOrigin ?? discord.preferences.linkOrigin } };
+          preferences: normalizeNotificationPreferences({ defaultLevel, projectLevels, includeReplies, linkOrigin: linkOrigin ?? discord.preferences.linkOrigin }) };
       }
       return discord as never;
     }
     if (request?.method === "PUT") {
-      const { mentions, comments, includeReplies, shareDetails, linkOrigin, webhook } = JSON.parse(String(request.body));
+      const { defaultLevel, projectLevels, includeReplies, shareDetails, linkOrigin, webhook } = JSON.parse(String(request.body));
       settings = { ...settings, configured: true, webhook: webhook ?? settings.webhook, shareDetails,
-        preferences: { mentions, comments, includeReplies, linkOrigin: linkOrigin ?? settings.preferences.linkOrigin } };
+        preferences: normalizeNotificationPreferences({ defaultLevel, projectLevels, includeReplies, linkOrigin: linkOrigin ?? settings.preferences.linkOrigin }) };
     }
-    if (request?.method === "DELETE") settings = { ...settings, configured: false, webhook: null, shareDetails: false };
+    if (request?.method === "DELETE") settings = { ...settings, configured: false, webhook: null, shareDetails: false,
+      preferences: { defaultLevel: "mentions", projectLevels: {}, includeReplies: false, linkOrigin: "" } };
     return settings as never;
   });
   const button = (name: string) => [...document.querySelectorAll<HTMLButtonElement>("button")].find(node => !node.closest("[hidden]") && node.textContent === name)!;
   const click = (item: HTMLElement) => act(async () => item.click());
+  const choose = (element: HTMLSelectElement, value: string) => act(async () => {
+    element.value = value;
+    element.dispatchEvent(new Event("change", { bubbles: true }));
+  });
   try {
     await act(async () => root.render(createElement(NotificationSettings)));
     const activePanel = () => document.querySelector<HTMLElement>('[role="tabpanel"]:not([hidden])')!;
@@ -57,62 +62,73 @@ it("saves independent subscription scopes, multiple chosen projects, and tests t
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(webhook, feishuUrl);
       webhook.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    const scopes = activePanel().querySelectorAll<HTMLSelectElement>(".notification-scope select");
-    expect(scopes[0].value).toBe("all");
-    expect(scopes[1].value).toBe("off");
-    const choose = (element: HTMLSelectElement, mode: string) => act(async () => {
-      element.value = mode;
-      element.dispatchEvent(new Event("change", { bubbles: true }));
-    });
-    const commentsFieldset = scopes[1].closest("fieldset")!;
-    expect(scopes[0].closest("fieldset")?.getAttribute("data-mode")).toBe("all");
-    expect(commentsFieldset.getAttribute("data-mode")).toBe("off");
-    const commentsHeader = commentsFieldset.querySelector(".notification-scope-header")!;
-    expect(commentsHeader.querySelector(".notification-scope-title")?.textContent).toBe("New comment");
-    expect(scopes[0].closest("fieldset")?.querySelector(".notification-scope-title")?.textContent).toBe("@mentions me");
-    const includeReplies = commentsHeader.querySelector<HTMLInputElement>('.notification-replies input[type="checkbox"]')!;
-    expect(includeReplies).not.toBeNull();
-    expect(includeReplies.disabled).toBe(true);
-    await choose(scopes[1], "selected");
-    expect(commentsFieldset.getAttribute("data-mode")).toBe("selected");
-    expect(includeReplies.disabled).toBe(false);
-    const projectChoices = activePanel().querySelectorAll<HTMLInputElement>(".notification-projects input");
-    const projectIcons = activePanel().querySelectorAll<HTMLElement>(".notification-projects .notification-project-icon");
+    const projectSelects = () => activePanel().querySelectorAll<HTMLSelectElement>(".notification-project-row select");
+    expect(activePanel().querySelector(".notification-default-row")).toBeNull();
+    expect(projectSelects()).toHaveLength(3);
+    expect(Array.from(projectSelects(), select => select.value)).toEqual(["mentions", "mentions", "mentions"]);
+    expect(Array.from(projectSelects()[0].options, option => option.textContent)).toEqual(["Off", "Only @mentions me", "All comments"]);
+    expect(activePanel().querySelector(".notification-replies")).toBeNull();
+    expect(button("Reset to default").disabled).toBe(true);
+    expect(button("Mute all").disabled).toBe(false);
+    const projectIcons = activePanel().querySelectorAll<HTMLElement>(".notification-project-row .notification-project-icon");
     expect(projectIcons).toHaveLength(3);
     expect(projectIcons[0].querySelector(".lucide-book-open")).not.toBeNull();
     expect(projectIcons[2].textContent).toBe("P");
-    await click(projectChoices[0]);
-    await click(projectChoices[2]);
-    const picker = button("Choose projects · 2 selected");
-    expect(picker.getAttribute("aria-expanded")).toBe("true");
-    await click(picker);
-    expect(picker.getAttribute("aria-expanded")).toBe("false");
+    // Setting Paper one to All comments and Paper three to Off reveals Include replies and enables Reset to default.
+    await choose(projectSelects()[0], "comments");
+    await choose(projectSelects()[2], "off");
+    expect(projectSelects()[0].getAttribute("data-level")).toBe("comments");
+    expect(projectSelects()[1].getAttribute("data-level")).toBe("mentions");
+    expect(projectSelects()[2].getAttribute("data-level")).toBe("off");
+    expect(button("Reset to default").disabled).toBe(false);
+    expect(activePanel().querySelector<HTMLInputElement>('.notification-replies input[type="checkbox"]')).not.toBeNull();
     await act(async () => button("Feishu").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true })));
     expect(button("Discord").getAttribute("aria-selected")).toBe("true");
     expect(document.activeElement).toBe(button("Discord"));
     expect(vi.mocked(api).mock.calls.some(([path]) => path === notificationPaths.discord)).toBe(true);
     expect(document.querySelector('[role="tabpanel"]:not([hidden]) input[type="url"]')?.getAttribute("placeholder")).toContain("discord.com");
     expect(activePanel().querySelector('.notification-status strong[data-configured="false"] .notification-channel-icon')?.getAttribute("data-channel")).toBe("discord");
+    // Discord: Mute all sets every active project to Off and disables Mute all; turning one project on to All comments reveals Include replies.
+    await click(button("Mute all"));
+    expect(Array.from(projectSelects(), select => select.value)).toEqual(["off", "off", "off"]);
+    expect(button("Mute all").disabled).toBe(true);
+    expect(activePanel().querySelector(".notification-replies")).toBeNull();
+    await choose(projectSelects()[1], "comments");
+    expect(button("Mute all").disabled).toBe(false);
+    const discordReplies = activePanel().querySelector<HTMLInputElement>('.notification-replies input[type="checkbox"]')!;
+    await click(discordReplies);
     const discordWebhook = activePanel().querySelector<HTMLInputElement>('input[type="url"]')!;
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(discordWebhook, "https://discord.com/api/webhooks/123456789/test-token");
       discordWebhook.dispatchEvent(new Event("input", { bubbles: true }));
     });
     await act(async () => document.getElementById(button("Save").getAttribute("form")!)!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    expect(discord.preferences).toMatchObject({ defaultLevel: "off", projectLevels: { two: "comments" }, includeReplies: true });
     expect(activePanel().querySelector('.notification-status strong[data-configured="true"] .notification-channel-icon')?.getAttribute("data-channel")).toBe("discord");
     expect(button("Discord").querySelector(".notification-tab-connected")).not.toBeNull();
     expect(button("Feishu").querySelector(".notification-tab-connected")).toBeNull();
     await click(button("Feishu"));
-    expect(picker.getAttribute("aria-expanded")).toBe("false");
-    await click(picker);
-    expect(Array.from(projectChoices, input => input.checked)).toEqual([true, false, true]);
+    expect(Array.from(projectSelects(), select => select.value)).toEqual(["comments", "mentions", "off"]);
     await act(async () => document.getElementById(button("Save").getAttribute("form")!)!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
     expect(settings.preferences).toMatchObject({
-      mentions: { mode: "all", projectIds: [] }, comments: { mode: "selected", projectIds: ["one", "three"] },
+      defaultLevel: "mentions", projectLevels: { one: "comments", three: "off" },
       linkOrigin: window.location.origin
     });
     expect(webhook.value).toBe(feishuUrl);
     expect(button("Saved")).toBeDefined();
+    // Mute all sets defaultLevel to off and clears overrides; Reset to default restores mentions for all active projects.
+    await click(button("Mute all"));
+    expect(Array.from(projectSelects(), select => select.value)).toEqual(["off", "off", "off"]);
+    expect(button("Mute all").disabled).toBe(true);
+    expect(button("Reset to default").disabled).toBe(false);
+    await act(async () => document.getElementById(button("Save").getAttribute("form")!)!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    expect(settings.preferences).toMatchObject({ defaultLevel: "off", projectLevels: {}, includeReplies: false });
+    await click(button("Reset to default"));
+    expect(Array.from(projectSelects(), select => select.value)).toEqual(["mentions", "mentions", "mentions"]);
+    expect(button("Reset to default").disabled).toBe(true);
+    expect(button("Mute all").disabled).toBe(false);
+    await act(async () => document.getElementById(button("Save").getAttribute("form")!)!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    expect(settings.preferences).toMatchObject({ defaultLevel: "mentions", projectLevels: {}, includeReplies: false });
     const webhookBox = webhook.closest<HTMLElement>(".notification-connection")!;
     expect(webhookBox.hidden).toBe(true);
     const toggle = button("View or edit webhook");

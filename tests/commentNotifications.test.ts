@@ -17,7 +17,7 @@ const webhook = "https://open.feishu.cn/open-apis/bot/v2/hook/fixture-webhook-12
 const discordWebhook = "https://discord.com/api/webhooks/123456789012345678/fixture-123456789012345678901234567890";
 const secret = "fake-secret-for-tests";
 const preferences = { linkOrigin: "http://localhost:3009", includeReplies: false,
-  mentions: { mode: "off", projectIds: [] }, comments: { mode: "off", projectIds: [] } };
+  defaultLevel: "off" as const, projectLevels: {} as Record<string, "off" | "mentions" | "comments"> };
 
 describe("comment notifications", () => {
   let root: string, config: Config, db: DatabaseConnection, app: FastifyInstance, worker: CommentNotifications;
@@ -87,7 +87,7 @@ describe("comment notifications", () => {
     });
     expect((await web("GET", endpoint)).json()).toMatchObject({
       configured: false, webhook: null,
-      preferences: { mentions: { mode: "all", projectIds: [] }, comments: { mode: "off", projectIds: [] }, includeReplies: false, linkOrigin: "" }
+      preferences: { defaultLevel: "mentions", projectLevels: {}, includeReplies: false, linkOrigin: "" }
     });
     const rawSettings = JSON.stringify(db.prepare("SELECT * FROM notification_settings").all());
     expect(rawSettings).not.toContain(webhook);
@@ -97,7 +97,7 @@ describe("comment notifications", () => {
     expect(tested.statusCode, tested.body).toBe(200);
     // Saving from a browser origin without an explicit linkOrigin captures the validated request origin.
     const fromBrowser = await web("PUT", notificationPaths.discord, "reader",
-      { mentions: { mode: "all", projectIds: [] }, comments: { mode: "off", projectIds: [] }, includeReplies: false, shareDetails: true, webhook: discordWebhook },
+      { defaultLevel: "mentions", projectLevels: {}, includeReplies: false, shareDetails: true, webhook: discordWebhook },
       { host: "tex.example.com", "x-forwarded-proto": "https", origin: "https://tex.example.com", "accept-language": "zh" });
     expect(fromBrowser.statusCode, fromBrowser.body).toBe(200);
     expect(fromBrowser.json<CommentNotificationSettings>().preferences.linkOrigin).toBe("https://tex.example.com");
@@ -111,34 +111,73 @@ describe("comment notifications", () => {
     expect((await web("POST", endpoint + "/test", "reader")).statusCode).toBe(429);
   });
 
-  it("honors multiple projects, gives mentions priority, and sends the reply author's own text", async () => {
-    const [a, b, c] = [await project("A"), await project("B"), await project("C")];
-    const saved = await save({ mentions: { mode: "all", projectIds: [] }, comments: { mode: "selected", projectIds: [a, b] } });
+  it("honors per-project levels, mutes overridden projects, gives mentions priority, and sends the reply author's own text", async () => {
+    const [a, b, c, d] = [await project("A"), await project("B"), await project("C"), await project("D")];
+    const saved = await save({ defaultLevel: "mentions", projectLevels: { [a]: "comments", [b]: "comments", [c]: "off" } });
     expect(saved.statusCode, saved.body).toBe(200);
     await comment(a, "Private manuscript note @reader");
     const thread = await comment(b, "Private normal comment");
-    await comment(c, "Unsubscribed notification");
+    await comment(c, "Muted project mention @reader");
+    await comment(d, "Default mentions-only comment");
+    await comment(d, "Default mentions-only ping @reader");
     await comment(b, "My own comment", "reader");
     const replyPath = `/api/projects/${b}/comments/${thread}/replies`;
     expect((await web("POST", replyPath, "author", { content: "Normal private reply" })).statusCode).toBe(201);
     expect((await web("POST", replyPath, "author", { content: "Another private reply @reader" })).statusCode).toBe(201);
     await worker.flush();
     const messages = requestText();
-    expect(messages).toHaveLength(3);
-    expect(messages.filter(message => message.includes("mentioned"))).toHaveLength(2);
+    expect(messages).toHaveLength(4);
+    expect(messages.filter(message => message.includes("mentioned"))).toHaveLength(3);
     expect(messages.find(message => message.includes("new TexLite comment"))).toContain("http://localhost:3009/texlite/project/" + b);
     expect(messages.find(message => message.includes(a))).toContain("?mention=");
     expect(messages.find(message => message.includes("Another private reply"))).toContain("Project: B\nFrom: author\nPreview: Another private reply @reader");
     expect(messages.find(message => message.includes("new TexLite comment"))).toContain("Preview: Private normal comment");
     expect(messages.join()).not.toContain("Normal private reply");
+    expect(messages.join()).not.toContain("Muted project mention");
+    expect(messages.join()).not.toContain("Default mentions-only comment");
   });
 
-  it("hides archived projects from the picker, includes them under all-project mode, and enforces current membership", async () => {
+  it("normalizes redundant overrides and upgrades legacy stored scope preferences on read and delivery", async () => {
+    const [a, b] = [await project("Alpha"), await project("Beta")];
+    const saved = await save({
+      defaultLevel: "mentions",
+      projectLevels: { [a]: "mentions", [b]: "off" },
+      includeReplies: true
+    });
+    expect(saved.statusCode, saved.body).toBe(200);
+    expect(saved.json<CommentNotificationSettings>().preferences).toMatchObject({
+      defaultLevel: "mentions",
+      projectLevels: { [b]: "off" },
+      includeReplies: false
+    });
+    // Legacy rows saved with `{ mentions, comments }` upgrade cleanly on read and delivery.
+    db.prepare("UPDATE notification_settings SET preferences = ? WHERE user_id = 'reader' AND channel = 'feishu'")
+      .run(JSON.stringify({ mentions: { mode: "all", projectIds: [] }, comments: { mode: "selected", projectIds: [a] }, includeReplies: true, linkOrigin: "http://localhost:3009" }));
+    expect((await web("GET", endpoint, "reader")).json<CommentNotificationSettings>().preferences).toMatchObject({
+      defaultLevel: "mentions",
+      projectLevels: { [a]: "comments" },
+      includeReplies: true
+    });
+    feishu.mockClear();
+    const alphaThread = await comment(a, "Legacy upgraded comment");
+    expect((await web("PATCH", `/api/projects/${a}/comments/${alphaThread}`, "author", { expectedContent: "Legacy upgraded comment", content: "Now @reader" })).statusCode).toBe(200);
+    await comment(b, "Non-mention on Beta");
+    await worker.flush();
+    expect(requestText()).toHaveLength(2);
+    expect(requestText().some(message => message.includes("new TexLite comment"))).toBe(true);
+    expect(requestText().some(message => message.includes("mentioned") && message.includes("?mention="))).toBe(true);
+  });
+
+  it("only notifies for active projects, skips archived ones, and enforces current membership", async () => {
     const id = await project("Archived");
+    await save({ defaultLevel: "comments", projectLevels: {} });
     expect((await web("PUT", `/api/projects/${id}/archive`, "reader")).statusCode).toBe(200);
-    const saved = await save({ comments: { mode: "all", projectIds: [] } });
-    expect(saved.json<CommentNotificationSettings>().projects).toEqual([]);
-    await comment(id, "Event for all projects");
+    expect((await web("GET", endpoint, "reader")).json<CommentNotificationSettings>().projects).toEqual([]);
+    await comment(id, "Muted while archived @reader");
+    await worker.flush();
+    expect(feishu).not.toHaveBeenCalled();
+    expect((await web("DELETE", `/api/projects/${id}/archive`, "reader")).statusCode).toBe(200);
+    await comment(id, "Active again");
     await worker.flush();
     expect(feishu).toHaveBeenCalledTimes(1);
     db.prepare("DELETE FROM project_members WHERE project_id = ? AND user_id = 'reader'").run(id);
@@ -149,7 +188,7 @@ describe("comment notifications", () => {
 
   it("notifies edits only for newly added mentions and drops failed deliveries without retrying or persisting jobs", async () => {
     const id = await project("Paper");
-    await save({ mentions: { mode: "selected", projectIds: [id] } });
+    await save({ defaultLevel: "off", projectLevels: { [id]: "mentions" } });
     const thread = await comment(id, "Original");
     await worker.flush();
     expect(feishu).not.toHaveBeenCalled();
@@ -170,8 +209,7 @@ describe("comment notifications", () => {
     const id = await project("New paper");
     const other = await project("Other paper");
     const route = notificationPaths.discord;
-    const scope = { mode: "selected", projectIds: [id] };
-    const discordSettings = { ...preferences, linkOrigin: "", shareDetails: true, comments: scope, mentions: scope, webhook: discordWebhook };
+    const discordSettings = { ...preferences, linkOrigin: "", shareDetails: true, defaultLevel: "off" as const, projectLevels: { [id]: "comments" as const }, webhook: discordWebhook };
     for (const url of [webhook, discordWebhook.replace("discord.com", "discord.com.example"), discordWebhook + "?thread_id=1", discordWebhook.replace("https://", "https://user@")]) {
       expect((await web("PUT", route, "reader", { ...discordSettings, webhook: url })).json().code).toBe("DISCORD_WEBHOOK_INVALID");
     }
@@ -181,7 +219,7 @@ describe("comment notifications", () => {
     expect(saved.json<CommentNotificationSettings>().webhook).toBe(discordWebhook);
     expect(JSON.stringify(db.prepare("SELECT * FROM notification_settings").all())).not.toContain(discordWebhook);
     expect((await web("POST", route + "/test", "reader")).statusCode).toBe(200);
-    await save({ comments: { mode: "all", projectIds: [] } });
+    await save({ defaultLevel: "comments", projectLevels: {} });
     discord.mockClear();
     await comment(other, "Feishu only");
     const prefix = "@reader @everyone " + "👍🏽".repeat(32);
@@ -208,19 +246,18 @@ describe("comment notifications", () => {
 
   it("keeps existing Feishu messages minimal until detail sharing is confirmed", async () => {
     const id = await project("Private paper");
-    const comments = { mode: "all", projectIds: [] };
-    await save({ shareDetails: false, comments });
+    await save({ shareDetails: false, defaultLevel: "comments", projectLevels: {} });
     await comment(id, "No preview yet");
     await worker.flush();
     expect(requestText()[0]).not.toMatch(/Private paper|No preview yet/);
-    expect((await web("PUT", endpoint, "reader", { ...preferences, shareDetails: true, comments })).statusCode).toBe(200);
+    expect((await web("PUT", endpoint, "reader", { ...preferences, shareDetails: true, defaultLevel: "comments", projectLevels: {} })).statusCode).toBe(200);
     await comment(id, 'Preview with <at user_id="all">');
     await worker.flush();
     expect(requestText()[1]).toContain('Project: Private paper\nFrom: author\nPreview: Preview with ＜at user_id="all"＞');
   });
 
   it("preserves encrypted Feishu settings and drops legacy delivery tables when opening a v44 database", async () => {
-    await save({ shareDetails: false, comments: { mode: "all", projectIds: [] } });
+    await save({ shareDetails: false, defaultLevel: "comments", projectLevels: {} });
     db.exec(`
       CREATE TABLE feishu_notification_settings AS
         SELECT user_id, connection, preferences, 'zh' AS locale, signs_requests, NULL AS last_sent_at, NULL AS last_error FROM notification_settings;
@@ -242,7 +279,7 @@ describe("comment notifications", () => {
   });
 
   it("upgrades a v45 database by adding share_details and dropping locale, jobs, and delivery history columns", async () => {
-    await save({ shareDetails: false, comments: { mode: "all", projectIds: [] } });
+    await save({ shareDetails: false, defaultLevel: "comments", projectLevels: {} });
     db.exec(`
       CREATE TABLE legacy_v45_settings AS
         SELECT user_id, channel, connection, preferences, 'zh' AS locale, signs_requests, '2026-01-01' AS last_sent_at, 'FEISHU_CONNECTION_FAILED' AS last_error FROM notification_settings;
@@ -272,7 +309,7 @@ describe("comment notifications", () => {
       expect(hasJobsTable(upgraded)).toBe(false);
       expect(notificationColumns(upgraded)).toEqual(["user_id", "channel", "connection", "preferences", "signs_requests", "share_details"]);
       expect(upgradedWorker.settings("reader", "feishu")).toMatchObject({ configured: true, webhook, shareDetails: false });
-      const updated = upgradedWorker.save("reader", { ...preferences, shareDetails: true, comments: { mode: "all", projectIds: [] } }, "feishu");
+      const updated = upgradedWorker.save("reader", { ...preferences, shareDetails: true, defaultLevel: "comments", projectLevels: {} }, "feishu");
       expect(updated).toMatchObject({ configured: true, webhook, shareDetails: true });
     } finally { await upgradedWorker.close(); upgraded.close(); }
     const reopened = openDatabase(config);

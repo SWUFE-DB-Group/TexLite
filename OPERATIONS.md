@@ -655,13 +655,16 @@ both notification types are off. No inbound callback or public TexLite address
 is needed: the TexLite server only needs outbound HTTPS access to
 `discord.com` or `open.feishu.cn`.
 
-Set separate scopes for direct mentions and new project comments: **Off**,
-**All accessible projects** (including archived projects and projects you gain
-access to later), or **Selected active projects** (select one or more). Replies
-that explicitly mention you follow the mention scope. For other replies,
-enable **Include replies**. TexLite skips your own activity and sends just the
-mention to that destination if the same comment matches both scopes. An edit only notifies newly
-added mentions. Agent review drafts are private until published.
+Choose a notification level for each active project: **Off**, **Only @mentions
+me** (default for new active projects), or **All comments**, or use **Reset to
+default** / **Mute all** to set every active project at once. Only active
+projects send notifications; archiving a project stops its notifications.
+Replies that explicitly mention you notify whenever a project is set to **Only
+@mentions me** or **All comments**; enable **Include replies** to receive other
+replies on projects set to **All comments**. TexLite skips your own activity and
+sends just one mention notification when a comment both mentions you and matches
+**All comments**. An edit only notifies newly added mentions. Agent review
+drafts are private until published.
 
 Messages go to the configured channel or group, not to a private chat. Use a
 destination appropriate for the projects you follow: its members can see the
