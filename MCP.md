@@ -116,8 +116,8 @@ configuration.
   project IDs, then pass a `projectId` to each project or file tool.
 
 Both modes inherit the account's current permission on each project. Read-only
-members can read comments, inspect builds, and download permitted artifacts.
-Editors and owners can also compile and modify supported files. Only the project owner can change
+members can read threads, preview source comments, inspect builds, and download permitted artifacts.
+Editors and owners can also publish top-level comments, compile, and modify supported files. Only the project owner can change
 the configured main document. Changing or revoking project access also changes
 what the token can do. There is no separate token write setting.
 
@@ -145,6 +145,8 @@ write access automatically.
 | `edit_file` | Applies exact, nonoverlapping replacements in a file. Requires `path`, the `expectedVersion` returned by `read_file`, `edits` with `oldText` and `newText`, and `idempotencyKey`. Each `oldText` must match exactly once. |
 | `list_comments` | Lists published comment excerpts and reply counts, newest first. Optional `file` narrows the query. `status` defaults to `open`; use `resolved` or `all` for older discussions. Follow `nextCursor` with the same filters, even if a page is empty. |
 | `get_comment_thread` | Reads the comment, its current source location when available, and its replies. Follow `nextCursor` with the same `commentId` to continue reading replies. |
+| `draft_comments` | Validates proposed top-level comments against current source and returns a private list of drafts with IDs. The default maximum is 20. Set `limit` to a number from 1 to 100 for this review. |
+| `publish_comments` | Publishes selected drafts as top-level source comments. Requires `reviewId`, a nonempty list of distinct `draftIds`, and an `idempotencyKey`. |
 
 Use a fresh idempotency key for a new write, even when switching projects. For
 a lost response, retry the same request with the same key. If the result is
@@ -154,11 +156,70 @@ line endings to LF and return up to 64 KiB of text per response. Text tools
 accept files up to 1 MiB, or the configured editor limit if lower. Each token
 supports up to 2,000 distinct writes; rotate it if it reaches the limit.
 
-### Read comments
+### Draft and publish top-level comments
 
-External MCP clients can only read published project comments. Neither a
-project owner nor an editor can create, reply to, edit, resolve, or delete
-comments using an MCP token. Use the TexLite workspace for these actions.
+Call `draft_comments` before `publish_comments`. The server accepts only IDs
+from an existing review for the same token and project. You cannot supply new
+comment text at publication time.
+
+Try asking your agent, “Review the methods in main.tex. Show me up to five
+comments with the quoted text. Wait for my approval before publishing.”
+Then ask, “Publish comments 2 and 4 from that preview.”
+
+1. The external agent reads the source with `read_file` and drafts the comments.
+   TexLite does not invoke a model. If there are no findings, report that and stop.
+2. Call `draft_comments` with the proposals. Copy `version` from each file's
+   `read_file` result into `expectedVersion`. For an account token, also pass
+   `projectId` at the top level on both calls.
+
+   ```json
+   {
+     "limit": 5,
+     "drafts": [
+       {
+         "path": "main.tex",
+         "expectedVersion": "<version from read_file>",
+         "line": 42,
+         "quote": "We excluded outliers",
+         "content": "Which threshold did you use to identify outliers?"
+       }
+     ]
+   }
+   ```
+
+   Quote exact source text (up to 600 characters). The optional one-based starting
+   `line` disambiguates repeated text. If it repeats on that line, use a longer
+   quote. Each comment can contain up to 1,500 characters. A preview can cover
+   up to 8 MiB of source files. Over-limit batches are rejected in full.
+3. Show the returned drafts in order, with numbers, locations, quotes and content.
+   Wait for approval in the MCP client. Previewing creates no project comments,
+   mentions or notifications. Drafts stay in server memory for up to 30 minutes
+   and disappear on restart. New previews evict the oldest after eight per token
+   or 64 server-wide.
+4. Call `publish_comments` using the same token and project. Send only the IDs
+   the user approved. To change the wording, preview again first.
+
+   ```json
+   {
+     "reviewId": "<reviewId from draft_comments>",
+     "draftIds": ["<approved draftId>"],
+     "idempotencyKey": "methods-review-1"
+   }
+   ```
+
+   TexLite checks current edit access and the versions of all selected files.
+   If the source is unavailable or the quote no longer matches its original
+   position, the entire batch fails with `ANCHOR_LOST`. Other changes to a
+   selected file cause `VERSION_CONFLICT`. Tell the user which file and original
+   line were affected and that nothing was published. Reread the source,
+   call `draft_comments` again and obtain fresh approval before publishing.
+   Comments appear under the token owner's name and can trigger normal
+   mention notifications. Unselected drafts remain available until expiry.
+   User confirmation happens in the MCP client. Configure approval for
+   `publish_comments` there if you require an explicit prompt on every call.
+
+Existing replies remain readable. Use the workspace to reply, edit, resolve,
+or delete comments.
 
 ### Compile and download
 

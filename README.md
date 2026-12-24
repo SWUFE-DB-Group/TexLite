@@ -121,7 +121,7 @@ a narrower self-hosted use case:
   several functionalities, such as source comments, are [Server Pro features](https://docs.overleaf.com/on-premises/user-and-project-management/roles-and-permissions).
   _If you do not mind a heftier Docker image, [we have one ready too](#docker-deployment) :)_
 - TexLite can run host-installed Coding Agent CLIs (e.g., Claude Code, Codex, OpenCode, or Antigravity) directly in a project terminal. Agents can inspect and edit project files, while the team chooses the models and workflows; this goes beyond a built-in AI chat interface.
-- External agents can [connect over MCP](MCP.md) to work with source files, read inline comment threads, compile, and download PDFs or submission ZIPs. Tokens can cover one project or all accessible projects, with the user's current project permissions.
+- External agents can [connect over MCP](MCP.md) to work with source files, read threads, preview and publish top-level source comments, compile, and download PDFs or submission ZIPs. Tokens can cover one project or all accessible projects, with the user's current project permissions.
 
 Self-hosting does not make every document compile faster: that still depends on
 the host and the document. It does give the team control over capacity, TeX

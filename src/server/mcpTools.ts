@@ -1,6 +1,9 @@
+import { agentReviewCommentLimit } from "../shared/agentCommentReview.js";
+import type { CommentNotifications } from "./commentNotifications.js";
+import { McpCommentReviews } from "./mcpCommentReviews.js";
 import fs from "node:fs";
 import path from "node:path";
-import { isTextContent, resourceFileKind } from "../shared/fileTypes.js";
+import { resourceFileKind } from "../shared/fileTypes.js";
 import { isCollaborativeTextFile, maxCollaborativeFileBytes } from "./collaboration.js";
 import { availablePdf, compileMainFile, readCompileRun } from "./compileArtifacts.js";
 import { loadSubmissionBuild, submissionFilename } from "./compileSubmission.js";
@@ -11,7 +14,7 @@ import { validateMainDocument } from "./latexRoot.js";
 import { artifactDownloadPath, compileRunIdPattern, findMcpPdf, mcpPdfFilename, requireMcpSubmissionPaths } from "./mcpArtifacts.js";
 import { getMcpCommentThread, listMcpComments, maxCommentPage } from "./mcpComments.js";
 import { visibleMcpName as visibleName, visibleMcpPath } from "./mcpPaths.js";
-import { maxMcpSourceBytes as maxFileBytes, mcpSourceVersion as version } from "./mcpSource.js";
+import { fileStat, maxMcpSourceBytes as maxFileBytes, safeText, mcpSourceVersion as version } from "./mcpSource.js";
 import { McpToolError, type McpIdentity, type McpTokens } from "./mcpTokens.js";
 import { finishMcpWrite, replayMcpWrite, reserveMcpWrite, uncertainMcpWrite } from "./mcpWriteReceipts.js";
 import { createProjectTextFile, type ProjectFileCreationContext } from "./projectFileCreate.js";
@@ -37,6 +40,10 @@ const runIdSchema = { ...string(36, 36), pattern: compileRunIdPattern.source };
 const idempotencyKey = { ...string(128), pattern: "^[A-Za-z0-9_-]+$" };
 const sourceVersionSchema = { ...string(64, 64), pattern: "^[a-f0-9]{64}$" };
 const commentCursor = string(8192);
+const defaultDrafts = 20;
+const maxDrafts = 100;
+const draftSchema = object({ path: sourcePath, expectedVersion: sourceVersionSchema, quote: string(600),
+  line: integer(maxFileBytes + 1), content: string(agentReviewCommentLimit) }, ["path", "expectedVersion", "quote", "content"]);
 const tools = {
   list_projects: { description: "List projects this account can currently access, with IDs and current permissions. Use nextCursor for the next page.",
     inputSchema: object({ cursor: string(128), limit: integer(100) }), write: false },
@@ -61,6 +68,12 @@ const tools = {
     inputSchema: object({ file: sourcePath, status: { enum: ["open", "resolved", "all"] }, cursor: commentCursor, limit: integer(maxCommentPage) }), write: false },
   get_comment_thread: { description: "Read a published comment, its current anchor location (if still attached), and replies in time order. Use nextCursor to continue the replies.",
     inputSchema: object({ commentId: string(128), cursor: commentCursor, limit: integer(maxCommentPage) }, ["commentId"]), write: false },
+  draft_comments: { description: "Prepare new top-level source comment drafts for user review without publishing them. Supply up to 20 by default (no replies). Set limit only if the user requests another maximum (1-100). Use exact source quotes and expectedVersion from read_file. For repeated quotes specify the 1-based starting line. Show the numbered preview and wait for explicit user approval before calling publish_comments. No comments or notifications are sent.",
+    inputSchema: object({ drafts: { type: "array", items: draftSchema, minItems: 1, maxItems: maxDrafts },
+      limit: { ...integer(maxDrafts), default: defaultDrafts } }, ["drafts"]), write: false },
+  publish_comments: { description: "Call draft_comments first. Publish only user-approved draft IDs from that review within 30 minutes using the same token and project. Direct comment text is rejected. On ANCHOR_LOST or VERSION_CONFLICT, inform the user and obtain approval for new drafts. Requires edit permission. Posts top-level comments as the token owner and may notify mentioned users. Retry with the same idempotencyKey.",
+    inputSchema: object({ reviewId: string(36, 36), draftIds: { type: "array", items: string(36, 36), uniqueItems: true,
+      minItems: 1, maxItems: maxDrafts }, idempotencyKey }, ["reviewId", "draftIds", "idempotencyKey"]), write: true },
   create_file: { description: "Create a new UTF-8 source file in an existing directory. Requires project edit permission. Never overwrites a file. Reuse the same idempotencyKey only when retrying the same request.",
     inputSchema: object({ path: sourcePath, content: string(maxFileBytes, 0), idempotencyKey }, ["path", "content", "idempotencyKey"]), write: true },
   edit_file: { description: "Apply unique, nonoverlapping exact text replacements to the version returned by read_file. Requires project edit permission. After a conflict, read the file again before deciding whether to retry.",
@@ -110,30 +123,12 @@ function boundedLog(log: string, offset?: number) {
 }
 
 export interface McpToolContext extends ProjectFileCreationContext, ProjectCompileContext {
+  notifications: CommentNotifications;
   refreshAgentContext: (projectId: string) => Promise<void>;
 }
 
 function requireTextPath(relative: string): void {
   if (!isCollaborativeTextFile(relative)) throw new McpToolError("UNSUPPORTED_FILE", "This path is not a supported text file.");
-}
-
-function safeText(text: string, limit: number): string {
-  if (Buffer.byteLength(text) > limit) throw new McpToolError("FILE_TOO_LARGE", "The text exceeds the MCP size limit.");
-  if (/\p{Surrogate}/u.test(text) || !isTextContent(Buffer.from(text))) {
-    throw new McpToolError("UNSUPPORTED_FILE", "Only UTF-8 text is supported.");
-  }
-  return editorText(text);
-}
-
-function fileStat(absolute: string): fs.Stats {
-  try {
-    const stat = fs.lstatSync(absolute);
-    if (stat.isSymbolicLink()) throw new McpToolError("INVALID_PATH", "Symbolic links are not available through MCP.");
-    return stat;
-  } catch (error) {
-    if (isMissingPathError(error)) throw new McpToolError("NOT_FOUND", "The source path does not exist.");
-    throw error;
-  }
 }
 
 function takeLines(content: string, startLine: number, endLine: number, startColumn: number): JsonObject {
@@ -179,6 +174,7 @@ function takeLines(content: string, startLine: number, endLine: number, startCol
 }
 
 export class McpTools {
+  private readonly reviews = new McpCommentReviews();
   private activeCompiles = 0;
 
   constructor(private readonly context: McpToolContext, private readonly tokens: McpTokens, private readonly audit: Audit,
@@ -198,7 +194,7 @@ export class McpTools {
           projectId: { ...string(128), description: "Project ID returned by list_projects." }, ...inputSchema.properties
         }, ["projectId", ...inputSchema.required]) : inputSchema,
         annotations: { readOnlyHint: !write, destructiveHint: name === "edit_file" || name === "set_main_document",
-          idempotentHint: name !== "compile_project", openWorldHint: false }
+          idempotentHint: name !== "compile_project", openWorldHint: name === "publish_comments" }
       }));
   }
 
@@ -233,7 +229,35 @@ export class McpTools {
       if (name === "get_project") {
         audit("ok");
         return { id: project.id, name: project.name, mainFile: project.main_file, engine: project.engine,
-          permission: project.permission, scopes: [...(canEdit(project) ? ["files:read", "files:write"] : ["files:read"]), "comments:read"] };
+          permission: project.permission, scopes: [...(canEdit(project) ? ["files:read", "files:write"] : ["files:read"]), "comments:read", ...(canEdit(project) ? ["comments:write"] : [])] };
+      }
+      if (name === "draft_comments") {
+        const limit = boundedInteger(args.limit, "limit", maxDrafts, defaultDrafts);
+        if (!Array.isArray(args.drafts) || !args.drafts.length || args.drafts.length > limit) {
+          invalid("Provide between 1 and " + limit + " drafts.");
+        }
+        const drafts = args.drafts.map(draft => {
+          if (!jsonObject(draft) || Object.keys(draft).some(key => !Object.hasOwn(draftSchema.properties, key))) invalid("Invalid draft.");
+          const path = relativePath(draft.path, "path");
+          requireTextPath(path);
+          const quote = editorText(limitedString(draft.quote, "quote", 600));
+          const content = limitedString(draft.content, "content", agentReviewCommentLimit).trim();
+          if (!quote.trim() || !content || content.includes("\0")) invalid("Provide a nonempty quote and comment.");
+          return { path, quote, content, expectedVersion: requireVersion(draft.expectedVersion, "expectedVersion"),
+            line: draft.line === undefined ? undefined : boundedInteger(draft.line, "line", maxFileBytes + 1, 1) };
+        });
+        const result = await this.reviews.preview(this.context, identity, targetId, drafts, limit, preflight);
+        audit("ok");
+        return result;
+      }
+      if (name === "publish_comments") {
+        const reviewId = limitedString(args.reviewId, "reviewId", 36);
+        if (!Array.isArray(args.draftIds) || !args.draftIds.length || args.draftIds.length > maxDrafts) invalid("Select drafts to publish.");
+        const ids = args.draftIds.map(id => limitedString(id, "draftId", 36));
+        if (new Set(ids).size !== ids.length) invalid("Duplicate draft ID.");
+        const result = await this.reviews.publish(this.context, identity, targetId, reviewId, ids, requireIdempotencyKey(args.idempotencyKey), preflight);
+        audit(result.replayed ? "replayed" : "ok");
+        return result;
       }
       if (name === "list_comments" || name === "get_comment_thread") {
         const paging = { cursor: args.cursor === undefined ? undefined : limitedString(args.cursor, "cursor", 8192),

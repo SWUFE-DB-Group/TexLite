@@ -203,7 +203,7 @@ describe("MCP integration", () => {
     const list = (await (await rpc(read.token, "tools/list")).json()).result.tools;
     expect(list.map((tool: { name: string }) => tool.name)).toEqual([
       "get_project", "get_compile_status", "download_pdf", "download_submission_package", "list_files", "read_file",
-      "list_comments", "get_comment_thread"
+      "list_comments", "get_comment_thread", "draft_comments"
     ]);
     expect((await rpc(null, "ping")).status).toBe(401);
     expect((await rpc(null, "ping", {}, { headers: { cookie: cookies.get("owner")! } })).status).toBe(401);
@@ -370,7 +370,7 @@ describe("MCP integration", () => {
     expect((await web("DELETE", personal + "/" + writer.info.id, "outsider")).statusCode).toBe(404);
     expect((await web("DELETE", "/api/admin/mcp-tokens/" + writer.info.id, "outsider")).statusCode).toBe(403);
     expect(await call(writer.token, "get_project")).toMatchObject({ id: projectId, name: "MCP paper",
-      scopes: ["files:read", "files:write", "comments:read"] });
+      scopes: ["files:read", "files:write", "comments:read", "comments:write"] });
     expect(await call(writer.token, "get_project", { projectId: otherProject })).toMatchObject({ code: "INVALID_ARGUMENT" });
     member("read");
     expect(await call(writer.token, "create_file", { path: "denied.tex", content: "", idempotencyKey: "downgrade" })).toMatchObject({ code: "FORBIDDEN" });
@@ -557,7 +557,115 @@ describe("MCP integration", () => {
     expect(await call(write, "edit_file", alternatives[winner])).toEqual({ ...results[winner], replayed: true });
   });
 
-  it("never lets external MCP tokens post native comments, even as a project owner", async () => {
+  it("requires a prior draft_comments review even for an owner", async () => {
+    await enable();
+    const { token: owner } = await token();
+    const signals = vi.spyOn(CollaborationService.prototype, "signalComments");
+    const direct = { drafts: [{ path: "main.tex", quote: "Example", content: "Explain?" }], idempotencyKey: "direct" };
+    expect(await call(owner, "publish_comments", direct)).toMatchObject({ code: "INVALID_ARGUMENT" });
+    const unknown = { reviewId: crypto.randomUUID(), draftIds: [crypto.randomUUID()], idempotencyKey: "unknown" };
+    expect(await call(owner, "publish_comments", unknown)).toMatchObject({ code: "REVIEW_NOT_FOUND" });
+    expect(signals).not.toHaveBeenCalled();
+    expect((await call(owner, "list_comments")).comments).toEqual([]);
+  });
+
+  it("previews top-level comments privately and publishes only the selected drafts once", async () => {
+    await enable();
+    member("edit");
+    const { token: writer } = await token("member");
+    const { token: other } = await token("member");
+    const path = "main.tex";
+    fs.writeFileSync(source(path), "First claim\r\n🌍 claim\r\n");
+    const expectedVersion = (await call(writer, "read_file", { path })).version;
+    const proposal = { path, expectedVersion, quote: "claim", content: "@owner Add evidence?" };
+    const drafts = [{ ...proposal, line: 1 }, { ...proposal, line: 2 }];
+    const signals = vi.spyOn(CollaborationService.prototype, "signalComments");
+    const url = "/api/projects/" + projectId;
+    expect(await call(writer, "draft_comments", { drafts: [proposal] })).toMatchObject({ code: "AMBIGUOUS_MATCH" });
+    expect(await call(writer, "draft_comments", { drafts: [{ ...drafts[0], parentId: "x" }] })).toMatchObject({ code: "INVALID_ARGUMENT" });
+    const preview = await call(writer, "draft_comments", { drafts });
+    expect(preview).toMatchObject({ limit: 20, drafts: [{ line: 1, column: 7 }, { line: 2, column: 3 }] });
+    expect(signals).not.toHaveBeenCalled();
+    expect((await call(writer, "list_comments")).comments).toEqual([]);
+    expect((await web("GET", url + "/mentions")).json().mentions).toEqual([]);
+    const publish = { reviewId: preview.reviewId, draftIds: [preview.drafts[1].draftId], idempotencyKey: "approved" };
+    expect(await call(other, "publish_comments", publish)).toMatchObject({ code: "REVIEW_NOT_FOUND" });
+    expect(await call(writer, "publish_comments", { ...publish, commentId: "x" })).toMatchObject({ code: "INVALID_ARGUMENT" });
+    member("read");
+    expect(await call(writer, "publish_comments", publish)).toMatchObject({ code: "FORBIDDEN" });
+    member("edit");
+    const result = await call(writer, "publish_comments", publish);
+    expect(result.published).toEqual([{ draftId: publish.draftIds[0], commentId: expect.any(String) }]);
+    expect(await call(writer, "publish_comments", publish)).toEqual({ ...result, replayed: true });
+    expect(await call(writer, "publish_comments", { ...publish, idempotencyKey: "again" })).toMatchObject({ code: "ALREADY_PUBLISHED" });
+    expect(signals).toHaveBeenCalledTimes(1);
+    const commentId = result.published[0].commentId;
+    expect((await web("GET", url + "/comments?path=main.tex")).json().comments).toMatchObject([
+      { id: commentId, authorId: "member", startLine: 2, selectedText: "claim", content: proposal.content }
+    ]);
+    expect((await web("GET", url + "/mentions")).json().mentions).toMatchObject([{ commentId }]);
+    expect(fs.readFileSync(source(path), "utf8")).toBe("First claim\r\n🌍 claim\r\n");
+  });
+
+  it("allows read-only previews with a user-selected limit and rejects stale batches atomically", async () => {
+    await enable();
+    member("read");
+    const { token: reader } = await token("member");
+    const { token: owner } = await token("owner", "all");
+    const proposal = async (path: string) => {
+      fs.writeFileSync(source(path), "Example");
+      return { path, expectedVersion: (await call(reader, "read_file", { path })).version, quote: "Example", content: "Why?" };
+    };
+    const first = await proposal("main.tex");
+    const second = await proposal("other.tex");
+    const drafts = Array.from({ length: 21 }, (_, i) => ({ ...first, content: "Review " + i }));
+    for (const limit of [undefined, 0, 101]) {
+      expect(await call(reader, "draft_comments", { drafts, limit })).toMatchObject({ code: "INVALID_ARGUMENT" });
+    }
+    expect((await call(reader, "draft_comments", { drafts, limit: 21 })).drafts).toHaveLength(21);
+    const preview = await call(owner, "draft_comments", { projectId, drafts: [first, second] });
+    const publish = { projectId, reviewId: preview.reviewId, draftIds: preview.drafts.map((d: { draftId: string }) => d.draftId),
+      idempotencyKey: "batch" };
+    const signals = vi.spyOn(CollaborationService.prototype, "signalComments");
+    fs.appendFileSync(source(second.path), " changed");
+    expect(await call(owner, "publish_comments", publish)).toMatchObject({ code: "VERSION_CONFLICT",
+      message: expect.stringContaining("other.tex") });
+    // Never silently move an approved anchor to another occurrence of the quote.
+    fs.writeFileSync(source(second.path), "Moved Example");
+    for (const remove of [false, true]) {
+      if (remove) fs.unlinkSync(source(second.path));
+      const error = await call(owner, "publish_comments", publish);
+      expect(error).toMatchObject({ code: "ANCHOR_LOST",
+        message: expect.stringMatching(/other\.tex.*original line 1.*No comments were published.*draft_comments/) });
+    }
+    expect(signals).not.toHaveBeenCalled();
+    expect((await call(reader, "list_comments")).comments).toEqual([]);
+    expect((await call(owner, "publish_comments", { ...publish, draftIds: publish.draftIds.slice(0, 1) })).published).toHaveLength(1);
+  });
+
+  it("rolls back comments, mentions and the receipt together if a later insert fails", async () => {
+    await enable();
+    member("edit");
+    const { token: writer } = await token("member");
+    const path = "main.tex";
+    fs.writeFileSync(source(path), "First Second");
+    const expectedVersion = (await call(writer, "read_file", { path })).version;
+    const drafts = ["First", "Second"].map(quote => ({ path, expectedVersion, quote, content: "@owner " + quote }));
+    const preview = await call(writer, "draft_comments", { drafts });
+    const publish = { reviewId: preview.reviewId, draftIds: preview.drafts.map((d: { draftId: string }) => d.draftId),
+      idempotencyKey: "retry" };
+    const signals = vi.spyOn(CollaborationService.prototype, "signalComments");
+    db.exec("CREATE TRIGGER fail_second BEFORE INSERT ON comments WHEN NEW.selected_text = 'Second' BEGIN SELECT RAISE(ABORT, 'failed'); END");
+    expect((await call(writer, "publish_comments", publish)).code).toBeTruthy();
+    expect(signals).not.toHaveBeenCalled();
+    expect((await call(writer, "list_comments")).comments).toEqual([]);
+    expect((await web("GET", "/api/projects/" + projectId + "/mentions")).json().mentions).toEqual([]);
+    db.exec("DROP TRIGGER fail_second");
+    expect((await call(writer, "publish_comments", publish)).published).toHaveLength(2);
+    expect(signals).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects direct comment creation without an MCP preview, even as a project owner", async () => {
     await enable();
     member("read");
     const { token: reader } = await token("member");

@@ -262,7 +262,7 @@ export async function buildApp(
     })();
   };
   const compileContext = { config, db, collaboration, projectMutations, compileCoordinator, metrics, pruneCompileRuns };
-  const mcp = new McpService({ ...compileContext, recordHistory, refreshAgentContext: async (id) => {
+  const mcp = new McpService({ ...compileContext, notifications, recordHistory, refreshAgentContext: async (id) => {
     try { await agents.refreshProjectContext(id); }
     catch (error) { app.log.error({ err: error }, "Failed to refresh agent compilation context"); }
   } }, app, readPackageVersion());
