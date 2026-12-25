@@ -19,7 +19,7 @@ import { createProjectTextFile, type ProjectFileCreationContext } from "./projec
 import { canEdit } from "./projects.js";
 import { executeProjectCompile, type ProjectCompileContext } from "./projectCompile.js";
 import { digestToken } from "./security.js";
-import { editorText } from "./sourceLines.js";
+import { diskText, editorText } from "./sourceLines.js";
 
 const maxReadBytes = 64 * 1024;
 const maxDirectoryEntries = 10_000;
@@ -391,6 +391,7 @@ export class McpTools {
       preflight();
       const stat = fileStat(resolveSourcePath(config, projectId, relative));
       if (!stat.isFile()) throw new McpToolError("NOT_FOUND", "The source file does not exist.");
+      projectMutations.reconcileExternalSources(projectId, [relative]);
       let content = collaboration.fileContent(projectId, relative);
       if (content === null) {
         if (stat.size > limit) throw new McpToolError("FILE_TOO_LARGE", "The file exceeds the MCP size limit.");
@@ -475,6 +476,11 @@ export class McpTools {
         }
         parts.push(before.slice(cursor));
         const after = safeText(parts.join(""), limit);
+        // Versions use LF, but the read limit and collaboration flush count
+        // the actual bytes, including preserved separators in mixed files.
+        if (Buffer.byteLength(diskText(after, source, [changed])) > limit) {
+          throw new McpToolError("FILE_TOO_LARGE", "The edited file exceeds the MCP size limit on disk.");
+        }
         result = { path: relative, version: version(projectId, relative, after), durable: true,
           ranges: changed.map(({ from, to, insert }) => ({ from, to, insertedLength: insert.length })) };
         apply = () => {

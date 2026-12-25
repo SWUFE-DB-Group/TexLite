@@ -467,6 +467,9 @@ export async function buildApp(
         const pathname = request.url.split("?", 1)[0];
         const requestPath = withoutBasePath(config.basePath, pathname) ?? pathname;
         if (requestPath.startsWith("/api/")) return apiError(reply, 404, "API_NOT_FOUND");
+        if (requestPath === MCP_PATH || requestPath.startsWith(MCP_PATH + "/")) {
+          return reply.header("Cache-Control", "no-store").code(404).send();
+        }
         // An open page may still request a hashed chunk from the previous build.
         // Do not send HTML (or cache the miss) for a missing static asset.
         if (requestPath === "/assets" || requestPath.startsWith("/assets/")) {

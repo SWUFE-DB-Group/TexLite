@@ -118,11 +118,13 @@ export class McpCommentReviews {
     return context.projectMutations.runSnapshot(projectId, async () => {
       await context.collaboration.recoverPersistedRoom(projectId);
       const { latexmkrc } = preflight();
+      const paths = [...new Set(proposals.map(proposal => proposal.path))];
+      for (const path of paths) requireMcpProjectPath(path, latexmkrc);
+      context.projectMutations.reconcileExternalSources(projectId, paths);
       const read = reviewSources(context, projectId, true);
       const drafts = new Map<string, Draft>();
       const seen = new Set<string>();
       const preview = proposals.map(proposal => {
-        requireMcpProjectPath(proposal.path, latexmkrc);
         const source = read(proposal.path);
         if (source.version !== proposal.expectedVersion) conflict();
         const { from, line, column } = locate(source.text, proposal);
@@ -168,10 +170,12 @@ export class McpCommentReviews {
       });
       await collaboration.recoverPersistedRoom(projectId);
       const { latexmkrc } = preflight();
-      for (const draft of drafts) requireMcpProjectPath(draft.path, latexmkrc);
+      const paths = [...new Set(drafts.map(draft => draft.path))];
+      for (const path of paths) requireMcpProjectPath(path, latexmkrc);
       if (this.reviews.get(reviewId) !== review || review.expires <= Date.now()) {
         throw new McpToolError("REVIEW_NOT_FOUND", "Call draft_comments first with this token and project.");
       }
+      projectMutations.reconcileExternalSources(projectId, paths);
       projectMutations.flushProject(projectId);
       preflight();
       const read = reviewSources(context, projectId, false);

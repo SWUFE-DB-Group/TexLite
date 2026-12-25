@@ -57,17 +57,45 @@ class CompileSnapshotBusyError extends Error {
   }
 }
 
-/** The web and MCP transports use the same compile queue and publication path. */
-export async function executeProjectCompile(context: ProjectCompileContext, {
-  id, user, body, authorize, checkAdmission, warn
-}: {
+interface ProjectCompileRequest {
   id: string;
   user: UserRow;
   body: { mainFile?: unknown; engine?: unknown };
   authorize: () => AccessibleProject;
   checkAdmission?: () => void;
   warn: (error: unknown, directory: string) => void;
-}) {
+}
+
+// Authorization belongs to one caller, even when the queue shares its job.
+class CompileAccessLost extends Error {
+  constructor(readonly request: ProjectCompileRequest, readonly mainFile: string, cause: unknown) {
+    super("Compile authorization changed", { cause });
+  }
+}
+
+/** The web and MCP transports use the same compile queue and publication path. */
+export async function executeProjectCompile(context: ProjectCompileContext, request: ProjectCompileRequest) {
+  let retryTarget: string | undefined;
+  for (;;) {
+    try {
+      return await compileAttempt(context, request, retryTarget);
+    } catch (error) {
+      if (!(error instanceof CompileAccessLost)) throw error;
+      request.checkAdmission?.();
+      if (error.request === request) throw error.cause;
+      // A different caller lost authorization before the compiler started.
+      // Re-admit a coalesced request once, under its own current permissions.
+      if (retryTarget !== undefined) {
+        request.authorize();
+        throw httpError(409, "COMPILE_SNAPSHOT_BUSY");
+      }
+      retryTarget = error.mainFile;
+    }
+  }
+}
+
+async function compileAttempt(context: ProjectCompileContext, request: ProjectCompileRequest, retryTarget?: string) {
+  const { id, user, body, authorize, checkAdmission, warn } = request;
   const { config, db, collaboration, projectMutations, compileCoordinator, metrics, pruneCompileRuns } = context;
   const requestStartedAt = performance.now();
   const initialProject = authorize();
@@ -84,6 +112,7 @@ export async function executeProjectCompile(context: ProjectCompileContext, {
   const requestedMainFile = typeof body.mainFile === "string" && body.mainFile ? body.mainFile : null;
   const initialMainFile = compileMainFile(config, id, initialProject.main_file, body.mainFile);
   if (!initialMainFile) throw httpError(400, "MAIN_DOCUMENT_INVALID");
+  if (retryTarget !== undefined && retryTarget !== initialMainFile) throw mainDocumentChangedError();
   const runId = randomUUID();
 
   // Admission must stay cheap. In particular, do not call
@@ -175,6 +204,10 @@ export async function executeProjectCompile(context: ProjectCompileContext, {
       let snapshot: CompileSnapshot | null = null;
       let snapshotMs = 0;
       const snapshotStartedAt = performance.now();
+      const authorizeQueued = () => {
+        try { return authorize(); }
+        catch (error) { throw new CompileAccessLost(request, mainFile, error); }
+      };
       try {
         throwIfCompileCancelled(signal);
         // Revalidate settings after queued source operations. Do not use the
@@ -185,7 +218,7 @@ export async function executeProjectCompile(context: ProjectCompileContext, {
         // Releasing a separate validation lock first only repeats this work.
         const captured = await projectMutations.runSerialized(id, async () => {
           throwIfCompileCancelled(signal);
-          const currentProject = authorize();
+          const currentProject = authorizeQueued();
           const currentMainFile = compileMainFile(config, id, currentProject.main_file, body.mainFile);
           if (!currentMainFile) throw new Error("Selected main document is no longer available");
           if (!requestedMainFile && currentMainFile !== mainFile) throw mainDocumentChangedError();
@@ -251,10 +284,10 @@ export async function executeProjectCompile(context: ProjectCompileContext, {
             discardCompileSnapshot(candidate);
           }
           throw new CompileSnapshotBusyError();
-        }, { preflight: () => { throwIfCompileCancelled(signal); authorize(); } });
+        }, { preflight: () => { throwIfCompileCancelled(signal); authorizeQueued(); } });
         snapshot = captured;
         throwIfCompileCancelled(signal);
-        authorize();
+        authorizeQueued();
         snapshotMs = performance.now() - snapshotStartedAt;
         metrics.record("compile.snapshot", snapshotMs);
 
@@ -350,6 +383,11 @@ export async function executeProjectCompile(context: ProjectCompileContext, {
         return { ...compiled, runId, revision: snapshot?.revision ?? admission.generation, stale: snapshotStale, snapshotMs };
       } catch (error) {
         if (snapshot) discardCompileSnapshot(snapshot);
+        if (error instanceof CompileAccessLost) {
+          db.prepare("DELETE FROM compile_runs WHERE id = ? AND status = 'queued'").run(runId);
+          collaboration.refreshCompileStates(id);
+          throw error;
+        }
         if (error instanceof CompileSnapshotBusyError) {
           snapshotMs = performance.now() - snapshotStartedAt;
           metrics.record("compile.snapshot", snapshotMs);

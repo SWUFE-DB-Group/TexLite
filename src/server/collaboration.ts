@@ -977,6 +977,11 @@ export class CollaborationService {
     room.doc.transact(() => room.meta.set("chktexSettingsRevision", randomUUID()), META_ORIGIN);
   }
 
+  refreshCompileStates(projectId: string): void {
+    const room = this.rooms.get(projectId);
+    if (room) this.sanitizeCompileStates(room);
+  }
+
   signalCompileState(projectId: string, state: SharedCompileState): void {
     const room = this.rooms.get(projectId);
     if (!room) return;

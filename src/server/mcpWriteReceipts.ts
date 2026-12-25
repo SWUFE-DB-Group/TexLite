@@ -19,7 +19,11 @@ export function reserveMcpWrite(db: DatabaseConnection, tokenId: string, key: st
   const count = db.prepare<[string], { count: number }>("SELECT count(*) AS count FROM mcp_write_receipts WHERE token_id = ?")
     .get(tokenId)!.count;
   if (count >= 2_000) throw new McpToolError("WRITE_LIMIT", "This token has reached its write limit. Rotate it before continuing.");
-  db.prepare("INSERT INTO mcp_write_receipts (token_id, key, request_digest) VALUES (?, ?, ?)").run(tokenId, key, digest);
+  // Account tokens span independent project queues. Another project can win
+  // this key while the caller awaits room initialization after the replay check.
+  const inserted = db.prepare("INSERT INTO mcp_write_receipts (token_id, key, request_digest) VALUES (?, ?, ?) ON CONFLICT(token_id, key) DO NOTHING")
+    .run(tokenId, key, digest);
+  if (!inserted.changes) throw new McpToolError("IDEMPOTENCY_CONFLICT", "This key was already used for a different write.");
 }
 
 export function finishMcpWrite(db: DatabaseConnection, tokenId: string, key: string, result: Record<string, unknown>): void {

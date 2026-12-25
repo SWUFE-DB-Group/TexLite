@@ -3,6 +3,8 @@ import os from "node:os";
 import path from "node:path";
 import type { FastifyInstance } from "fastify";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { AgentSourceSync } from "../src/server/agents/workspaces.js";
+import { CompileQueue, ProjectCompileCoordinator } from "../src/server/compiler.js";
 import { buildApp } from "../src/server/app.js";
 import * as Y from "yjs";
 import { collaborationEpochPath, collaborationStatePath, CollaborationService } from "../src/server/collaboration.js";
@@ -92,6 +94,144 @@ describe("MCP integration", () => {
     await app?.close();
     db?.close();
     fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it("keeps unknown MCP routes out of the production SPA fallback under a base path", async () => {
+    await app.close();
+    fs.mkdirSync(config.clientDir, { recursive: true });
+    fs.writeFileSync(path.join(config.clientDir, "index.html"), "<html><head></head><body>Fixture</body></html>");
+    await open();
+    await enable();
+    for (const suffix of ["/", "/downloads/submission", "/downloads/unknown?runId=test"]) {
+      const response = await fetch(endpoint + suffix);
+      expect(response.status).toBe(404);
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      expect(await response.text()).not.toContain("Fixture");
+    }
+    expect(await (await fetch(endpoint + "-settings")).text()).toContain("Fixture");
+  });
+
+  it.each([1, 50])("checks CRLF disk bytes before reserving an edit at %i MiB upload limit", async mb => {
+    config.maxUploadBytes = mb * 1024 * 1024;
+    await enable();
+    const writer = (await token()).token;
+    const path = "main.tex";
+    const original = "X\r\n" + "b".repeat(1024 * 1024 - 4);
+    fs.writeFileSync(source(path), original);
+    const file = await call(writer, "read_file", { path });
+    const args = { path, expectedVersion: file.version, edits: [{ oldText: "X", newText: "XYZ" }], idempotencyKey: "crlf" };
+    for (let i = 0; i < 2; i++) expect(await call(writer, "edit_file", args)).toMatchObject({ code: "FILE_TOO_LARGE" });
+    expect(db.prepare("SELECT key FROM mcp_write_receipts").all()).toEqual([]);
+    expect(fs.readFileSync(source(path), "utf8")).toBe(original);
+    expect((await call(writer, "read_file", { path })).version).toBe(file.version);
+    expect(await call(writer, "edit_file", { ...args, edits: [{ oldText: "X", newText: "XY" }] })).toMatchObject({ durable: true });
+    expect(fs.statSync(source(path)).size).toBe(1024 * 1024);
+  });
+
+  it("preserves mixed separators without counting every LF as CRLF at the MCP limit", async () => {
+    await enable();
+    const writer = (await token()).token;
+    const path = "main.tex";
+    const original = "X\r\nA\n" + "b".repeat(1024 * 1024 - 6);
+    fs.writeFileSync(source(path), original);
+    const file = await call(writer, "read_file", { path });
+    const args = { path, expectedVersion: file.version, edits: [{ oldText: "X", newText: "XY" }], idempotencyKey: "mixed" };
+    expect(await call(writer, "edit_file", args)).toMatchObject({ durable: true });
+    expect(fs.readFileSync(source(path), "utf8")).toBe(original.replace("X", "XY"));
+  });
+
+  it.each(["edit", "publish"])("handles cross-project key conflicts during %s hydration", async kind => {
+    await enable();
+    const writer = (await token("owner", "all")).token;
+    const other = await createProject("Other");
+    const path = "main.tex";
+    fs.writeFileSync(source(path), "Example");
+    const file = await call(writer, "read_file", { projectId, path });
+    const idempotencyKey = "shared";
+    const review = await call(writer, "draft_comments", { projectId,
+      drafts: [{ path, quote: file.content, expectedVersion: file.version, content: "Review" }] });
+    const method = kind === "edit" ? "prepareSourceEditRoom" : "recoverPersistedRoom";
+    const original = CollaborationService.prototype[method];
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const paused = vi.spyOn(CollaborationService.prototype, method).mockImplementationOnce(async function(this: CollaborationService, id) {
+      await gate;
+      return original.call(this, id);
+    });
+    const pending = kind === "edit"
+      ? call(writer, "edit_file", { projectId, path, expectedVersion: file.version, edits: [{ oldText: file.content, newText: "updated" }], idempotencyKey })
+      : call(writer, "publish_comments", { projectId, reviewId: review.reviewId, draftIds: [review.drafts[0].draftId], idempotencyKey });
+    try {
+      await vi.waitFor(() => expect(paused).toHaveBeenCalled());
+      const result = await call(writer, "create_file", { projectId: other, path: "b.tex", content: "B", idempotencyKey });
+      expect(result.durable).toBe(true);
+    } finally { release(); }
+    expect(await pending).toMatchObject({ code: "IDEMPOTENCY_CONFLICT" });
+    expect(fs.readFileSync(source(path), "utf8")).toBe(file.content);
+    expect((await call(writer, "list_comments", { projectId })).comments).toEqual([]);
+  });
+
+  it("reconciles active Agent changes before MCP reads, drafts and publication without waiting for polling", async () => {
+    await enable();
+    const writer = (await token()).token;
+    const path = "main.tex";
+    fs.writeFileSync(source(path), "Old text");
+    const reads = vi.spyOn(CollaborationService.prototype, "fileContent");
+    const ops = vi.spyOn(ProjectMutationCoordinator.prototype, "runSnapshot");
+    const initial = await call(writer, "read_file", { path });
+    const collaboration = reads.mock.contexts[0] as CollaborationService;
+    const projectMutations = ops.mock.contexts[0] as ProjectMutationCoordinator;
+    await collaboration.prepareSourceEditRoom(projectId);
+    const sync = new AgentSourceSync({ config, db, collaboration, projectMutations, recordEdits: vi.fn(), recordHistory: vi.fn() },
+      "fixture", projectId, "owner", vi.fn());
+    await sync.prepare();
+    sync.activate();
+    try {
+      fs.writeFileSync(source(path), "External text");
+      const file = await call(writer, "read_file", { path });
+      expect(file.content).toBe("External text");
+      expect(file.version).not.toBe(initial.version);
+      const draft = { path, quote: file.content, expectedVersion: file.version, content: "Check" };
+      const review = await call(writer, "draft_comments", { drafts: [draft] });
+      fs.writeFileSync(source(path), "A second update");
+      expect(await call(writer, "draft_comments", { drafts: [draft] })).toMatchObject({ code: "VERSION_CONFLICT" });
+      expect(collaboration.fileContent(projectId, path)).toBe("A second update");
+      fs.writeFileSync(source(path), "A third change to the text");
+      const posted = await call(writer, "publish_comments", { reviewId: review.reviewId,
+        draftIds: [review.drafts[0].draftId], idempotencyKey: "new" });
+      expect(posted.code).toBe("ANCHOR_LOST");
+      expect(collaboration.fileContent(projectId, path)).toBe("A third change to the text");
+      expect((await call(writer, "list_comments")).comments).toEqual([]);
+    } finally { sync.discard(); }
+  });
+
+  it.each(["disable", "delete", "alone"])("isolates queued MCP authorization loss from shared web compiles (%s)", async mode => {
+    await enable();
+    member("edit");
+    const writer = await token("member");
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const original = CompileQueue.prototype.add;
+    const paused = vi.spyOn(CompileQueue.prototype, "add").mockImplementationOnce(function(this: CompileQueue, job, signal) {
+      return original.call(this, async () => { await gate; return job(); }, signal);
+    });
+    const coordinator = vi.spyOn(ProjectCompileCoordinator.prototype, "request");
+    const mcp = call(writer.token, "compile_project");
+    let browser;
+    try {
+      await vi.waitFor(() => expect(paused).toHaveBeenCalled());
+      if (mode !== "alone") {
+        browser = web("POST", "/api/projects/" + projectId + "/compile", "owner", {}).then(response => response);
+        await vi.waitFor(() => expect(coordinator).toHaveBeenCalledTimes(2));
+        expect(coordinator.mock.results[0].value).toBe(coordinator.mock.results[1].value);
+      }
+      if (mode === "disable") await web("PATCH", settings, "owner", { enabled: false });
+      else await web("DELETE", personal + "/" + writer.info.id, "member");
+    } finally { release(); }
+    expect((await mcp).code).toBe(mode === "disable" ? "REQUEST_CANCELLED" : "FORBIDDEN");
+    if (browser) expect((await browser).json()).toMatchObject({ ok: true });
+    const runs = db.prepare("SELECT status, requested_by FROM compile_runs WHERE project_id = ?").all(projectId);
+    expect(runs).toEqual(browser ? [{ status: "succeeded", requested_by: "owner" }] : []);
   });
 
   it("offers only personally active projects for new bound tokens without changing existing or account-wide access", async () => {
