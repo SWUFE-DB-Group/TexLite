@@ -39,6 +39,7 @@ const zhHantErrors: Record<keyof typeof enErrors, string> = {
 };
 const en = {
   title: "Notification", description: "Send TexLite mentions and comments to Discord or Feishu.",
+  reconnect: "The saved connection could not be read. Re-enter the webhook URL and, if signing is enabled, the signing secret.",
   discordTab: "Discord", feishuTab: "Feishu", guide: "Setup guide", webhook: "Webhook URL", manageWebhook: "View or edit webhook", savedSecret: "Saved · leave blank to keep it",
   signing: "Use signature verification", secret: "Signing secret",
   activeProjects: "Active projects", resetDefault: "Reset to default", muteAll: "Mute all",
@@ -50,6 +51,7 @@ const en = {
 };
 const zh: Record<keyof typeof en, string> = {
   title: "通知", description: "将 TexLite 的提及和批注通知发送到 Discord 或飞书。",
+  reconnect: "无法读取已保存的连接。请重新填写 Webhook 地址。如已启用签名校验，请同时填写密钥。",
   discordTab: "Discord", feishuTab: "飞书", guide: "配置指南", webhook: "Webhook 地址", manageWebhook: "查看或修改 Webhook", savedSecret: "已保存 · 留空则保留",
   signing: "使用签名校验", secret: "签名密钥",
   activeProjects: "活跃项目", resetDefault: "恢复默认", muteAll: "全部静音",
@@ -61,6 +63,7 @@ const zh: Record<keyof typeof en, string> = {
 };
 const zhHant: Record<keyof typeof en, string> = {
   title: "通知", description: "將 TexLite 的提及與批註通知傳送到 Discord 或飛書。",
+  reconnect: "無法讀取已儲存的連線。請重新填寫 Webhook 位址。若已啟用簽章驗證，請一併填寫金鑰。",
   discordTab: "Discord", feishuTab: "飛書", guide: "設定指南", webhook: "Webhook 位址", manageWebhook: "檢視或修改 Webhook", savedSecret: "已儲存 · 留空可保留",
   signing: "使用簽章驗證", secret: "簽章金鑰",
   activeProjects: "進行中的專案", resetDefault: "恢復預設", muteAll: "全部靜音",

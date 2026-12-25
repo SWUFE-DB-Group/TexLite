@@ -8,11 +8,11 @@
 .mcp-service, .mcp-issued { padding: 12px; border: 1px solid var(--ui-border); border-radius: 8px; background: var(--ui-subtle); }
 .mcp-service-heading { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .mcp-service-heading h3 { margin: 0; }
-.mcp-endpoint { color: var(--ui-text); user-select: all; }
+.mcp-endpoint { flex: 1 1 200px; min-width: 0; color: var(--ui-text); user-select: all; }
 .mcp-issued { background: var(--ui-info-bg); border-color: var(--ui-info-border); }
 .mcp-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
-.mcp-service code, .mcp-secret { display: block; margin-top: 8px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
-.mcp-secret { user-select: all; padding: 8px; border-radius: 5px; background: var(--ui-surface); color: var(--ui-text); }
+.mcp-service code, .mcp-secret { display: block; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+.mcp-secret { margin-top: 8px; user-select: all; padding: 8px; border-radius: 5px; background: var(--ui-surface); color: var(--ui-text); }
 .mcp-actions { margin-top: 10px; }
 .mcp-settings button.mcp-hide-token { border-color: transparent; background: transparent; color: var(--ui-muted); }
 .mcp-settings button.mcp-hide-token:hover:not(:disabled) { color: var(--ui-text); }

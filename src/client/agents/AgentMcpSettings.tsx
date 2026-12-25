@@ -52,8 +52,8 @@ export function AgentMcpSettings() {
           onChange={event => void toggle(event.target.checked)} />{t("mcp.enable")}
       </label>
     </div>
-    <p id={helpId} className="mcp-muted">{t("mcp.serviceDescription")}</p>
-    {!status && !settingsError && <p className="mcp-muted" role="status">{t("mcp.loading")}</p>}
+    <p id={helpId} className="agent-mcp-muted">{t("mcp.serviceDescription")}</p>
+    {!status && !settingsError && <p className="agent-mcp-muted" role="status">{t("mcp.loading")}</p>}
     {settingsError && <div className="agent-mcp-error">
       <p className="error" role="alert">{settingsError}</p>
       {!status && <button type="button" onClick={() => setSettingsAttempt(value => value + 1)}>{t("common.retry")}</button>}

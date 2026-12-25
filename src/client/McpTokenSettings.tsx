@@ -81,7 +81,10 @@ export function McpTokenSettingsPanel() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const pending = useRef(false);
-  const copySource = useRef<HTMLElement>(null);
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const [copyError, setCopyError] = useState("");
+  const copyAttempt = useRef(0);
+  const copySource = useRef<HTMLDivElement>(null);
   const deleteTrigger = useRef<HTMLButtonElement>(null);
   const deleteReturnFocus = useRef<HTMLElement>(null);
   const tokenListHeading = useRef<HTMLHeadingElement>(null);
@@ -102,7 +105,7 @@ export function McpTokenSettingsPanel() {
       }
     }).catch(reason => { if (!controller.signal.aborted) setError(errorMessage(reason)); });
     return () => controller.abort();
-  }, []);
+  }, [loadAttempt]);
 
   useLayoutEffect(() => {
     if (deleteTarget !== null || !deleteReturnFocus.current) return;
@@ -131,11 +134,15 @@ export function McpTokenSettingsPanel() {
       setName("");
       setData(value => value && { ...value, tokens: [result.info, ...value.tokens] });
     }, reason => {
-      if (scope === "project" && reason instanceof ApiError && reason.code === "MCP_PROJECT_ARCHIVED") {
-        // The settings page can outlive an archive action from another tab.
+      if (scope === "project" && reason instanceof ApiError && (reason.code === "MCP_PROJECT_ARCHIVED" || reason.code === "PROJECT_NOT_FOUND")) {
+        // The settings page can outlive a project removal from another tab.
         // Don't silently substitute another project for the one the user chose.
         setData(value => value && { ...value, projects: value.projects.filter(project => project.id !== projectId) });
         setProjectId("");
+      } else if (reason instanceof ApiError && reason.code === "MCP_UNAVAILABLE") {
+        setConfigMenuOpen(false);
+        setData(value => value && { ...value, status: { ...value.status, enabled: false },
+          tokens: value.tokens.map(token => token.state === "active" ? { ...token, state: "disabled" } : token) });
       }
       setError(errorMessage(reason));
     });
@@ -149,6 +156,13 @@ export function McpTokenSettingsPanel() {
     setDeleteError("");
   };
 
+  const hideToken = () => {
+    copyAttempt.current++;
+    setIssued(null);
+    setCopyError("");
+    copyFeedback.clear();
+  };
+
   const confirmDelete = () => action(async () => {
     if (!deleteTarget) return;
     const id = deleteTarget;
@@ -156,31 +170,38 @@ export function McpTokenSettingsPanel() {
     setDeleteError("");
     try {
       await api(tokensUrl + "/" + encodeURIComponent(id), { method: "DELETE" });
-      if (issued?.info.id === id) {
-        setIssued(null);
-        setConfigMenuOpen(false);
-        copyFeedback.clear();
-      }
-      deleteReturnFocus.current = tokenListHeading.current;
-      deleteTrigger.current = null;
-      setData(value => value && { ...value, tokens: value.tokens.filter(token => token.id !== id) });
-      setDeleteTarget(null);
+    } catch (reason) {
+      if (!(reason instanceof ApiError && reason.code === "MCP_TOKEN_NOT_FOUND")) throw reason;
     } finally { setDeleting(false); }
+    if (issued?.info.id === id) hideToken();
+    deleteReturnFocus.current = tokenListHeading.current;
+    deleteTrigger.current = null;
+    setData(value => value && { ...value, tokens: value.tokens.filter(token => token.id !== id) });
+    setDeleteTarget(null);
   }, reason => setDeleteError(errorMessage(reason)));
 
   const copy = async (value: string, field: "token" | "config") => {
-    setError("");
-    try { await copyTextToClipboard(value, () => copySource.current); copyFeedback.show(field); }
-    catch { setError(t(field === "config" ? "mcp.copyConfigFailed" : "mcp.copyFailed")); }
+    const attempt = ++copyAttempt.current;
+    setCopyError("");
+    copyFeedback.clear();
+    try {
+      await copyTextToClipboard(value, () => attempt === copyAttempt.current ? copySource.current : null);
+      if (attempt === copyAttempt.current) copyFeedback.show(field);
+    } catch {
+      if (attempt === copyAttempt.current) setCopyError(t(field === "config" ? "mcp.copyConfigFailed" : "mcp.copyFailed"));
+    }
   };
 
-  return <div className="mcp-settings" onKeyDown={event => {
+  return <div className="mcp-settings" ref={copySource} onKeyDown={event => {
       if (event.key === "Escape" && !event.defaultPrevented && !configMenuOpen && !projectPickerOpen && deleteTarget) {
         event.preventDefault();
         cancelDelete();
       }
     }}>
       {error && <p className="error dialog-error" role="alert">{error}</p>}
+      {copyError && <p className="error dialog-error" role="alert">{copyError}</p>}
+      {!data && error && <button type="button" className="dialog-action-button"
+        onClick={() => { setError(""); setLoadAttempt(value => value + 1); }}>{t("common.retry")}</button>}
       {!data && !error && <p className="mcp-muted" role="status">{t("mcp.loading")}</p>}
       {data && status && <>
         <section className="mcp-service">
@@ -193,10 +214,16 @@ export function McpTokenSettingsPanel() {
               <BookOpen aria-hidden size={15} />{t("mcp.guide")}<ArrowUpRight aria-hidden size={12} />
             </a>
           </div>
-          {available ? <code className="mcp-endpoint">{new URL(status.endpointPath, window.location.origin).href}</code>
-            : <p className="mcp-muted" role="status">{t("mcp.off")}</p>}
+          {available ? <>
+            <div className="mcp-actions">
+              <code className="mcp-endpoint">{new URL(status.endpointPath, window.location.origin).href}</code>
+              <McpConfigCopyMenu endpoint={new URL(status.endpointPath, window.location.origin).href} open={configMenuOpen}
+                onOpenChange={setConfigMenuOpen} copied={copyFeedback.message === "config"} onCopy={value => void copy(value, "config")} />
+            </div>
+            <p className="mcp-muted">{t("mcp.configTokenHint")}</p>
+          </> : <p className="mcp-muted" role="status">{t("mcp.off")}</p>}
         </section>
-        {issued ? <section className="mcp-issued" ref={copySource}>
+        {issued ? <section className="mcp-issued">
           <h3><ShieldCheck aria-hidden size={16} />{t("mcp.created")}</h3>
           <p>{t("mcp.oneTime")}</p>
           <code className="mcp-secret">{issued.token}</code>
@@ -205,15 +232,10 @@ export function McpTokenSettingsPanel() {
               {copyFeedback.message === "token" ? <Check aria-hidden size={14} /> : <Copy aria-hidden size={14} />}
               <span role="status">{t(copyFeedback.message === "token" ? "mcp.copied" : "mcp.copyToken")}</span>
             </button>
-            <McpConfigCopyMenu endpoint={new URL(issued.endpointPath, window.location.origin).href} open={configMenuOpen}
-              onOpenChange={setConfigMenuOpen} copied={copyFeedback.message === "config"} onCopy={value => void copy(value, "config")} />
-            <button type="button" className="dialog-action-button mcp-hide-token" onClick={() => {
-              setConfigMenuOpen(false); setIssued(null); copyFeedback.clear();
-            }}>
+            <button type="button" className="dialog-action-button mcp-hide-token" onClick={hideToken}>
               <EyeOff aria-hidden size={14} />{t("mcp.hideToken")}
             </button>
           </div>
-          <p className="mcp-muted">{t("mcp.configTokenHint")}</p>
         </section> : available && <section aria-labelledby={titleId}>
           <h3 id={titleId}><KeyRound aria-hidden size={16} />{t("mcp.create")}</h3>
           <form className="mcp-form" onSubmit={create}>

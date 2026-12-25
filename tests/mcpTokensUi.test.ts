@@ -69,7 +69,20 @@ describe("MCP token settings", () => {
     expect(vi.mocked(api).mock.calls.some(([, options]) => options?.method === "POST")).toBe(false);
   });
 
-  it("requires a new explicit choice if the selected project was archived while the page was open", async () => {
+  it("retries loading and removes a token already deleted elsewhere", async () => {
+    config.tokens = [token];
+    vi.mocked(api).mockRejectedValueOnce(new Error("offline"));
+    await open();
+    await click(buttons("Retry")[0]);
+    await click(buttons("Delete")[0]);
+    vi.mocked(api).mockRejectedValueOnce(new ApiError("Missing", 404, "MCP_TOKEN_NOT_FOUND"));
+    await click(buttons("Confirm deletion")[0]);
+    expect(host.querySelector(".inline-delete-confirmation")).toBeNull();
+    expect(host.querySelector(".mcp-token-row")).toBeNull();
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it.each(["MCP_PROJECT_ARCHIVED", "PROJECT_NOT_FOUND", "MCP_UNAVAILABLE"])("updates stale creation options for %s", async code => {
     await open();
     const field = document.querySelector<HTMLInputElement>(".mcp-form input[maxlength]")!;
     const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
@@ -77,11 +90,17 @@ describe("MCP token settings", () => {
       setValue.call(field, "External client");
       field.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    const error = new ApiError("This project is archived.", 409, "MCP_PROJECT_ARCHIVED");
+    const error = new ApiError("Cannot create token.", code === "PROJECT_NOT_FOUND" ? 404 : 409, code);
     vi.mocked(api).mockRejectedValueOnce(error);
     const create = buttons("Create token")[0];
     await click(create);
     expect(document.querySelector(".dialog-error")?.textContent).toBe(error.message);
+    if (code === "MCP_UNAVAILABLE") {
+      expect(host.querySelector(".mcp-form")).toBeNull();
+      expect(host.querySelector(".mcp-service [data-state=disabled]")).not.toBeNull();
+      expect(host.querySelector(".mcp-endpoint")).toBeNull();
+      return;
+    }
     expect(create.disabled).toBe(true);
     expect(field.value).toBe("External client");
     const picker = document.querySelector<HTMLButtonElement>(".mcp-project-select")!;
@@ -152,9 +171,16 @@ describe("MCP token settings", () => {
       expect(document.querySelector(".mcp-config-options")).toBeNull();
       await vi.waitFor(() => expect(document.activeElement).toBe(copyConfig));
     }
+    vi.mocked(copyTextToClipboard).mockRejectedValueOnce(new Error("Denied"));
+    await click(copyToken);
+    expect(host.querySelector('[role="alert"]')).not.toBeNull();
     await click(buttons("Hide token")[0]);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
     expect(document.querySelector(".mcp-secret")).toBeNull();
-    expect(document.querySelector('button[aria-label="Copy config"]')).toBeNull();
+    expect(host.querySelector('.mcp-service button[aria-label="Copy config"]')).toBe(copyConfig);
+    await openMenu();
+    await click(document.querySelector<HTMLElement>(".mcp-config-option")!);
+    expect(vi.mocked(copyTextToClipboard).mock.calls.at(-1)?.[0]).not.toContain(secret);
     expect(document.querySelector(".mcp-form")).not.toBeNull();
     await act(async () => root.unmount());
     root = createRoot(host);

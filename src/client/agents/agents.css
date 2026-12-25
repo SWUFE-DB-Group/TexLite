@@ -25,11 +25,12 @@
 .agent-mcp-settings { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--ui-border); }
 .agent-mcp-title { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; min-width: 0; max-width: 100%; }
 .agent-mcp-settings h2 { display: inline-flex; align-items: center; gap: 7px; font-size: 14px; margin: 0; }
+.agent-mcp-muted { color: var(--ui-muted); }
 .agent-mcp-settings p { margin: 4px 0 0; }
 .agent-mcp-endpoint { min-width: 0; padding: 3px 6px; border-radius: 4px; background: var(--ui-subtle); color: var(--ui-text); font-size: var(--ui-control-font-size); overflow-wrap: anywhere; user-select: all; }
 .agent-mcp-guide { display: inline-flex; align-items: center; gap: 5px; min-height: var(--ui-control-height); color: var(--ui-accent); font-size: var(--ui-menu-font-size); text-decoration: none; }
 .agent-mcp-guide:hover, .agent-mcp-guide:focus-visible { text-decoration: underline; text-underline-offset: 3px; }
-@media (pointer: coarse) { .agent-mcp-guide { min-height: var(--ui-touch-target); } }
+@media (pointer: coarse) { .agent-mcp-guide, .agent-mcp-settings .agent-mcp-toggle { min-height: var(--ui-touch-target); } }
 .agent-mcp-settings input { accent-color: var(--ui-accent); }
 .agent-mcp-toggle { display: inline-flex; align-items: center; gap: 7px; min-height: var(--ui-control-height); }
 .agent-mcp-error { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 5px; }

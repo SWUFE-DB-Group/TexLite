@@ -3,7 +3,7 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import { feishuNotificationsPath, normalizeNotificationPreferences, notificationPaths, type CommentNotificationSettings } from "../src/shared/commentNotifications";
-import { api } from "../src/client/api";
+import { api, ApiError } from "../src/client/api";
 import { NotificationSettings } from "../src/client/NotificationSettings";
 import i18n from "../src/client/i18n";
 
@@ -122,7 +122,7 @@ it("saves per-project notification levels, resets overrides, and tests the saved
       linkOrigin: window.location.origin
     });
     expect(webhook.value).toBe(feishuUrl);
-    expect(button("Saved")).toBeDefined();
+    expect(button("Saved").disabled).toBe(true);
     // Mute all sets defaultLevel to off and clears overrides; Reset to default restores mentions for all active projects.
     await click(button("Mute all"));
     expect(Array.from(projectSelects(), select => select.value)).toEqual(["off", "off", "off"]);
@@ -149,19 +149,27 @@ it("saves per-project notification levels, resets overrides, and tests the saved
     await click(toggle);
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
     expect(webhookBox.hidden).toBe(false);
+    const signing = activePanel().querySelector<HTMLInputElement>(".notification-connection-fields input[type=checkbox]")!;
+    await click(signing);
+    expect(button("Save").disabled).toBe(true);
+    expect(button("Send test message").disabled).toBe(true);
+    await click(signing);
+    expect(button("Saved")).toBeUndefined();
+    vi.mocked(api).mockResolvedValueOnce({ ...settings, preferences: { ...settings.preferences, defaultLevel: "off" } });
     await click(button("Send test message"));
+    expect(button("Save").disabled).toBe(true);
     expect(api).toHaveBeenLastCalledWith(feishuNotificationsPath + "/test", { method: "POST" });
     expect(button("Test sent").getAttribute("data-tested")).toBe("true");
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(webhook, feishuUrl + "9");
       webhook.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    expect(button("Test sent").disabled).toBe(true);
+    expect(button("Send test message").disabled).toBe(true);
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(webhook, feishuUrl);
       webhook.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    expect(button("Test sent").disabled).toBe(false);
+    expect(button("Send test message").disabled).toBe(false);
     await click(toggle);
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     expect(webhookBox.hidden).toBe(true);
@@ -213,6 +221,7 @@ it.each([false, true])("discards an abandoned Feishu key and preserves the saved
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(secret(), "discard-me");
       secret().dispatchEvent(new Event("input", { bubbles: true }));
     });
+    expect(panel.querySelector<HTMLButtonElement>(".notification-test-button")!.disabled).toBe(true);
     await click(signature);
     if (signed) {
       await click(signature);
@@ -228,6 +237,49 @@ it.each([false, true])("discards an abandoned Feishu key and preserves the saved
     expect(payload.includeReplies).toBe(false);
     if (signed) expect(payload).not.toHaveProperty("secret");
     else expect(payload.secret).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each(["load", "save"])("retries failed loads and recovers from an unreadable connection on %s", async phase => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  vi.mocked(api).mockReset().mockRejectedValue(new Error("offline"));
+  const input = (field: HTMLInputElement, value: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, value);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  try {
+    await act(async () => root.render(createElement(NotificationSettings)));
+    const panel = host.querySelector<HTMLElement>('[role="tabpanel"]:not([hidden])')!;
+    expect(host.querySelector(".integration-actions")).toBeNull();
+    vi.mocked(api).mockResolvedValueOnce({
+      configured: true, webhook: phase === "load" ? null : "https://example.org", signsRequests: true, shareDetails: true, projects: [],
+      preferences: { defaultLevel: "mentions", projectLevels: {}, includeReplies: false, linkOrigin: "" }
+    });
+    await act(async () => panel.querySelector<HTMLButtonElement>("button")!.click());
+    if (phase === "save") {
+      await act(async () => panel.querySelector<HTMLButtonElement>(".notification-mute-all")!.click());
+      vi.mocked(api).mockRejectedValueOnce(new ApiError("Unavailable", 409, "FEISHU_WEBHOOK_INVALID"));
+      await act(async () => panel.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+      expect(panel.querySelector<HTMLButtonElement>(".notification-mute-all")!.disabled).toBe(true);
+    }
+    expect(panel.querySelector<HTMLElement>(".notification-connection")!.hidden).toBe(false);
+    expect(panel.querySelector('[role="alert"]')?.textContent).toBe(i18n.t("notification.reconnect"));
+    expect(panel.querySelector<HTMLButtonElement>(".notification-test-button")!.disabled).toBe(true);
+    const save = host.querySelector<HTMLButtonElement>(".integration-actions button")!;
+    expect(save.disabled).toBe(true);
+    const url = panel.querySelector<HTMLInputElement>("input[type=url]")!;
+    expect(url.placeholder).not.toBe(i18n.t("notification.savedSecret"));
+    await input(url, "https://open.feishu.cn/open-apis/bot/v2/hook/fixture-test-12345678");
+    expect(save.disabled).toBe(true);
+    await input(panel.querySelector<HTMLInputElement>("input[type=password]")!, "replacement");
+    expect(save.disabled).toBe(false);
   } finally {
     await act(async () => root.unmount());
     host.remove();

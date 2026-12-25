@@ -194,7 +194,7 @@
     "noChangesToSave": "没有需要保存的更改。", "done": "已完成",
     "cancel": "取消", "create": "创建", "add": "添加", "remove": "移除", "delete": "删除", "confirmDelete": "确认删除", "close": "关闭", "exitFullscreen": "退出全屏", "user": "用户",
     "permission": "权限", "readOnly": "只读", "readWrite": "读写", "settings": "设置", "comments": "批注", "files": "文件",
-    "outline": "大纲", "loading": "正在载入…", "enabled": "允许", "disabled": "禁止", "admin": "管理员", "language": "语言", "save": "保存", "edit": "编辑", "retry": "重试", "reload": "刷新页面",
+    "outline": "大纲", "loading": "正在载入…", "enabled": "已启用", "disabled": "已停用", "admin": "管理员", "language": "语言", "save": "保存", "edit": "编辑", "retry": "重试", "reload": "刷新页面",
     "languageEnglish": "English", "languageChinese": "简体中文", "languageTraditionalChinese": "繁體中文"
   },
   "theme": {
