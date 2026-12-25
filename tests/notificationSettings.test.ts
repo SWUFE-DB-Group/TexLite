@@ -74,6 +74,13 @@ it("saves per-project notification levels, resets overrides, and tests the saved
     expect(projectIcons).toHaveLength(3);
     expect(projectIcons[0].querySelector(".lucide-book-open")).not.toBeNull();
     expect(projectIcons[2].textContent).toBe("P");
+    for (const select of projectSelects()) await choose(select, "off");
+    expect(button("Mute all").disabled).toBe(false);
+    await click(button("Mute all"));
+    for (const select of projectSelects()) await choose(select, "mentions");
+    expect(button("Reset to default").disabled).toBe(false);
+    await click(button("Reset to default"));
+    expect(button("Reset to default").disabled).toBe(true);
     // Setting Paper one to All comments and Paper three to Off reveals Include replies and enables Reset to default.
     await choose(projectSelects()[0], "comments");
     await choose(projectSelects()[2], "off");
@@ -174,6 +181,53 @@ it("saves per-project notification levels, resets overrides, and tests the saved
     expect(button("Discord").querySelector(".notification-tab-connected")).not.toBeNull();
     expect(webhookBox.hidden).toBe(false);
     expect(activePanel().querySelector('.notification-status strong[data-configured="false"] .notification-channel-icon')?.getAttribute("data-channel")).toBe("feishu");
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each([false, true])("discards an abandoned Feishu key and preserves the saved signature setting (%s)", async signed => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const settings = {
+    configured: true, webhook: "https://example.org", signsRequests: signed, shareDetails: true,
+    preferences: { defaultLevel: "comments", projectLevels: {}, includeReplies: true, linkOrigin: "https://example.org" },
+    projects: []
+  };
+  vi.mocked(api).mockReset().mockResolvedValue(settings);
+  try {
+    await act(async () => root.render(createElement(NotificationSettings)));
+    const panel = host.querySelector<HTMLElement>('[role="tabpanel"]:not([hidden])')!;
+    const click = (node: HTMLElement) => act(async () => node.click());
+    await click(panel.querySelector<HTMLButtonElement>(".notification-disclosure")!);
+    const signature = panel.querySelector<HTMLInputElement>('.notification-connection-fields input[type="checkbox"]')!;
+    const save = host.querySelector<HTMLButtonElement>(".integration-actions button")!;
+    expect(save.disabled).toBe(true);
+    if (!signed) await click(signature);
+    const secret = () => panel.querySelector<HTMLInputElement>('input[type="password"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(secret(), "discard-me");
+      secret().dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await click(signature);
+    if (signed) {
+      await click(signature);
+      expect(secret().value).toBe("");
+    }
+    expect(save.disabled).toBe(true);
+    const replies = panel.querySelector<HTMLInputElement>(".notification-replies input")!;
+    expect(replies.checked).toBe(true);
+    await click(replies);
+    expect(panel.querySelector<HTMLButtonElement>(".notification-reset-default")!.disabled).toBe(false);
+    await act(async () => panel.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    const payload = JSON.parse(String(vi.mocked(api).mock.calls.at(-1)![1]?.body));
+    expect(payload.includeReplies).toBe(false);
+    if (signed) expect(payload).not.toHaveProperty("secret");
+    else expect(payload.secret).toBeNull();
   } finally {
     await act(async () => root.unmount());
     host.remove();

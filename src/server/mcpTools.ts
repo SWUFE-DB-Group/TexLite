@@ -11,7 +11,7 @@ import { isMissingPathError, readProjectText, resolveSourcePath, resolveSourceRo
 import { HttpError } from "./http.js";
 import { mcpPdfDownloadPath, compileRunIdPattern, findMcpPdf, mcpPdfFilename } from "./mcpArtifacts.js";
 import { getMcpCommentThread, listMcpComments, maxCommentPage } from "./mcpComments.js";
-import { visibleMcpName as visibleName, visibleMcpPath } from "./mcpPaths.js";
+import { mcpProjectConfigMatcher, requireMcpProjectPath, visibleMcpName as visibleName, visibleMcpPath, type McpProjectCheck } from "./mcpPaths.js";
 import { fileStat, maxMcpSourceBytes as maxFileBytes, safeText, mcpSourceVersion as version } from "./mcpSource.js";
 import { McpToolError, type McpIdentity, type McpTokens } from "./mcpTokens.js";
 import { finishMcpWrite, replayMcpWrite, reserveMcpWrite, uncertainMcpWrite } from "./mcpWriteReceipts.js";
@@ -214,7 +214,9 @@ export class McpTools {
       projectId = targetId;
       const preflight = () => {
         checkSignal();
-        return this.tokens.authorizeProject(identity, targetId, spec.write);
+        const current = this.tokens.authorizeProject(identity, targetId, spec.write);
+        if (relative) requireMcpProjectPath(relative, current.latexmkrc);
+        return current;
       };
       const project = preflight();
       if (name === "get_project") {
@@ -274,7 +276,7 @@ export class McpTools {
         if (this.activeCompiles >= maxCompileCalls) throw new McpToolError("COMPILE_BUSY", "Too many MCP compile requests are active. Try again shortly.");
         const authorize = () => {
           const current = this.tokens.authorizeProject(identity, targetId, true);
-          relativePath(mainFile ?? current.main_file, "mainFile");
+          requireMcpProjectPath(relativePath(mainFile ?? current.main_file, "mainFile"), current.latexmkrc);
           return current;
         };
         this.activeCompiles++;
@@ -296,6 +298,7 @@ export class McpTools {
       if (name === "get_compile_status" || name === "download_pdf") {
         const { config, db } = this.context;
         relative = relativePath(args.mainFile === undefined ? project.main_file : args.mainFile, "mainFile");
+        requireMcpProjectPath(relative, project.latexmkrc);
         const mainFile = compileMainFile(config, targetId, project.main_file, relative);
         if (!mainFile) throw new McpToolError("MAIN_DOCUMENT_INVALID", "The selected main document is not available.");
         const runId = args.runId === undefined ? undefined : limitedString(args.runId, "runId", 36);
@@ -321,6 +324,7 @@ export class McpTools {
         return result;
       }
       relative = relativePath(args.path, "path");
+      requireMcpProjectPath(relative, project.latexmkrc);
       requireTextPath(relative);
       if (name === "read_file") {
         const result = await this.readFile(targetId, relative, args, preflight);
@@ -338,7 +342,7 @@ export class McpTools {
     }
   }
 
-  private async listFiles(projectId: string, directory: string, args: JsonObject, preflight: () => void): Promise<JsonObject> {
+  private async listFiles(projectId: string, directory: string, args: JsonObject, preflight: McpProjectCheck): Promise<JsonObject> {
     const { config, projectMutations } = this.context;
     const limit = boundedInteger(args.limit, "limit", 100, 50);
     let after = "";
@@ -353,14 +357,15 @@ export class McpTools {
     return projectMutations.runSnapshot(projectId, async () => {
       const absolute = directory ? resolveSourcePath(config, projectId, directory) : resolveSourceRoot(config, projectId);
       if (!fileStat(absolute).isDirectory()) throw new McpToolError("NOT_FOUND", "The source directory does not exist.");
-      const names: string[] = [];
+      const candidates: string[] = [];
       let scanned = 0;
       for await (const entry of await fs.promises.opendir(absolute)) {
         if (++scanned > maxDirectoryEntries) throw new McpToolError("DIRECTORY_TOO_LARGE", "This directory has too many entries to list through MCP.");
         if (scanned % 128 === 0) preflight();
-        if (entry.name > after && visibleName(entry.name) && (entry.isFile() || entry.isDirectory())) names.push(entry.name);
+        if (entry.name > after && visibleName(entry.name) && (entry.isFile() || entry.isDirectory())) candidates.push(entry.name);
       }
-      preflight();
+      const isConfig = mcpProjectConfigMatcher(preflight().latexmkrc);
+      const names = candidates.filter(name => !isConfig(directory ? directory + "/" + name : name));
       names.sort();
       const items = names.slice(0, limit).flatMap(name => {
         const stat = fs.lstatSync(path.join(absolute, name), { throwIfNoEntry: false });

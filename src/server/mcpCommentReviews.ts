@@ -4,6 +4,7 @@ import { maxCollaborativeFileBytes } from "./collaboration.js";
 import { insertSourceComment } from "./commentCreation.js";
 import { HttpError } from "./http.js";
 import { isMissingPathError, resolveSourcePath } from "./files.js";
+import { requireMcpProjectPath, type McpProjectCheck } from "./mcpPaths.js";
 import { fileStat, maxMcpSourceBytes, mcpSourceVersion, safeText } from "./mcpSource.js";
 import { McpToolError, type McpIdentity } from "./mcpTokens.js";
 import type { McpToolContext } from "./mcpTools.js";
@@ -113,14 +114,15 @@ export class McpCommentReviews {
   private readonly reviews = new Map<string, Review>();
 
   async preview(context: McpToolContext, { tokenId, userId }: McpIdentity, projectId: string,
-    proposals: Proposal[], limit: number, preflight: () => void) {
+    proposals: Proposal[], limit: number, preflight: McpProjectCheck) {
     return context.projectMutations.runSnapshot(projectId, async () => {
       await context.collaboration.recoverPersistedRoom(projectId);
-      preflight();
+      const { latexmkrc } = preflight();
       const read = reviewSources(context, projectId, true);
       const drafts = new Map<string, Draft>();
       const seen = new Set<string>();
       const preview = proposals.map(proposal => {
+        requireMcpProjectPath(proposal.path, latexmkrc);
         const source = read(proposal.path);
         if (source.version !== proposal.expectedVersion) conflict();
         const { from, line, column } = locate(source.text, proposal);
@@ -148,7 +150,7 @@ export class McpCommentReviews {
   }
 
   async publish(context: McpToolContext, { tokenId, userId }: McpIdentity, projectId: string,
-    reviewId: string, ids: string[], key: string, preflight: () => void): Promise<Record<string, unknown>> {
+    reviewId: string, ids: string[], key: string, preflight: McpProjectCheck): Promise<Record<string, unknown>> {
     const { db, collaboration, projectMutations, notifications } = context;
     const digest = digestToken(JSON.stringify(["publish_comments", projectId, reviewId, ids]));
     return projectMutations.runSnapshot(projectId, async () => {
@@ -165,7 +167,8 @@ export class McpCommentReviews {
         return draft;
       });
       await collaboration.recoverPersistedRoom(projectId);
-      preflight();
+      const { latexmkrc } = preflight();
+      for (const draft of drafts) requireMcpProjectPath(draft.path, latexmkrc);
       if (this.reviews.get(reviewId) !== review || review.expires <= Date.now()) {
         throw new McpToolError("REVIEW_NOT_FOUND", "Call draft_comments first with this token and project.");
       }

@@ -785,7 +785,41 @@ describe("MCP integration", () => {
     });
   });
 
-  it.each(["delete", "toggle", "downgrade"] as const)("rechecks queued writes when access changes (%s)", async (change) => {
+  it("protects a newly configured project rc across MCP files, comments and existing reviews", async () => {
+    await enable();
+    member("edit");
+    const editor = (await token("member")).token;
+    const account = (await token("owner", "all")).token;
+    const url = "/api/projects/" + projectId;
+    const path = "settings/custom.cfg";
+    fs.mkdirSync(source("settings"));
+    fs.writeFileSync(source(path), "fixture");
+    fs.writeFileSync(source("custom.cfg"), "ordinary");
+    fs.writeFileSync(source("settings/other.txt"), "other");
+    const before = await call(editor, "read_file", { path });
+    const proposal = { path, expectedVersion: before.version, quote: "fixture", content: "Check" };
+    const review = await call(editor, "draft_comments", { drafts: [proposal] });
+    const posted = await web("POST", url + "/comments", "owner", { path, startOffset: 0, endOffset: 7, content: "Check" });
+    expect(posted.statusCode).toBe(201);
+    const commentId = posted.json().comment.id;
+    expect((await web("PATCH", url, "owner", { latexmkrc: path })).statusCode).toBe(200);
+    expect(await call(editor, "list_files", { directory: "settings", limit: 1 }))
+      .toMatchObject({ items: [{ path: "settings/other.txt" }], nextCursor: null });
+    expect(await call(editor, "read_file", { path: "custom.cfg" })).toMatchObject({ content: "ordinary" });
+    expect(await call(account, "read_file", { projectId, path })).toMatchObject({ code: "INVALID_PATH" });
+    expect(await call(editor, "create_file", { path, content: "", idempotencyKey: "rc" })).toMatchObject({ code: "INVALID_PATH" });
+    expect(await call(editor, "list_comments")).toMatchObject({ comments: [] });
+    expect(await call(editor, "list_comments", { file: path })).toMatchObject({ code: "INVALID_PATH" });
+    expect(await call(editor, "get_comment_thread", { commentId })).toMatchObject({ code: "COMMENT_NOT_FOUND" });
+    expect(await call(editor, "draft_comments", { drafts: [proposal] })).toMatchObject({ code: "INVALID_PATH" });
+    expect(await call(editor, "publish_comments", { reviewId: review.reviewId,
+      draftIds: [review.drafts[0].draftId], idempotencyKey: "rc-review" })).toMatchObject({ code: "INVALID_PATH" });
+    expect((await web("PATCH", url, "owner", { latexmkrc: null })).statusCode).toBe(200);
+    expect(await call(editor, "read_file", { path })).toMatchObject({ content: "fixture" });
+    expect((await call(editor, "list_comments")).comments).toHaveLength(1);
+  });
+
+  it.each(["delete", "toggle", "downgrade", "configure"] as const)("rechecks queued writes when access changes (%s)", async (change) => {
     await enable();
     if (change === "downgrade") member("edit");
     const { token: write, info } = change === "downgrade" ? await token("member", "all") : await token();
@@ -805,6 +839,7 @@ describe("MCP integration", () => {
       await vi.waitFor(() => expect(queued).toHaveBeenCalledTimes(3));
       if (change === "delete") expect((await web("DELETE", personal + "/" + info.id)).statusCode).toBe(200);
       else if (change === "downgrade") member("read");
+      else if (change === "configure") db.prepare("UPDATE projects SET latexmkrc = main_file WHERE id = ?").run(projectId);
       else {
         expect((await web("PATCH", settings, "owner", { enabled: false })).statusCode).toBe(200);
         await enable();
@@ -813,7 +848,7 @@ describe("MCP integration", () => {
       release();
       await holding;
     }
-    expect(await pending).toMatchObject({ code: change === "toggle" ? "REQUEST_CANCELLED" : "FORBIDDEN" });
+    expect(await pending).toMatchObject({ code: change === "toggle" ? "REQUEST_CANCELLED" : change === "configure" ? "INVALID_PATH" : "FORBIDDEN" });
     expect(prepare).not.toHaveBeenCalled();
     expect(fs.readFileSync(source("main.tex"), "utf8")).toBe(before.content);
   });

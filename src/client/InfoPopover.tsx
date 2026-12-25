@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import * as Popover from "@radix-ui/react-popover";
 import { Info, type LucideIcon } from "lucide-react";
 
@@ -11,6 +11,20 @@ export function InfoPopover({ content, label = typeof content === "string" ? con
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const dialog = trigger.current?.closest<HTMLElement>('[role="dialog"]') ?? null;
+  useEffect(() => {
+    const button = trigger.current;
+    if (!open || !button) return;
+    // A retained tab can hide its trigger without unmounting the body portal.
+    const closeIfHidden = () => {
+      if (button.closest("[hidden]")) setOpen(false);
+    };
+    const observer = new MutationObserver(closeIfHidden);
+    for (let node: HTMLElement | null = button; node; node = node.parentElement) {
+      observer.observe(node, { attributes: true, attributeFilter: ["hidden"] });
+    }
+    closeIfHidden();
+    return () => observer.disconnect();
+  }, [open]);
   return <Popover.Root open={open} onOpenChange={setOpen}>
     <Popover.Trigger asChild>
       <button ref={trigger} type="button" className={`info-popover-trigger ${className}`} aria-label={label}>

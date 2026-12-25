@@ -2,7 +2,7 @@ import { createCipheriv, createDecipheriv, createHmac, randomBytes } from "node:
 import fs from "node:fs";
 import path from "node:path";
 import { withBasePath } from "../shared/basePath.js";
-import { defaultNotificationPreferences, effectiveNotificationLevel, isNotificationLevel, normalizeNotificationPreferences,
+import { defaultNotificationPreferences, effectiveNotificationLevel, hasCommentNotifications, isNotificationLevel, normalizeNotificationPreferences,
   parseStoredNotificationPreferences, type NotificationChannel, type NotificationDeliveryError, type CommentNotificationSettings,
   type NotificationLevel, type NotificationPreferences, type NotificationProjectChoice } from "../shared/commentNotifications.js";
 import type { CreatedCommentMention } from "./commentMentions.js";
@@ -225,7 +225,7 @@ export class CommentNotifications {
         WHERE u.id = ? AND ${projectAccessSql}`).all(userId);
       // The UI cannot edit the reply setting when only archived projects follow comments.
       if (archived.some(({ id }) => effectiveNotificationLevel(stored, id) === "comments")
-        && !current.projects.some(({ id }) => (projectLevels[id] ?? data.defaultLevel) === "comments")) {
+        && !hasCommentNotifications({ defaultLevel: data.defaultLevel, projectLevels })) {
         includeReplies = stored.includeReplies;
       }
       for (const { id } of archived) {

@@ -214,6 +214,16 @@ describe("comment notifications", () => {
     expect(worker.settings("reader", "feishu").preferences).toMatchObject({ projectLevels: { [id]: "comments" }, includeReplies: true });
   });
 
+  it("saves reply changes for a comments default even when all active projects override it", async () => {
+    const archived = await project("Archived");
+    const active = await project("Active");
+    const rules = { defaultLevel: "comments", projectLevels: { [active]: "mentions" } };
+    await save({ ...rules, includeReplies: true });
+    await web("PUT", "/api/projects/" + archived + "/archive", "reader");
+    const result = await save({ ...rules, includeReplies: false });
+    expect(result.json().preferences).toMatchObject({ ...rules, includeReplies: false });
+  });
+
   it("limits concurrent requests and rechecks membership before draining queued deliveries", async () => {
     const id = await project("Queued");
     const commentId = await comment(id, "Queued comment");

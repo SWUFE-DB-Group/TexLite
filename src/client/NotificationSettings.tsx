@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { BellOff, CheckCircle2, ChevronDown, ChevronRight, ExternalLink, LoaderCircle, RotateCcw, Send, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { discordWebhookGuide, effectiveNotificationLevel, feishuWebhookGuide, normalizeNotificationPreferences,
+import { discordWebhookGuide, effectiveNotificationLevel, feishuWebhookGuide, hasCommentNotifications, normalizeNotificationPreferences,
   notificationChannels, notificationPaths, sameNotificationPreferences,
   type NotificationChannel, type CommentNotificationSettings, type NotificationLevel, type NotificationPreferences } from "../shared/commentNotifications";
 import { api } from "./api";
@@ -51,7 +51,7 @@ function useChannelPanel(channel: NotificationChannel) {
   const savedWebhook = settings?.webhook ?? "";
   const address = webhook.trim();
   const webhookChanged = address !== savedWebhook;
-  const signingSecret = secret.trim();
+  const signingSecret = useSignature ? secret.trim() : "";
   const browserOrigin = typeof window !== "undefined" && /^https?:\/\//i.test(window.location.origin) ? window.location.origin : "";
   const nextPreferences = draft ? normalizeNotificationPreferences(draft) : null;
   const dirty = Boolean(nextPreferences && settings && (!settings.configured || !settings.shareDetails || (browserOrigin && !settings.preferences.linkOrigin) || webhookChanged || signingSecret ||
@@ -96,9 +96,9 @@ function useChannelPanel(channel: NotificationChannel) {
   const overrideCount = draft && settings
     ? settings.projects.filter(project => Object.hasOwn(draft.projectLevels, project.id) && draft.projectLevels[project.id] !== draft.defaultLevel).length
     : 0;
-  const showReplies = Boolean(draft && settings && settings.projects.some(project => effectiveNotificationLevel(draft, project.id) === "comments"));
-  const allMuted = Boolean(draft && settings && settings.projects.every(project => effectiveNotificationLevel(draft, project.id) === "off"));
-  const allDefault = Boolean(draft && settings && settings.projects.every(project => effectiveNotificationLevel(draft, project.id) === "mentions"));
+  const showReplies = draft && hasCommentNotifications(draft);
+  const allMuted = draft?.defaultLevel === "off" && overrideCount === 0;
+  const allDefault = draft?.defaultLevel === "mentions" && overrideCount === 0;
 
   const saveButton = <SaveButton className="dialog-action-button primary" type="submit" form={formId} saving={operation === "save"}
     disabled={busy || removeOpen || (!canSave && feedback.message !== "save")}
@@ -129,7 +129,10 @@ function useChannelPanel(channel: NotificationChannel) {
                 placeholder={settings.configured && !settings.webhook ? t("notification.savedSecret") : isFeishu ? "https://open.feishu.cn/open-apis/bot/v2/hook/…" : "https://discord.com/api/webhooks/…"}
                 onChange={event => setWebhook(event.target.value)} />
             </label>
-            {isFeishu && <label className="notification-checkbox"><input type="checkbox" checked={useSignature} onChange={event => setUseSignature(event.target.checked)} />{t("notification.signing")}</label>}
+            {isFeishu && <label className="notification-checkbox"><input type="checkbox" checked={useSignature} onChange={event => {
+              setUseSignature(event.target.checked);
+              if (!event.target.checked) setSecret("");
+            }} />{t("notification.signing")}</label>}
             {isFeishu && useSignature && <label className="form-field">{t("notification.secret")}
               <input type="password" autoComplete="new-password" value={secret} maxLength={256}
                 placeholder={!needSecret ? t("notification.savedSecret") : undefined} onChange={event => setSecret(event.target.value)} />
@@ -163,7 +166,7 @@ function useChannelPanel(channel: NotificationChannel) {
               {t("notification.replies")}
             </label>}
           </div>
-          {settings.projects.length > 0 && <div className="notification-bulk-actions">
+          <div className="notification-bulk-actions">
             <button type="button" className="notification-bulk-button notification-reset-default" disabled={busy || removeOpen || allDefault}
               onClick={() => setDraft({ ...draft, defaultLevel: "mentions", projectLevels: {}, includeReplies: false })}>
               <RotateCcw size={13} aria-hidden />{t("notification.resetDefault")}
@@ -172,7 +175,7 @@ function useChannelPanel(channel: NotificationChannel) {
               onClick={() => setDraft({ ...draft, defaultLevel: "off", projectLevels: {}, includeReplies: false })}>
               <BellOff size={13} aria-hidden />{t("notification.muteAll")}
             </button>
-          </div>}
+          </div>
         </div>
         {settings.projects.length ? <div className="notification-project-list">
           {settings.projects.map(project => {

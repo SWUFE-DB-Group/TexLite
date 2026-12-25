@@ -59,6 +59,22 @@ describe("clickable help", () => {
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
   });
 
+  it("closes the body portal when a retained ancestor tab is hidden", async () => {
+    const renderTab = (hidden: boolean) => act(async () => root.render(createElement("section", { hidden },
+      createElement("div", null, createElement(InfoPopover, { content: "Project help" })))));
+    await renderTab(false);
+    const trigger = host.querySelector<HTMLButtonElement>(".info-popover-trigger")!;
+    await act(async () => trigger.click());
+    expect(document.querySelector(".info-popover-content")).not.toBeNull();
+    await renderTab(true);
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+    expect(document.querySelector(".info-popover-content")).toBeNull();
+    await renderTab(false);
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    await act(async () => trigger.click());
+    expect(document.querySelector(".info-popover-content")).not.toBeNull();
+  });
+
   it("keeps normal hover tooltips unchanged and removes help when its owner unmounts", async () => {
     await act(async () => root.render(createElement(Fragment, null,
       createElement(InfoPopover, { label: "Command help", content: createElement("ul", null,

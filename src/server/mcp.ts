@@ -3,6 +3,7 @@ import { withBasePath } from "../shared/basePath.js";
 import { MCP_DOWNLOAD_PATH, MCP_PATH, type McpStatus } from "../shared/mcp.js";
 import { compileMainFile } from "./compileArtifacts.js";
 import { compileRunIdPattern, sendMcpPdf } from "./mcpArtifacts.js";
+import { requireMcpProjectPath } from "./mcpPaths.js";
 import { McpTokens, type McpIdentity } from "./mcpTokens.js";
 import { isMcpTool, jsonObject, mapError, McpTools, relativePath, type McpToolContext } from "./mcpTools.js";
 import { HttpError } from "./http.js";
@@ -116,15 +117,19 @@ export class McpService {
         || includeBbl !== undefined) {
         return reply.code(400).send({ code: "INVALID_ARGUMENT" });
       }
-      const authorize = () => this.tokens.authorizeProject(identity, projectId);
       if (activeDownloads >= maxDownloads) return reply.header("Retry-After", "1").code(429).send({ code: "DOWNLOAD_BUSY" });
       const disconnected = new AbortController();
       const signal = AbortSignal.any([disconnected.signal, this.lifetime.signal]);
       activeDownloads++;
       reply.raw.once("close", () => { activeDownloads--; disconnected.abort(); });
       try {
-        const project = authorize();
         const relative = relativePath(rawMain, "mainFile");
+        const authorize = () => {
+          const current = this.tokens.authorizeProject(identity, projectId);
+          requireMcpProjectPath(relative, current.latexmkrc);
+          return current;
+        };
+        const project = authorize();
         const mainFile = compileMainFile(this.context.config, projectId, project.main_file, relative);
         if (!mainFile) return reply.code(400).send({ code: "MAIN_DOCUMENT_INVALID" });
         return await sendMcpPdf(this.context.config, this.context.db, reply, projectId, mainFile, runId, signal, authorize);

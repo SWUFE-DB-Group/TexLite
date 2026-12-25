@@ -1,6 +1,6 @@
 import { offsetToLine, upgradeCommentAnchors, type AnchorRow } from "./anchors.js";
 import { httpError } from "./http.js";
-import { visibleMcpPath } from "./mcpPaths.js";
+import { visibleMcpPath, mcpProjectConfigMatcher, type McpProjectCheck } from "./mcpPaths.js";
 import { McpToolError } from "./mcpTokens.js";
 import type { ProjectFileCreationContext } from "./projectFileCreate.js";
 import { readCommentSource } from "./routes/projectShared.js";
@@ -10,7 +10,6 @@ export const maxCommentPage = 25;
 const maxCommentQuote = 8_192;
 export type CommentStatus = "open" | "resolved" | "all";
 
-type AccessCheck = () => void;
 type RowKey = { created_at: string; id: string };
 type SummaryRow = RowKey & { file_path: string; author_username: string | null; author_name: string | null;
   resolved: number; orphaned: number; reply_count: number; content: string; selected_text: string };
@@ -44,7 +43,7 @@ function excerpt(value: string, limit: number): string {
 
 export async function listMcpComments(context: ProjectFileCreationContext, projectId: string, options: {
   file?: string; status: CommentStatus; cursor?: string; limit: number;
-}, preflight: AccessCheck) {
+}, preflight: McpProjectCheck) {
   const { db, projectMutations } = context;
   const { file, status, cursor, limit } = options;
   const scope = ["comments", projectId, file ?? null, status];
@@ -63,7 +62,9 @@ export async function listMcpComments(context: ProjectFileCreationContext, proje
       .all(projectId, ...params, limit + 1) as SummaryRow[];
     // Page on the underlying key, even if every row on this page was hidden.
     // Otherwise a filtered page could get stuck or stop before visible rows.
-    const comments = rows.slice(0, limit).filter(row => visibleMcpPath(row.file_path)).map(row => ({
+    const isConfig = mcpProjectConfigMatcher(preflight().latexmkrc);
+    const comments = rows.slice(0, limit).filter(row => visibleMcpPath(row.file_path)
+      && !isConfig(row.file_path)).map(row => ({
       id: row.id, file: row.file_path, status: row.resolved ? "resolved" : "open", author: author(row),
       anchorText: excerpt(row.selected_text, 320), anchorStatus: row.orphaned ? "orphaned" : "attached",
       messageExcerpt: excerpt(row.content, 600), replyCount: row.reply_count, createdAt: row.created_at
@@ -74,7 +75,7 @@ export async function listMcpComments(context: ProjectFileCreationContext, proje
 
 export async function getMcpCommentThread(context: ProjectFileCreationContext, projectId: string, options: {
   commentId: string; cursor?: string; limit: number;
-}, preflight: AccessCheck) {
+}, preflight: McpProjectCheck) {
   const { db, config, projectMutations } = context;
   const { commentId, cursor, limit } = options;
   const scope = ["replies", projectId, commentId];
@@ -84,7 +85,7 @@ export async function getMcpCommentThread(context: ProjectFileCreationContext, p
         (SELECT count(*) FROM comment_replies r WHERE r.comment_id = c.id) AS reply_count
       FROM comments c LEFT JOIN users u ON u.id = c.author_id WHERE c.project_id = ? AND c.id = ?`)
       .get(projectId, commentId) as ThreadRow | undefined;
-    if (!row || !visibleMcpPath(row.file_path)) throw httpError(404, "COMMENT_NOT_FOUND");
+    if (!row || !visibleMcpPath(row.file_path) || mcpProjectConfigMatcher(preflight().latexmkrc)(row.file_path)) throw httpError(404, "COMMENT_NOT_FOUND");
     const snapshot = readCommentSource(config, projectId, row.file_path, true);
     const source = snapshot.raw === undefined ? null : editorText(snapshot.raw);
     if (source !== null) upgradeCommentAnchors(db, snapshot.raw!, source, [row]);
