@@ -1,7 +1,7 @@
 import type { AgentId } from "./agentProtocol.js";
 import type { AppLocale } from "./locales.js";
 
-export const agentReviewFocus = ["writing", "spelling", "logic", "experiments", "methods"] as const;
+export const agentReviewFocus = ["writing", "logic", "technical", "notation"] as const;
 export type AgentReviewFocus = typeof agentReviewFocus[number];
 export const agentReviewNoteLimit = 1500;
 export const agentReviewCommentLimit = 1500;

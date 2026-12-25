@@ -189,7 +189,8 @@ describe("one-shot comment consultation", () => {
     expect(options.agents).toEqual(["codex"]);
     const { version, sections } = options.file!;
     expect(sections.map(section => section.title)).toEqual(["Earlier", "Results", "Ablations", "Conclusion"]);
-    const payload = { agentId: "codex", scope: { kind: "section", path: file, from: sections[1].from, version }, focus: ["experiments", "methods"], note: "Look for a missing baseline." };
+    const payload = { agentId: "codex", scope: { kind: "section", path: file, from: sections[1].from, version }, focus: ["technical", "notation"], note: "Look for a missing baseline." };
+    expect((await web("POST", reviewUrl(), "owner", { ...payload, focus: ["experiments"] })).statusCode).toBe(400);
     expect((await web("POST", reviewUrl(), "member", payload)).statusCode).toBe(403);
     expect((await web("POST", reviewUrl(), "owner", payload, "https://invalid.example")).statusCode).toBe(403);
     runner.mockResolvedValueOnce(JSON.stringify({ drafts: [
@@ -204,7 +205,12 @@ describe("one-shot comment consultation", () => {
     const review = response.json<AgentReviewResult>();
     expect(review).toMatchObject({ filesReviewed: 1, partial: false, omittedDrafts: 2,
       drafts: [{ line: 4, path: file }, { line: 6, path: file }] });
-    const prompt = runner.mock.calls[0][3].split("\n\n").at(-1)!;
+    const fullPrompt = runner.mock.calls[0][3];
+    expect(fullPrompt).toContain("- technical:");
+    expect(fullPrompt).toContain("- notation:");
+    expect(fullPrompt).not.toContain("- writing:");
+    expect(fullPrompt).not.toContain("- logic:");
+    const prompt = fullPrompt.split("\n\n").at(-1)!;
     expect(JSON.parse(prompt)).toMatchObject({ scope: "section", focus: payload.focus, note: payload.note,
       files: [{ path: file, startLine: 3, text: expect.stringContaining("More explanation here.") }] });
     expect(prompt).not.toContain("Conclusion secret");

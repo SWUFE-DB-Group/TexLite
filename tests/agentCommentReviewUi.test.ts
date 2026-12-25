@@ -99,14 +99,15 @@ it("starts with explicit scope and focus, navigates to an exact quote, and publi
   await key(document.activeElement!, "Enter");
   expect(languagePicker.textContent).toBe("Tiếng Việt");
   expect(document.activeElement).toBe(languagePicker);
-  const methods = button("Methods");
-  expect(methods.querySelector(".review-focus-check")).toBeNull();
-  await click(methods);
-  expect(methods.getAttribute("aria-pressed")).toBe("true");
-  expect(methods.querySelector(".review-focus-check")).not.toBeNull();
+  expect([...host.querySelectorAll(".agent-comment-review-focus button")].map(item => item.textContent)).toEqual(["Writing", "Logic", "Technical", "Notation"]);
+  const technical = button("Technical");
+  expect(technical.querySelector(".review-focus-check")).toBeNull();
+  await click(technical);
+  expect(technical.getAttribute("aria-pressed")).toBe("true");
+  expect(technical.querySelector(".review-focus-check")).not.toBeNull();
   await click(button("Generate suggestions"));
   expect(api).toHaveBeenLastCalledWith("/api/projects/project/agent-comment-reviews",
-    expect.objectContaining({ method: "POST", body: JSON.stringify({ agentId: "claude", scope: { kind: "section", path: "paper.tex", version: "revision", from: 20 }, focus: ["methods"], note: "", language: "vi" }) }));
+    expect.objectContaining({ method: "POST", body: JSON.stringify({ agentId: "claude", scope: { kind: "section", path: "paper.tex", version: "revision", from: 20 }, focus: ["technical"], note: "", language: "vi" }) }));
   expect(host.textContent).toContain("Only excerpts were reviewed");
   expect(host.textContent).toContain("Only visible to you");
   await click(host.querySelector<HTMLElement>('button[aria-label="Go to source: paper.tex · Line 7"]')!);
