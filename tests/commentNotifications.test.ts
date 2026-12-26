@@ -111,6 +111,24 @@ describe("comment notifications", () => {
     expect((await web("POST", endpoint + "/test", "reader")).statusCode).toBe(429);
   });
 
+  it("rejects stale notification writes, tests and removals after a signing key changes", async () => {
+    const saved = (await save()).json<CommentNotificationSettings>();
+    const headers = { "if-match": '"' + saved.revision + '"' };
+    const changed = await web("PUT", endpoint, "reader", { ...preferences, secret: "new-secret" }, headers);
+    expect(changed.statusCode).toBe(200);
+    expect(changed.json().revision).not.toBe(saved.revision);
+    for (const response of [
+      await web("PUT", endpoint, "reader", { ...preferences, secret: null }, headers),
+      await web("POST", endpoint + "/test", "reader", undefined, headers),
+      await web("DELETE", endpoint, "reader", undefined, headers)
+    ]) {
+      expect(response.statusCode).toBe(409);
+      expect(response.json().code).toBe("NOTIFICATION_SETTINGS_CHANGED");
+    }
+    expect(feishu).not.toHaveBeenCalled();
+    expect(worker.settings("reader", "feishu")).toMatchObject({ signsRequests: true, revision: changed.json().revision });
+  });
+
   it("honors per-project levels, mutes overridden projects, gives mentions priority, and sends the reply author's own text", async () => {
     const [a, b, c, d] = [await project("A"), await project("B"), await project("C"), await project("D")];
     const saved = await save({ defaultLevel: "mentions", projectLevels: { [a]: "comments", [b]: "comments", [c]: "off" } });

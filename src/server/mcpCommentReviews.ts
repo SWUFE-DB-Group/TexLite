@@ -93,7 +93,7 @@ function locate(source: string, { quote, line }: Proposal) {
   let start = 0;
   for (let n = 1; line && n < line; n++) {
     start = source.indexOf("\n", start) + 1;
-    if (!start) conflict();
+    if (!start) throw new McpToolError("NO_MATCH", "The requested line is beyond the end of the file.");
   }
   const newline = line ? source.indexOf("\n", start) : -1;
   const end = newline < 0 ? source.length : newline;

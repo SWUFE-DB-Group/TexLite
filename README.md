@@ -164,6 +164,8 @@ shared browser writing, not a replacement for a personal IDE.
   present, and discuss specific passages with anchored comments and mentions.
   Collaborators can suggest replacements without changing the source; an assigned
   reviewer with write access can inspect the diff and accept or reject each edit.
+  See [Discord and Feishu notifications](OPERATIONS.md#discord-and-feishu-comment-notifications)
+  for per-project rules, limits and test messages.
 - **Compare and recover earlier work.** Inspect the edit history of a selected
   passage, compare project snapshots, and restore individual files or a project
   state. With `latexdiff` installed, generate a marked-up PDF from two named

@@ -1,9 +1,9 @@
-import { createCipheriv, createDecipheriv, createHmac, randomBytes } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHmac, createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { withBasePath } from "../shared/basePath.js";
 import { defaultNotificationPreferences, effectiveNotificationLevel, hasCommentNotifications, isNotificationLevel, normalizeNotificationPreferences,
-  parseStoredNotificationPreferences, type NotificationChannel, type NotificationDeliveryError, type CommentNotificationSettings,
+  notificationOverrideLimit, notificationTestCooldownMs, parseStoredNotificationPreferences, type NotificationChannel, type NotificationDeliveryError, type CommentNotificationSettings,
   type NotificationLevel, type NotificationPreferences, type NotificationProjectChoice } from "../shared/commentNotifications.js";
 import type { CreatedCommentMention } from "./commentMentions.js";
 import type { Config } from "./config.js";
@@ -17,6 +17,11 @@ interface SettingsRow {
   share_details: number;
   preferences: string;
 }
+// The encrypted connection changes when a signing secret changes, even if the URL does not.
+function revision(row: SettingsRow | undefined) {
+  return createHash("sha256").update(JSON.stringify(row ?? null)).digest("hex");
+}
+
 interface RecipientRow extends SettingsRow {
   user_id: string;
   channel: NotificationChannel;
@@ -122,7 +127,7 @@ function origin(value: unknown): string {
 function parseProjectLevels(value: unknown, accessible: Set<string>): Record<string, NotificationLevel> {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw httpError(400, "REQUEST_INVALID");
   const entries = Object.entries(value as Record<string, unknown>);
-  if (entries.length > 250) throw httpError(400, "REQUEST_INVALID");
+  if (entries.length > notificationOverrideLimit) throw httpError(400, "REQUEST_INVALID");
   const filtered: [string, NotificationLevel][] = [];
   for (const [projectId, level] of entries) {
     if (projectId.length === 0 || projectId.length > 128 || !isNotificationLevel(level)) throw httpError(400, "REQUEST_INVALID");
@@ -202,7 +207,13 @@ export class CommentNotifications {
       try { webhook = unseal(this.config, userId, channel, row.connection).webhook; }
       catch { webhook = null; }
     }
-    return { configured: Boolean(row), webhook, signsRequests: Boolean(row?.signs_requests), shareDetails: Boolean(row?.share_details), preferences, projects };
+    return { revision: revision(row), configured: Boolean(row), webhook, signsRequests: Boolean(row?.signs_requests), shareDetails: Boolean(row?.share_details), preferences, projects };
+  }
+
+  checkRevision(userId: string, channel: NotificationChannel, expected?: string) {
+    if (expected !== undefined && expected !== '"' + revision(this.row(userId, channel)) + '"') {
+      throw httpError(409, "NOTIFICATION_SETTINGS_CHANGED");
+    }
   }
 
   save(userId: string, input: unknown, channel: NotificationChannel, defaultOrigin?: string): CommentNotificationSettings {
@@ -271,7 +282,7 @@ export class CommentNotifications {
     for (const [id, until] of this.tests) if (until <= now) this.tests.delete(id);
     const key = `${userId}:${channel}`;
     if (this.tests.has(key)) throw httpError(429, "FEISHU_TEST_RATE_LIMIT");
-    this.tests.set(key, now + 5_000);
+    this.tests.set(key, now + notificationTestCooldownMs);
     let connection: Connection;
     try { connection = unseal(this.config, userId, channel, row.connection); }
     catch { throw httpError(409, invalidWebhook[channel]); }

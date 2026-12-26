@@ -69,6 +69,38 @@ describe("MCP token settings", () => {
     expect(vi.mocked(api).mock.calls.some(([, options]) => options?.method === "POST")).toBe(false);
   });
 
+  it("refreshes on reactivation and browser focus without resetting the creation draft", async () => {
+    await open();
+    const field = host.querySelector<HTMLInputElement>(".mcp-form input[maxlength]")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "Draft");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => root.render(createElement(McpTokenSettingsPanel, { active: false })));
+    config = { ...config, status: { ...config.status, enabled: false } };
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    expect(api).toHaveBeenCalledTimes(1);
+    await open();
+    expect(host.querySelector(".mcp-form")).toBeNull();
+    config = { ...config, status: { ...config.status, enabled: true } };
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    expect(host.querySelector<HTMLInputElement>(".mcp-form input[maxlength]")?.value).toBe("Draft");
+  });
+
+  it("shows usage only near the limit and updates it when a token expires", async () => {
+    vi.useFakeTimers();
+    try {
+      config.tokens = Array.from({ length: 23 }, (_, i) => ({
+        ...token, id: String(i), expiresAt: i === 0 ? new Date(Date.now() + 1000).toISOString() : null
+      }));
+      await open();
+      expect(host.textContent).toContain("23 / 25");
+      await act(async () => { vi.advanceTimersByTime(1000); });
+      expect(host.querySelector(".mcp-token-row [data-state=expired]")).not.toBeNull();
+      expect(host.textContent).not.toContain("/ 25");
+    } finally { vi.useRealTimers(); }
+  });
+
   it("retries loading and removes a token already deleted elsewhere", async () => {
     config.tokens = [token];
     vi.mocked(api).mockRejectedValueOnce(new Error("offline"));
@@ -113,6 +145,28 @@ describe("MCP token settings", () => {
     expect(picker.textContent).toContain("Shared");
   });
 
+  it("reports pending creation and preserves focus moved outside the form", async () => {
+    await open();
+    const field = host.querySelector<HTMLInputElement>(".mcp-form input[maxlength]")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "New");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    let finish!: () => void;
+    vi.mocked(api).mockImplementationOnce(async () => {
+      await new Promise<void>(resolve => { finish = resolve; });
+      return { token: secret, info: token, endpointPath } as never;
+    });
+    const create = buttons("Create token")[0];
+    await click(create);
+    expect(create.getAttribute("aria-busy")).toBe("true");
+    const guide = host.querySelector<HTMLAnchorElement>(".mcp-help-link")!;
+    guide.focus();
+    await act(async () => finish());
+    expect(host.querySelector(".mcp-issued")).not.toBeNull();
+    expect(document.activeElement).toBe(guide);
+  });
+
   it("defaults to one project and 30 days, copies connection details, and hides the one-time secret on reopening", async () => {
     await open();
     expect(document.querySelector('.mcp-service-heading h3 > svg.mcp-icon[stroke="currentColor"][aria-hidden="true"]')).not.toBeNull();
@@ -128,6 +182,7 @@ describe("MCP token settings", () => {
     expect(JSON.parse(String(request?.[1]?.body))).toEqual({ name: "External client", projectId: "paper", expiresInDays: 30 });
     expect(document.querySelector(".mcp-secret")?.textContent).toBe(secret);
     const copyToken = buttons("Copy token")[0];
+    expect(document.activeElement).toBe(copyToken);
     await click(copyToken);
     expect(vi.mocked(copyTextToClipboard)).toHaveBeenLastCalledWith(secret, expect.any(Function));
     expect(copyToken.querySelector('[role="status"]')?.textContent).toBe("Copied");
@@ -174,7 +229,9 @@ describe("MCP token settings", () => {
     vi.mocked(copyTextToClipboard).mockRejectedValueOnce(new Error("Denied"));
     await click(copyToken);
     expect(host.querySelector('[role="alert"]')).not.toBeNull();
+    buttons("Hide token")[0].focus();
     await click(buttons("Hide token")[0]);
+    expect(document.activeElement).toBe(host.querySelector(".mcp-form input[maxlength]"));
     expect(host.querySelector('[role="alert"]')).toBeNull();
     expect(document.querySelector(".mcp-secret")).toBeNull();
     expect(host.querySelector('.mcp-service button[aria-label="Copy config"]')).toBe(copyConfig);

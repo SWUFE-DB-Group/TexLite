@@ -2,7 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } f
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { ArrowUpRight, BookOpen, Check, ChevronDown, Copy, EyeOff, Folder, Folders, KeyRound, Plus, ShieldCheck } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { MCP_GUIDE_URL, mcpExpiryDays, type McpProjectChoice, type McpTokenInfo, type McpTokenSettings } from "../shared/mcp";
+import { MCP_GUIDE_URL, mcpTokenLimit, mcpExpiryDays, type McpProjectChoice, type McpTokenInfo, type McpTokenSettings } from "../shared/mcp";
 import { api, ApiError } from "./api";
 import { copyTextToClipboard } from "./clipboard";
 import { errorMessage } from "./errors";
@@ -65,7 +65,7 @@ function McpProjectSelect({ projects, selected, onChange, disabled, open, onOpen
   </div>;
 }
 
-export function McpTokenSettingsPanel() {
+export function McpTokenSettingsPanel({ active = true }: { active?: boolean }) {
   const { t } = useTranslation();
   const [data, setData] = useState<McpTokenSettings | null>(null);
   const [name, setName] = useState("");
@@ -74,6 +74,9 @@ export function McpTokenSettingsPanel() {
   const [projectPickerOpen, setProjectPickerOpen] = useState(false);
   const [configMenuOpen, setConfigMenuOpen] = useState(false);
   const [expiresInDays, setExpiresInDays] = useState<number | null>(30);
+  const copyTokenButton = useRef<HTMLButtonElement>(null);
+  const nameInput = useRef<HTMLInputElement>(null);
+  const nextFocus = useRef<"copy" | "name" | null>(null);
   const [issued, setIssued] = useState<Issued | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState("");
@@ -96,16 +99,61 @@ export function McpTokenSettingsPanel() {
   const status = data?.status;
   const available = status?.enabled ?? false;
 
+  const loaded = useRef(false);
+  const refresh = useRef<AbortController | null>(null);
+  const [loadError, setLoadError] = useState("");
   useEffect(() => {
-    const controller = new AbortController();
-    void api<McpTokenSettings>(tokensUrl, { signal: controller.signal }).then(value => {
-      if (!controller.signal.aborted) {
+    if (!active) return;
+    const reload = () => {
+      if (pending.current || document.hidden || refresh.current) return;
+      const controller = new AbortController();
+      refresh.current = controller;
+      void api<McpTokenSettings>(tokensUrl, { signal: controller.signal }).then(value => {
+        if (controller.signal.aborted) return;
+        setLoadError("");
         setData(value);
-        setProjectId(value.projects[0]?.id ?? "");
-      }
-    }).catch(reason => { if (!controller.signal.aborted) setError(errorMessage(reason)); });
-    return () => controller.abort();
-  }, [loadAttempt]);
+        if (!loaded.current) setProjectId(value.projects[0]?.id ?? "");
+        loaded.current = true;
+        if (!value.status.enabled) setConfigMenuOpen(false);
+        setIssued(current => current && value.tokens.some(token => token.id === current.info.id) ? current : null);
+        setDeleteTarget(current => current && value.tokens.some(token => token.id === current) ? current : null);
+      }, reason => {
+        if (!controller.signal.aborted) setLoadError(errorMessage(reason));
+      }).finally(() => { if (refresh.current === controller) refresh.current = null; });
+    };
+    reload();
+    document.addEventListener("visibilitychange", reload);
+    window.addEventListener("focus", reload);
+    return () => {
+      refresh.current?.abort();
+      refresh.current = null;
+      document.removeEventListener("visibilitychange", reload);
+      window.removeEventListener("focus", reload);
+    };
+  }, [active, loadAttempt]);
+
+  useEffect(() => {
+    if (!data) return;
+    const now = Date.now();
+    let next = Infinity;
+    const tokens = data.tokens.map(token => {
+      if (!token.expiresAt || token.state === "expired" || token.state === "revoked") return token;
+      const expiry = Date.parse(token.expiresAt);
+      if (expiry <= now) return { ...token, state: "expired" as const };
+      if (expiry < next) next = expiry;
+      return token;
+    });
+    if (tokens.some((token, index) => token !== data.tokens[index])) {
+      setData(current => current === data ? { ...data, tokens } : current);
+      return;
+    }
+    if (!Number.isFinite(next)) return;
+    const timer = setTimeout(() => setData(current => current === data ? { ...data } : current),
+      Math.min(next - now, 2_147_483_647));
+    return () => clearTimeout(timer);
+  }, [data]);
+
+  const used = data?.tokens.filter(token => token.state !== "expired" && token.state !== "revoked").length ?? 0;
 
   useLayoutEffect(() => {
     if (deleteTarget !== null || !deleteReturnFocus.current) return;
@@ -117,6 +165,8 @@ export function McpTokenSettingsPanel() {
 
   const action = async (fn: () => Promise<void>, onError: (reason: unknown) => void = reason => setError(errorMessage(reason))) => {
     if (pending.current) return;
+    refresh.current?.abort();
+    refresh.current = null;
     pending.current = true; setBusy(true); setError("");
     try { await fn(); }
     catch (reason) { onError(reason); }
@@ -125,11 +175,12 @@ export function McpTokenSettingsPanel() {
 
   const create = (event: FormEvent) => {
     event.preventDefault();
-    if (!available || (scope === "project" && !selectProject) || !name.trim() || issued) return;
+    if (used >= mcpTokenLimit || !available || (scope === "project" && !selectProject) || !name.trim() || issued) return;
     void action(async () => {
       const result = await api<Issued>(tokensUrl, { method: "POST", body: JSON.stringify({
         name: name.trim(), projectId: scope === "all" ? null : projectId, expiresInDays
       }) });
+      nextFocus.current = "copy";
       setIssued(result);
       setName("");
       setData(value => value && { ...value, tokens: [result.info, ...value.tokens] });
@@ -144,6 +195,7 @@ export function McpTokenSettingsPanel() {
         setData(value => value && { ...value, status: { ...value.status, enabled: false },
           tokens: value.tokens.map(token => token.state === "active" ? { ...token, state: "disabled" } : token) });
       }
+      if (reason instanceof ApiError && reason.code === "MCP_TOKEN_LIMIT") setLoadAttempt(value => value + 1);
       setError(errorMessage(reason));
     });
   };
@@ -155,6 +207,13 @@ export function McpTokenSettingsPanel() {
     setDeleteTarget(null);
     setDeleteError("");
   };
+
+  useLayoutEffect(() => {
+    if (!nextFocus.current || busy) return;
+    const target = nextFocus.current === "copy" ? copyTokenButton : nameInput;
+    nextFocus.current = null;
+    if (document.activeElement === document.body) target.current?.focus();
+  }, [issued, busy]);
 
   const hideToken = () => {
     copyAttempt.current++;
@@ -200,9 +259,10 @@ export function McpTokenSettingsPanel() {
     }}>
       {error && <p className="error dialog-error" role="alert">{error}</p>}
       {copyError && <p className="error dialog-error" role="alert">{copyError}</p>}
-      {!data && error && <button type="button" className="dialog-action-button"
-        onClick={() => { setError(""); setLoadAttempt(value => value + 1); }}>{t("common.retry")}</button>}
-      {!data && !error && <p className="mcp-muted" role="status">{t("mcp.loading")}</p>}
+      {loadError && <div><p className="error dialog-error" role="alert">{loadError}</p>
+        <button type="button" className="dialog-action-button"
+          onClick={() => { setLoadError(""); setLoadAttempt(value => value + 1); }}>{t("common.retry")}</button></div>}
+      {!data && !loadError && <p className="mcp-muted" role="status">{t("mcp.loading")}</p>}
       {data && status && <>
         <section className="mcp-service">
           <div className="mcp-service-heading">
@@ -228,18 +288,18 @@ export function McpTokenSettingsPanel() {
           <p>{t("mcp.oneTime")}</p>
           <code className="mcp-secret">{issued.token}</code>
           <div className="mcp-actions">
-            <button type="button" className="dialog-action-button primary" onClick={() => void copy(issued.token, "token")}>
+            <button ref={copyTokenButton} type="button" className="dialog-action-button primary" onClick={() => void copy(issued.token, "token")}>
               {copyFeedback.message === "token" ? <Check aria-hidden size={14} /> : <Copy aria-hidden size={14} />}
               <span role="status">{t(copyFeedback.message === "token" ? "mcp.copied" : "mcp.copyToken")}</span>
             </button>
-            <button type="button" className="dialog-action-button mcp-hide-token" onClick={hideToken}>
+            <button type="button" className="dialog-action-button mcp-hide-token" onClick={() => { nextFocus.current = "name"; hideToken(); }}>
               <EyeOff aria-hidden size={14} />{t("mcp.hideToken")}
             </button>
           </div>
         </section> : available && <section aria-labelledby={titleId}>
           <h3 id={titleId}><KeyRound aria-hidden size={16} />{t("mcp.create")}</h3>
           <form className="mcp-form" onSubmit={create}>
-            <label className="form-field">{t("mcp.name")}<input required maxLength={80} value={name} disabled={busy} onChange={event => setName(event.target.value)} /></label>
+            <label className="form-field">{t("mcp.name")}<input ref={nameInput} required maxLength={80} value={name} disabled={busy} onChange={event => setName(event.target.value)} /></label>
             <label className="form-field">{t("mcp.expiresIn")}<select value={expiresInDays ?? "never"} disabled={busy}
               onChange={event => setExpiresInDays(event.target.value === "never" ? null : Number(event.target.value))}>
               {mcpExpiryDays.map(days => <option key={days ?? "never"} value={days ?? "never"}>
@@ -262,13 +322,14 @@ export function McpTokenSettingsPanel() {
             {scope === "project" && <McpProjectSelect projects={data.projects} selected={selectProject} onChange={setProjectId}
               disabled={busy} open={projectPickerOpen} onOpenChange={setProjectPickerOpen} />}
             {scope === "all" && <p className="mcp-muted mcp-scope-hint">{t("mcp.allProjectsHint")}</p>}
-            <button className="dialog-action-button primary mcp-create-token" type="submit" disabled={busy || !name.trim() || (scope === "project" && !selectProject)}>
+            <button className="dialog-action-button primary mcp-create-token" type="submit" aria-busy={busy && !deleting} disabled={busy || used >= mcpTokenLimit || !name.trim() || (scope === "project" && !selectProject)}>
               <Plus aria-hidden size={15} />{t("mcp.create")}
             </button>
           </form>
         </section>}
         <section>
           <h3 id={tokenListHeadingId} ref={tokenListHeading} tabIndex={-1}>{t("mcp.myTokens")}</h3>
+          {used >= mcpTokenLimit * 0.9 && <p role="status" className="mcp-muted">{t("mcp.usage", { used, limit: mcpTokenLimit })}</p>}
           <McpTokenList tokens={data.tokens} labelledBy={tokenListHeadingId} busy={busy}
             deletion={deleteTarget ? { id: deleteTarget, pending: deleting, error: deleteError } : null}
             onCancelDelete={cancelDelete} onConfirmDelete={() => void confirmDelete()}

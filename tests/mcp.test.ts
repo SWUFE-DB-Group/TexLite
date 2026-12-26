@@ -455,7 +455,7 @@ describe("MCP integration", () => {
     const ownerSettings = (await web("GET", personal)).json<McpTokenSettings>();
     expect(ownerSettings.tokens).toEqual([]);
     expect((await web("DELETE", personal + "/" + writer.info.id, "outsider")).statusCode).toBe(404);
-    expect((await web("DELETE", "/api/admin/mcp-tokens/" + writer.info.id, "outsider")).statusCode).toBe(403);
+    expect((await web("DELETE", "/api/admin/mcp-tokens/" + writer.info.id, "outsider")).statusCode).toBe(404);
     expect(await call(writer.token, "get_project")).toMatchObject({ id: projectId, name: "MCP paper",
       scopes: ["files:read", "files:write", "comments:read", "comments:write"] });
     expect(await call(writer.token, "get_project", { projectId: otherProject })).toMatchObject({ code: "INVALID_ARGUMENT" });
@@ -468,11 +468,11 @@ describe("MCP integration", () => {
     db.prepare("UPDATE users SET disabled = 1 WHERE id = 'member'").run();
     expect((await rpc(writer.token, "ping")).status).toBe(401);
     db.prepare("UPDATE users SET disabled = 0 WHERE id = 'member'").run();
-    const adminList = await web("GET", "/api/admin/mcp-tokens");
-    expect(adminList.json().tokens).toMatchObject([{ id: writer.info.id, username: "member" }]);
-    expect(adminList.body).not.toContain(writer.token);
-    expect((await web("DELETE", "/api/admin/mcp-tokens/" + writer.info.id)).json()).toEqual({ deleted: true });
-    expect((await web("GET", "/api/admin/mcp-tokens")).json().tokens).toEqual([]);
+    expect((await web("GET", "/api/admin/mcp-tokens")).statusCode).toBe(404);
+    expect((await web("DELETE", "/api/admin/mcp-tokens/" + writer.info.id)).statusCode).toBe(404);
+    expect((await web("DELETE", personal + "/" + writer.info.id)).statusCode).toBe(404);
+    expect((await rpc(writer.token, "ping")).status).toBe(200);
+    expect((await web("DELETE", personal + "/" + writer.info.id, "member")).json()).toEqual({ deleted: true });
     expect((await rpc(writer.token, "ping")).status).toBe(401);
     const expired = await token();
     db.prepare("UPDATE mcp_tokens SET expires_at = '2000-01-01' WHERE id = ?").run(expired.info.id);
@@ -741,6 +741,9 @@ describe("MCP integration", () => {
     const url = "/api/projects/" + projectId;
     expect(await call(writer, "draft_comments", { drafts: [proposal] })).toMatchObject({ code: "AMBIGUOUS_MATCH" });
     expect(await call(writer, "draft_comments", { drafts: [{ ...drafts[0], parentId: "x" }] })).toMatchObject({ code: "INVALID_ARGUMENT" });
+    expect(await call(writer, "draft_comments", { drafts: [{ ...proposal, line: 4 }] })).toMatchObject({
+      code: "NO_MATCH", message: expect.stringMatching(/beyond the end/)
+    });
     const preview = await call(writer, "draft_comments", { drafts });
     expect(preview).toMatchObject({ limit: 20, drafts: [{ line: 1, column: 7 }, { line: 2, column: 3 }] });
     expect(signals).not.toHaveBeenCalled();

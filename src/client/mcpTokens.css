@@ -79,7 +79,7 @@
 @media (max-width: 520px) {
   .mcp-form { grid-template-columns: minmax(0, 1fr); }
   .mcp-form button { justify-self: start; }
-  .mcp-help-link { margin-inline-start: 0; }
+  .mcp-help-link { margin-inline-start: 0; padding-inline-start: 0; }
   .mcp-token-row > .inline-delete-confirmation { grid-column: 1 / -1; }
 }
 @media (pointer: coarse) {

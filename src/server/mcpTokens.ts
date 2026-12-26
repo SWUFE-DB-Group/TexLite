@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { mcpExpiryDays, type McpAdminTokenInfo, type McpProjectChoice, type McpProjectSummary, type McpTokenInfo } from "../shared/mcp.js";
+import { mcpExpiryDays, mcpTokenLimit, type McpProjectChoice, type McpProjectSummary, type McpTokenInfo } from "../shared/mcp.js";
 import type { DatabaseConnection, UserRow } from "./db.js";
 import { httpError } from "./http.js";
 import { accessibleProject, canEdit, type AccessibleProject } from "./projects.js";
@@ -82,7 +82,7 @@ export class McpTokens {
     const count = this.db.prepare<[string, string], { count: number }>(
       "SELECT count(*) AS count FROM mcp_tokens WHERE user_id = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)"
     ).get(user.id, now())!.count;
-    if (count >= 25) throw httpError(409, "MCP_TOKEN_LIMIT");
+    if (count >= mcpTokenLimit) throw httpError(409, "MCP_TOKEN_LIMIT");
     const token = "tlmcp_" + randomBytes(32).toString("base64url");
     const row: TokenRow = {
       id: randomUUID(), user_id: user.id, project_id: input.projectId, name, created_at: now(),
@@ -96,22 +96,10 @@ export class McpTokens {
     return { token, info: this.info(row, user) };
   }
 
-  delete(id: string, owner?: UserRow): boolean {
+  delete(id: string, owner: UserRow): boolean {
     // The credential and its write receipts are removed in the same SQLite
     // statement (the receipts use ON DELETE CASCADE).
-    const deleted = owner
-      ? this.db.prepare("DELETE FROM mcp_tokens WHERE id = ? AND user_id = ?").run(id, owner.id)
-      : this.db.prepare("DELETE FROM mcp_tokens WHERE id = ?").run(id);
-    return deleted.changes > 0;
-  }
-
-  adminTokens(): McpAdminTokenInfo[] {
-    this.prune();
-    return this.db.prepare<[], TokenRow>("SELECT " + tokenColumns + " FROM mcp_tokens ORDER BY created_at DESC, id")
-      .all().flatMap(row => {
-        const user = this.user(row.user_id);
-        return user ? [{ ...this.info(row, user), username: user.username }] : [];
-      });
+    return this.db.prepare("DELETE FROM mcp_tokens WHERE id = ? AND user_id = ?").run(id, owner.id).changes > 0;
   }
 
   authenticate(authorization: string | undefined): McpIdentity | null {

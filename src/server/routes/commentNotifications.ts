@@ -24,6 +24,7 @@ export function registerNotificationRoutes(app: FastifyInstance, db: DatabaseCon
       const user = requireUser(request, reply, db);
       if (!user) return;
       requireSameOrigin(request);
+      notifications.checkRevision(user.id, channel, request.headers["if-match"]);
       const defaultOrigin = browserOriginAllowed(request) ? request.headers.origin : undefined;
       return notifications.save(user.id, request.body, channel, defaultOrigin);
     });
@@ -32,6 +33,7 @@ export function registerNotificationRoutes(app: FastifyInstance, db: DatabaseCon
       const user = requireUser(request, reply, db);
       if (!user) return;
       requireSameOrigin(request);
+      notifications.checkRevision(user.id, channel, request.headers["if-match"]);
       notifications.remove(user.id, channel);
       return notifications.settings(user.id, channel);
     });
@@ -40,6 +42,7 @@ export function registerNotificationRoutes(app: FastifyInstance, db: DatabaseCon
       const user = requireUser(request, reply, db);
       if (!user) return;
       requireSameOrigin(request);
+      notifications.checkRevision(user.id, channel, request.headers["if-match"]);
       return notifications.test(user.id, channel);
     });
   }

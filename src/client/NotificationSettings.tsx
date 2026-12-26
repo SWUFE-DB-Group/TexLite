@@ -1,8 +1,8 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { BellOff, CheckCircle2, ChevronDown, ChevronRight, ExternalLink, LoaderCircle, RotateCcw, Send, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { discordWebhookGuide, effectiveNotificationLevel, feishuWebhookGuide, hasCommentNotifications, normalizeNotificationPreferences,
-  notificationChannels, notificationPaths, sameNotificationPreferences,
+  notificationOverrideLimit, notificationTestCooldownMs, notificationChannels, notificationPaths, sameNotificationPreferences,
   type NotificationChannel, type CommentNotificationSettings, type NotificationLevel, type NotificationPreferences } from "../shared/commentNotifications";
 import { api, ApiError } from "./api";
 import { errorMessage } from "./errors";
@@ -25,15 +25,29 @@ function useChannelPanel(channel: NotificationChannel) {
   const [operation, setOperation] = useState<"save" | "test" | "remove" | null>(null);
   const [removeOpen, setRemoveOpen] = useState(false);
   const [error, setError] = useState("");
+  const [conflict, setConflict] = useState(false);
+  const [search, setSearch] = useState("");
+  const [cooldownUntil, setCooldownUntil] = useState(0);
+  useEffect(() => {
+    if (!cooldownUntil) return;
+    const timer = window.setTimeout(() => setCooldownUntil(0), Math.max(0, cooldownUntil - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [cooldownUntil]);
+  const [reloading, setReloading] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
+  const webhookInput = useRef<HTMLInputElement>(null);
+  const focusAfterRemoval = useRef(false);
   const removeButton = useRef<HTMLButtonElement>(null);
   const pending = useRef(false);
   const feedback = useSuccessNotice();
-  const busy = operation !== null;
+  const busy = operation !== null || reloading;
   const endpoint = notificationPaths[channel];
   const isFeishu = channel === "feishu";
 
   const setFromServer = (value: CommentNotificationSettings) => {
+    setReloading(false);
+    setConflict(false);
+    setError("");
     setSettings(value);
     setDraft(value.preferences);
     setUseSignature(value.signsRequests);
@@ -45,9 +59,15 @@ function useChannelPanel(channel: NotificationChannel) {
     const controller = new AbortController();
     void api<CommentNotificationSettings>(endpoint, { signal: controller.signal }).then(value => {
       if (!controller.signal.aborted) setFromServer(value);
-    }, reason => { if (!controller.signal.aborted) setError(errorMessage(reason)); });
+    }, reason => { if (!controller.signal.aborted) { setReloading(false); setError(errorMessage(reason)); } });
     return () => controller.abort();
   }, [endpoint, loadAttempt]);
+
+  useLayoutEffect(() => {
+    if (!focusAfterRemoval.current || busy) return;
+    focusAfterRemoval.current = false;
+    if (document.activeElement === document.body) webhookInput.current?.focus();
+  }, [busy, settings]);
 
   const savedWebhook = settings?.webhook ?? "";
   const address = webhook.trim();
@@ -56,12 +76,12 @@ function useChannelPanel(channel: NotificationChannel) {
   const connected = Boolean(settings?.configured && savedWebhook);
   const needsReconnect = settings?.configured && !savedWebhook;
   const connectionChanged = webhookChanged || Boolean(signingSecret) || useSignature !== settings?.signsRequests;
-  const canTest = connected && !connectionChanged;
+  const canTest = connected && !connectionChanged && !conflict && !cooldownUntil;
   const browserOrigin = typeof window !== "undefined" && /^https?:\/\//i.test(window.location.origin) ? window.location.origin : "";
   const nextPreferences = draft ? normalizeNotificationPreferences(draft) : null;
   const dirty = Boolean(nextPreferences && settings && (!settings.configured || !settings.shareDetails || (browserOrigin && !settings.preferences.linkOrigin) || connectionChanged || !sameNotificationPreferences(nextPreferences, settings.preferences)));
   const needSecret = useSignature && (!settings?.signsRequests || webhookChanged || needsReconnect);
-  const canSave = Boolean(settings && nextPreferences && dirty && address && (!needSecret || signingSecret));
+  const canSave = Boolean(!conflict && settings && nextPreferences && dirty && address && (!needSecret || signingSecret));
   const cancelRemove = () => {
     if (pending.current) return;
     setRemoveOpen(false);
@@ -69,25 +89,32 @@ function useChannelPanel(channel: NotificationChannel) {
     requestAnimationFrame(() => removeButton.current?.focus({ preventScroll: true }));
   };
   const run = async (kind: NonNullable<typeof operation>) => {
-    if (pending.current || (kind === "save" && !canSave) || (kind === "test" && !canTest) || (kind === "remove" && !settings?.configured)) return;
+    if (pending.current || conflict || (kind === "save" && !canSave) || (kind === "test" && !canTest) || (kind === "remove" && !settings?.configured)) return;
     pending.current = true;
     setOperation(kind);
     setError("");
     feedback.clear();
     try {
+      if (kind === "test") setCooldownUntil(Date.now() + notificationTestCooldownMs);
+      const guard = settings?.revision ? { headers: { "If-Match": '"' + settings.revision + '"' } } : {};
       const result = await api<CommentNotificationSettings>(endpoint + (kind === "test" ? "/test" : ""), kind === "save" ? {
-        method: "PUT", body: JSON.stringify({
+        ...guard, method: "PUT", body: JSON.stringify({
           defaultLevel: nextPreferences!.defaultLevel, projectLevels: nextPreferences!.projectLevels,
           includeReplies: nextPreferences!.includeReplies, shareDetails: true,
           ...(browserOrigin ? { linkOrigin: browserOrigin } : {}),
           ...(webhookChanged || !settings?.configured ? { webhook: address } : {}),
-          ...(!useSignature ? { secret: null } : signingSecret ? { secret: signingSecret } : {})
+          ...(!useSignature && settings?.signsRequests ? { secret: null } : signingSecret ? { secret: signingSecret } : {})
         })
-      } : { method: kind === "test" ? "POST" : "DELETE" });
+      } : { ...guard, method: kind === "test" ? "POST" : "DELETE" });
+      if (kind === "remove") focusAfterRemoval.current = true;
       if (kind !== "test") setFromServer(result);
       setRemoveOpen(false);
       feedback.show(kind);
     } catch (reason) {
+      if (reason instanceof ApiError && reason.code === "NOTIFICATION_SETTINGS_CHANGED") {
+        setConflict(true);
+        setRemoveOpen(false);
+      }
       const invalidConnection = reason instanceof ApiError &&
         (reason.code === "FEISHU_WEBHOOK_INVALID" || reason.code === "DISCORD_WEBHOOK_INVALID");
       if (invalidConnection && reason.status === 409 && !webhookChanged) {
@@ -106,6 +133,10 @@ function useChannelPanel(channel: NotificationChannel) {
   const overrideCount = draft && settings
     ? settings.projects.filter(project => Object.hasOwn(draft.projectLevels, project.id) && draft.projectLevels[project.id] !== draft.defaultLevel).length
     : 0;
+  const projects = settings?.projects ?? [];
+  const searchable = projects.length > 8;
+  const query = searchable ? search.trim().toLowerCase() : "";
+  const visibleProjects = query ? projects.filter(project => project.name.toLowerCase().includes(query)) : projects;
   const showReplies = draft && hasCommentNotifications(draft);
   const allMuted = draft?.defaultLevel === "off" && overrideCount === 0;
   const allDefault = draft?.defaultLevel === "mentions" && overrideCount === 0;
@@ -118,6 +149,10 @@ function useChannelPanel(channel: NotificationChannel) {
   }}>
     {!settings && !error && <p role="status">{t("common.loading")}</p>}
     {error && !removeOpen && <p className="error dialog-error" role="alert">{error}</p>}
+    {conflict && <button type="button" className="dialog-action-button" disabled={reloading} aria-busy={reloading} onClick={() => {
+      setReloading(true);
+      setLoadAttempt(value => value + 1);
+    }}>{t("notification.reloadSettings")}</button>}
     {!settings && error && <button type="button" className="dialog-action-button"
       onClick={() => { setError(""); setLoadAttempt(value => value + 1); }}>{t("common.retry")}</button>}
     {settings && draft && <form onChange={feedback.clear} className="notification-settings" id={formId} noValidate onSubmit={onSave}>
@@ -138,7 +173,7 @@ function useChannelPanel(channel: NotificationChannel) {
         <div id={formId + "-webhook"} className="notification-connection" hidden={connected && !webhookOpen}>
           <fieldset className="notification-connection-fields" disabled={busy || removeOpen}>
             <label className="form-field">{t("notification.webhook")}
-              <input type="url" autoComplete="off" spellCheck={false} autoCapitalize="none" autoCorrect="off" value={webhook} maxLength={220}
+              <input ref={webhookInput} type="url" autoComplete="off" spellCheck={false} autoCapitalize="none" autoCorrect="off" value={webhook} maxLength={220}
                 placeholder={isFeishu ? "https://open.feishu.cn/open-apis/bot/v2/hook/…" : "https://discord.com/api/webhooks/…"}
                 onChange={event => setWebhook(event.target.value)} />
             </label>
@@ -154,14 +189,14 @@ function useChannelPanel(channel: NotificationChannel) {
           {settings.configured && <>
             <div className="notification-actions">
               <button type="button" className="dialog-action-button notification-test-button"
-                data-tested={feedback.message === "test" ? "true" : undefined}
+                aria-busy={operation === "test"} data-tested={feedback.message === "test" ? "true" : undefined}
                 disabled={busy || removeOpen || !canTest} onClick={() => void run("test")}>
                 {operation === "test" ? <LoaderCircle size={14} aria-hidden className="spin" />
                   : feedback.message === "test" ? <CheckCircle2 size={14} aria-hidden className="save-button-confirmation" />
                     : <Send size={14} aria-hidden />}
                 <span role="status">{t(feedback.message === "test" ? "notification.tested" : "notification.test")}</span>
               </button>
-              <button ref={removeButton} className="notification-remove danger-text" type="button" disabled={busy || removeOpen}
+              <button ref={removeButton} className="notification-remove danger-text" type="button" disabled={busy || removeOpen || conflict}
                 onClick={() => { setError(""); setRemoveOpen(true); }}><Trash2 size={14} aria-hidden />{t("notification.disconnect")}</button>
             </div>
             {removeOpen && <InlineDeleteConfirmation description={t("notification.disconnectConfirm")} error={error} pending={operation === "remove"}
@@ -190,11 +225,20 @@ function useChannelPanel(channel: NotificationChannel) {
             </button>
           </div>
         </div>
-        {settings.projects.length ? <div className="notification-project-list">
-          {settings.projects.map(project => {
+        {searchable && <label className="form-field">
+          <input type="search" aria-label={t("notification.search")} placeholder={t("notification.search")}
+            value={search} onChange={event => setSearch(event.target.value)}
+            onKeyDown={event => { if (event.key === "Enter") event.preventDefault(); }} />
+        </label>}
+        {query && <small>{t("notification.bulkScope")}</small>}
+        {overrideCount >= notificationOverrideLimit * 0.9 && <small role="status">
+          {t("notification.overrideUsage", { used: overrideCount, limit: notificationOverrideLimit })}
+        </small>}
+        {visibleProjects.length ? <div className="notification-project-list">
+          {visibleProjects.map(project => {
             const level = effectiveNotificationLevel(draft, project.id);
             const hasOverride = Object.hasOwn(draft.projectLevels, project.id) && draft.projectLevels[project.id] !== draft.defaultLevel;
-            const atLimit = !hasOverride && overrideCount >= 250;
+            const atLimit = !hasOverride && overrideCount >= notificationOverrideLimit;
             const rowId = `${formId}-project-${project.id}`;
             return <div key={project.id} className="notification-project-row">
               <label htmlFor={rowId} className="notification-project-label">
@@ -215,7 +259,7 @@ function useChannelPanel(channel: NotificationChannel) {
               </select>
             </div>;
           })}
-        </div> : <small className="notification-empty-projects">{t("notification.noProjects")}</small>}
+        </div> : <small className="notification-empty-projects">{t(query ? "notification.noMatches" : "notification.noProjects")}</small>}
       </fieldset>
     </form>}
   </div>;

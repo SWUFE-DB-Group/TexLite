@@ -51,18 +51,4 @@ export function registerMcpRoutes(app: FastifyInstance, db: DatabaseConnection, 
     request.log.info({ userId: admin.id, enabled: status.enabled }, "MCP settings changed");
     return status;
   });
-  app.get("/api/admin/mcp-tokens", (request, reply) => {
-    reply.header("Cache-Control", "no-store");
-    if (!requireAdmin(request, reply, db)) return;
-    return { tokens: mcp.tokens.adminTokens() };
-  });
-  app.delete<{ Params: { id: string } }>("/api/admin/mcp-tokens/:id", (request, reply) => {
-    reply.header("Cache-Control", "no-store");
-    const admin = requireAdmin(request, reply, db);
-    if (!admin) return;
-    requireSameOrigin(request);
-    if (!mcp.tokens.delete(request.params.id)) throw httpError(404, "MCP_TOKEN_NOT_FOUND");
-    request.log.info({ userId: admin.id, tokenId: request.params.id }, "MCP token deleted by administrator");
-    return { deleted: true };
-  });
 }

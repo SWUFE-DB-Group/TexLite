@@ -1,4 +1,5 @@
 const enErrors = {
+  NOTIFICATION_SETTINGS_CHANGED: "These settings changed elsewhere. Your changes have not been saved.",
   FEISHU_WEBHOOK_INVALID: "Enter a valid Feishu custom bot webhook and, if enabled, its signing secret.",
   FEISHU_LINK_ORIGIN_INVALID: "Enter a site origin such as http://localhost:3009 or https://texlite.example.com, without a path.",
   FEISHU_WEBHOOK_REJECTED: "Feishu rejected the message. Check the webhook and the bot’s security settings.",
@@ -12,6 +13,7 @@ const enErrors = {
   DISCORD_CONNECTION_FAILED: "TexLite could not reach Discord. Check the server’s network and try again."
 };
 const zhErrors: Record<keyof typeof enErrors, string> = {
+  NOTIFICATION_SETTINGS_CHANGED: "其他页面已更新通知设置，当前修改尚未保存。",
   FEISHU_WEBHOOK_INVALID: "请输入有效的飞书自定义机器人 Webhook，并在启用签名校验时填入密钥。",
   FEISHU_LINK_ORIGIN_INVALID: "请输入站点地址，如 http://localhost:3009 或 https://texlite.example.com，不要带路径。",
   FEISHU_WEBHOOK_REJECTED: "飞书拒绝了消息。请检查 Webhook 和机器人的安全设置。",
@@ -25,6 +27,7 @@ const zhErrors: Record<keyof typeof enErrors, string> = {
   DISCORD_CONNECTION_FAILED: "TexLite 无法连接 Discord，请检查服务器网络后重试。"
 };
 const zhHantErrors: Record<keyof typeof enErrors, string> = {
+  NOTIFICATION_SETTINGS_CHANGED: "其他頁面已更新通知設定，目前的變更尚未儲存。",
   FEISHU_WEBHOOK_INVALID: "請輸入有效的飛書自訂機器人 Webhook；若已啟用簽章驗證，也請輸入金鑰。",
   FEISHU_LINK_ORIGIN_INVALID: "請輸入網站位址，例如 http://localhost:3009 或 https://texlite.example.com，不含路徑。",
   FEISHU_WEBHOOK_REJECTED: "飛書拒絕了訊息。請檢查 Webhook 和機器人的安全性設定。",
@@ -38,6 +41,11 @@ const zhHantErrors: Record<keyof typeof enErrors, string> = {
   DISCORD_CONNECTION_FAILED: "TexLite 無法連線至 Discord，請檢查伺服器的網路後再試。"
 };
 const en = {
+  reloadSettings: "Discard edits and load latest settings",
+  search: "Search projects",
+  bulkScope: "Bulk actions apply to all active projects.",
+  overrideUsage: "Custom rules in use {{used}} / {{limit}}. Reset a project to the default to free a slot.",
+  noMatches: "No matching projects.",
   title: "Notification", description: "Send TexLite mentions and comments to Discord or Feishu.",
   reconnect: "The saved connection could not be read. Re-enter the webhook URL and, if signing is enabled, the signing secret.",
   discordTab: "Discord", feishuTab: "Feishu", guide: "Setup guide", webhook: "Webhook URL", manageWebhook: "View or edit webhook", savedSecret: "Saved · leave blank to keep it",
@@ -50,6 +58,11 @@ const en = {
   disconnect: "Remove connection", disconnectConfirm: "Remove the saved webhook and stop sending notifications to this destination?"
 };
 const zh: Record<keyof typeof en, string> = {
+  reloadSettings: "放弃修改并加载最新设置",
+  search: "搜索项目",
+  bulkScope: "批量操作适用于所有活跃项目。",
+  overrideUsage: "已使用 {{used}} / {{limit}} 条自定义规则。将项目恢复为默认设置可释放名额。",
+  noMatches: "没有匹配的项目。",
   title: "通知", description: "将 TexLite 的提及和批注通知发送到 Discord 或飞书。",
   reconnect: "无法读取已保存的连接。请重新填写 Webhook 地址。如已启用签名校验，请同时填写密钥。",
   discordTab: "Discord", feishuTab: "飞书", guide: "配置指南", webhook: "Webhook 地址", manageWebhook: "查看或修改 Webhook", savedSecret: "已保存 · 留空则保留",
@@ -62,6 +75,11 @@ const zh: Record<keyof typeof en, string> = {
   disconnect: "移除连接", disconnectConfirm: "删除已保存的 Webhook，并停止向该频道或群发送通知？"
 };
 const zhHant: Record<keyof typeof en, string> = {
+  reloadSettings: "捨棄變更並載入最新設定",
+  search: "搜尋專案",
+  bulkScope: "批次操作適用於所有使用中的專案。",
+  overrideUsage: "已使用 {{used}} / {{limit}} 條自訂規則。將專案還原為預設設定可釋出名額。",
+  noMatches: "沒有符合的專案。",
   title: "通知", description: "將 TexLite 的提及與批註通知傳送到 Discord 或飛書。",
   reconnect: "無法讀取已儲存的連線。請重新填寫 Webhook 位址。若已啟用簽章驗證，請一併填寫金鑰。",
   discordTab: "Discord", feishuTab: "飛書", guide: "設定指南", webhook: "Webhook 位址", manageWebhook: "檢視或修改 Webhook", savedSecret: "已儲存 · 留空可保留",

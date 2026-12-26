@@ -288,6 +288,7 @@
     "hideToken": "隱藏權杖",
     "copied": "已複製",
     "copyFailed": "無法複製，請選取權杖並手動複製。",
+    "usage": "已使用 {{used}} / {{limit}} 個權杖。可刪除不再使用的權杖。",
     "myTokens": "我的權杖",
     "noTokens": "沒有可顯示的權杖。",
     "hiddenProject": "無法存取專案",

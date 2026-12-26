@@ -17,7 +17,16 @@ agent, connect to a model provider, or require a separate process.
    `http://127.0.0.1:3000/mcp` locally or `https://paper.example.com/texlite/mcp`
    on a remote deployment. Supply the token in the `Authorization: Bearer …` header.
 
-While the new token is visible, **Copy config** offers templates for Claude
+Only the token owner can list or delete their tokens in TexLite. Administrators
+control the site-wide MCP switch but cannot view or manage other users’ tokens.
+
+Each account can have **25 unexpired, unrevoked tokens** across both access
+scopes. Tokens without an expiry date count toward the limit. Losing access to
+a project or disabling MCP does not free a slot. The page shows usage starting
+at **23 of 25**. At the limit, delete an unused token or wait for one to expire
+before creating another.
+
+**Copy config** in the MCP connection card offers templates for Claude
 Code, Codex, OpenCode 2.x, and Antigravity CLI. The templates use your actual
 TexLite URL, including any base path, but never include the token itself.
 Merge the `texlite` entry into your existing configuration rather than

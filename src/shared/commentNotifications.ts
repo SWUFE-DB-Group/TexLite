@@ -1,5 +1,7 @@
 import type { ProjectIconColor } from "./projectIcons.js";
 
+export const notificationOverrideLimit = 250;
+export const notificationTestCooldownMs = 5000;
 export const feishuNotificationsPath = "/api/me/feishu-notifications";
 export const feishuWebhookGuide = "https://open.feishu.cn/document/client-docs/bot-v3/add-custom-bot";
 export const notificationChannels = ["discord", "feishu"] as const;
@@ -111,6 +113,7 @@ export interface NotificationProjectChoice {
 }
 
 export interface CommentNotificationSettings {
+  revision?: string;
   configured: boolean;
   webhook: string | null;
   signsRequests: boolean;

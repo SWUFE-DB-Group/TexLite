@@ -156,7 +156,10 @@ it("saves per-project notification levels, resets overrides, and tests the saved
     await click(signing);
     expect(button("Saved")).toBeUndefined();
     vi.mocked(api).mockResolvedValueOnce({ ...settings, preferences: { ...settings.preferences, defaultLevel: "off" } });
-    await click(button("Send test message"));
+    vi.useFakeTimers();
+    const send = button("Send test message");
+    expect(send.getAttribute("aria-busy")).toBe("false");
+    await click(send);
     expect(button("Save").disabled).toBe(true);
     expect(api).toHaveBeenLastCalledWith(feishuNotificationsPath + "/test", { method: "POST" });
     expect(button("Test sent").getAttribute("data-tested")).toBe("true");
@@ -169,7 +172,10 @@ it("saves per-project notification levels, resets overrides, and tests the saved
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(webhook, feishuUrl);
       webhook.dispatchEvent(new Event("input", { bubbles: true }));
     });
+    expect(button("Send test message").disabled).toBe(true);
+    await act(async () => { vi.advanceTimersByTime(5000); });
     expect(button("Send test message").disabled).toBe(false);
+    vi.useRealTimers();
     await click(toggle);
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     expect(webhookBox.hidden).toBe(true);
@@ -182,6 +188,7 @@ it("saves per-project notification levels, resets overrides, and tests the saved
     expect(button(i18n.t("common.confirmDelete")).disabled).toBe(false);
     expect(vi.mocked(api).mock.calls.some(([, request]) => request?.method === "DELETE")).toBe(false);
     await click(button(i18n.t("common.confirmDelete")));
+    expect(document.activeElement).toBe(webhook);
     expect(api).toHaveBeenLastCalledWith(feishuNotificationsPath, { method: "DELETE" });
     expect(button("Remove connection")).toBeUndefined();
     expect(button("View or edit webhook")).toBeUndefined();
@@ -190,6 +197,7 @@ it("saves per-project notification levels, resets overrides, and tests the saved
     expect(webhookBox.hidden).toBe(false);
     expect(activePanel().querySelector('.notification-status strong[data-configured="false"] .notification-channel-icon')?.getAttribute("data-channel")).toBe("feishu");
   } finally {
+    vi.useRealTimers();
     await act(async () => root.unmount());
     host.remove();
     vi.unstubAllGlobals();
@@ -235,8 +243,7 @@ it.each([false, true])("discards an abandoned Feishu key and preserves the saved
     await act(async () => panel.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
     const payload = JSON.parse(String(vi.mocked(api).mock.calls.at(-1)![1]?.body));
     expect(payload.includeReplies).toBe(false);
-    if (signed) expect(payload).not.toHaveProperty("secret");
-    else expect(payload.secret).toBeNull();
+    expect(payload).not.toHaveProperty("secret");
   } finally {
     await act(async () => root.unmount());
     host.remove();
@@ -280,6 +287,48 @@ it.each(["load", "save"])("retries failed loads and recovers from an unreadable 
     expect(save.disabled).toBe(true);
     await input(panel.querySelector<HTMLInputElement>("input[type=password]")!, "replacement");
     expect(save.disabled).toBe(false);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("filters projects without narrowing bulk actions and preserves drafts on version conflict", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  await i18n.changeLanguage("en");
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const projects = Array.from({ length: 225 }, (_, i) => ({ id: String(i), name: "Paper " + i }));
+  const settings = {
+    revision: "original", configured: true, webhook: "https://example.org", signsRequests: false, shareDetails: true, projects,
+    preferences: { defaultLevel: "mentions", projectLevels: Object.fromEntries(projects.map(p => [p.id, "comments"])),
+      includeReplies: false, linkOrigin: "https://example.org" }
+  };
+  vi.mocked(api).mockReset().mockResolvedValue(settings);
+  try {
+    await act(async () => root.render(createElement(NotificationSettings)));
+    const panel = host.querySelector<HTMLElement>('[role="tabpanel"]:not([hidden])')!;
+    expect(panel.textContent).toContain("225 / 250");
+    const search = panel.querySelector<HTMLInputElement>("input[type=search]")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, "paper 224");
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(panel.querySelectorAll("select")).toHaveLength(1);
+    await act(async () => panel.querySelector<HTMLButtonElement>(".notification-mute-all")!.click());
+    expect(panel.textContent).not.toContain("/ 250");
+    vi.mocked(api).mockRejectedValueOnce(new ApiError("Changed", 409, "NOTIFICATION_SETTINGS_CHANGED"));
+    await act(async () => panel.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    const request = vi.mocked(api).mock.calls.at(-1)![1]!;
+    expect(request.headers).toEqual({ "If-Match": '"original"' });
+    expect(JSON.parse(String(request.body))).toMatchObject({ defaultLevel: "off", projectLevels: {} });
+    expect(panel.querySelector("select")?.value).toBe("off");
+    expect(host.querySelector<HTMLButtonElement>(".integration-actions button")!.disabled).toBe(true);
+    const reload = [...panel.querySelectorAll("button")].find(b => b.textContent === i18n.t("notification.reloadSettings"))!;
+    await act(async () => reload.click());
+    expect(panel.querySelector("select")?.value).toBe("comments");
   } finally {
     await act(async () => root.unmount());
     host.remove();

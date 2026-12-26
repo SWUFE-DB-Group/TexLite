@@ -73,7 +73,7 @@ export function Integrations({ site, user, tab, onTabChange, onDashboardSection,
                 <p>{t(sections[value].description)}</p>
               </div>
               {value === "github" ? <GitHubSettings />
-                : value === "notifications" ? <NotificationSettings /> : <McpTokenSettingsPanel />}
+                : value === "notifications" ? <NotificationSettings /> : <McpTokenSettingsPanel active={tab === "mcp"} />}
             </section>)}
           </div>
         </div>

@@ -250,6 +250,7 @@
     "hideToken": "Hide token",
     "copied": "Copied",
     "copyFailed": "Could not copy. Select and copy the token manually.",
+    "usage": "{{used}} / {{limit}} tokens in use. Delete unused tokens to make room.",
     "myTokens": "Your tokens",
     "noTokens": "No tokens to show.",
     "hiddenProject": "Project unavailable",

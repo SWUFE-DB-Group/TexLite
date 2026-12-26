@@ -650,15 +650,28 @@ and copy the signing secret; if the bot checks a message keyword, use
 `TexLite`. Keep the webhook and signing secret private.
 
 In the matching TexLite tab, enter the webhook and any Feishu signing secret,
-save, and choose **Send test message**. It uses the saved connection even if
-both notification types are off. No inbound callback or public TexLite address
-is needed: the TexLite server only needs outbound HTTPS access to
-`discord.com` or `open.feishu.cn`.
+save, and choose **Send test message**. Tests use the saved connection even
+when all projects are muted. Save connection changes before testing again.
+Each user can send one test every **5 seconds per channel**. The server needs
+outbound HTTPS access to `discord.com` or `open.feishu.cn`. No inbound callback
+or public TexLite address is needed.
 
-Choose a notification level for each active project: **Off**, **Only @mentions
-me** (default for new active projects), or **All comments**, or use **Reset to
-default** / **Mute all** to set every active project at once. Only active
-projects send notifications; archiving a project stops its notifications.
+If another tab changes the saved settings, TexLite blocks the stale tab from
+saving, testing or removing that connection. The draft stays visible. Note any
+edits you want to keep before selecting **Discard edits and load latest settings**.
+
+Choose **Off**, **Only @mentions me** or **All comments** for each active project.
+Archiving a project stops its notifications.
+
+- **Reset to default** sets all active projects and the default for new projects
+  to **Only @mentions me**. **Mute all** sets both to **Off**.
+- Search appears when you have more than **8 active projects**. Both bulk
+  actions still apply to every active project, including those hidden by search.
+- Each user can customize up to **250 active projects per channel**. Only levels
+  that differ from the channel default count. Usage appears at **225 of 250**.
+  To free a slot, change one project's level back to the channel default.
+  Projects using the default can still receive notifications at the limit.
+
 Replies that explicitly mention you notify whenever a project is set to **Only
 @mentions me** or **All comments**; enable **Include replies** to receive other
 replies on projects set to **All comments**. TexLite skips your own activity and
@@ -674,9 +687,11 @@ their previous message format until you save the settings in the new dialog.
 
 ## MCP access for external agents
 
-MCP is off by default. Administrators can enable it under **Coding Agent CLI**;
-users manage their own tokens under **Avatar → Integrations → MCP tokens**. See the
-[MCP configuration guide](MCP.md) for connection settings, permissions, and tools.
+MCP is off by default. Administrators can enable it under **Coding Agent CLI**.
+Only the owner can list or delete tokens under **Avatar → Integrations → MCP
+tokens**. Each account can have up to **25 unexpired, unrevoked tokens**.
+See the [MCP configuration guide](MCP.md#setup) for usage indicators,
+connection settings, permissions, and tools.
 
 When enabled, MCP is reachable on the same site as the Web interface. For
 remote access, serve the site over HTTPS and have the reverse proxy forward the

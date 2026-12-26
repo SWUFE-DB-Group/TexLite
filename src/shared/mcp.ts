@@ -33,14 +33,11 @@ export interface McpTokenInfo {
   state: "active" | "revoked" | "expired" | "disabled" | "noAccess";
 }
 
-export interface McpAdminTokenInfo extends McpTokenInfo {
-  username: string;
-}
-
 export interface McpTokenSettings {
   status: McpStatus;
   projects: McpProjectChoice[];
   tokens: McpTokenInfo[];
 }
 
+export const mcpTokenLimit = 25;
 export const mcpExpiryDays = [30, 90, 180, null] as const;
