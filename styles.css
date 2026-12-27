@@ -102,9 +102,6 @@ h2 { margin: 0; font: 400 clamp(30px, 3vw, 43px)/1.25 var(--serif); letter-spaci
 .highlight-item { display: grid; grid-template-columns: 38px 1fr 2fr; align-items: baseline; gap: 20px; padding: 23px 0; border-top: 1px solid var(--line); }
 .highlight-mark { font: 10px/1.5 var(--mono); color: var(--accent); }
 .highlight-item strong { font: 400 23px/1.4 var(--serif); }
-.highlight-guide { display: inline-flex; align-items: baseline; gap: 8px; text-decoration: none; }
-.highlight-guide [aria-hidden] { color: var(--accent); font: 15px/1 var(--mono); }
-.highlight-guide:hover span:first-child { text-decoration: underline; text-underline-offset: 4px; text-decoration-thickness: 1px; }
 .highlight-item p { margin: 0; color: #586158; font-size: 15px; line-height: 1.75; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .comparison-details { border: 1px solid var(--line); background: #f2f3eb; border-radius: 12px; }
