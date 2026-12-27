@@ -33,7 +33,9 @@
     "items": [
       { "anchor": "features", "title": "Your TeX installation", "body": "Compile with the fonts, packages and document classes installed on your server." },
       { "anchor": "why", "title": "Review in context", "body": "Attach comments to source text, inspect the history of a selection and compare project snapshots." },
-      { "anchor": "workflow", "title": "Optional coding agents", "body": "Administrators can enable Codex, Claude Code, OpenCode or Antigravity in the project terminal." }
+      { "anchor": "workflow", "title": "Optional coding agents", "body": "Administrators can enable Codex, Claude Code, OpenCode or Antigravity in the project terminal." },
+      { "anchor": "mcp", "title": "External agents via MCP", "body": "Give an agent access to one project or all your projects. It can draft comments for your review, edit source files and compile PDFs within your project permissions." },
+      { "anchor": "notifications", "title": "Comment notifications", "body": "Choose what reaches Discord or Feishu for each project. Follow all comments, receive only @mentions or mute the project." }
     ],
     "table": {
       "headers": {

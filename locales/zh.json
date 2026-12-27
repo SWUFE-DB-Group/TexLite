@@ -33,7 +33,9 @@
     "items": [
       { "anchor": "features", "title": "沿用现有 TeX 环境", "body": "用服务器上安装的字体、宏包和文档类编译论文，继续使用课题组的模板。" },
       { "anchor": "why", "title": "在原文中审阅", "body": "直接在源码上批注，选中一段文字查看修改历史，或比较两次项目快照。" },
-      { "anchor": "workflow", "title": "按需启用编程智能体", "body": "管理员可在项目终端中启用 Codex、Claude Code、OpenCode 或 Antigravity。" }
+      { "anchor": "workflow", "title": "按需启用编程智能体", "body": "管理员可在项目终端中启用 Codex、Claude Code、OpenCode 或 Antigravity。" },
+      { "anchor": "mcp", "title": "通过 MCP 连接外部智能体", "body": "可授权智能体访问单个项目或你的所有项目。智能体能起草批注供你审阅，也能在你的项目权限范围内修改源码、编译 PDF。" },
+      { "anchor": "notifications", "title": "批注通知", "body": "把批注通知发送到飞书或 Discord。每个项目都可以选择接收全部批注、仅接收提及你的消息，或静音。" }
     ],
     "table": {
       "headers": {
